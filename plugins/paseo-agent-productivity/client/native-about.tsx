@@ -1,7 +1,6 @@
 import { ExternalLink, Modal } from '@getpaseo/plugin/client/ui';
 import { useState } from 'react';
 import { View } from 'react-native';
-import manifest from '../package.json' with { type: 'json' };
 import {
   NativeAppearance,
   NativeButton,
@@ -19,7 +18,7 @@ const links = [
   { label: 'Setup and troubleshooting', href: `${repository}/blob/main/docs/delivery/setup.md` },
 ];
 
-export function NativeAbout() {
+export function NativeAbout({ version }: { version?: string }) {
   const [open, setOpen] = useState(false);
   const theme = useColors();
   const layout = useDashboardLayout();
@@ -36,12 +35,14 @@ export function NativeAbout() {
               <NativeText tone="foregroundMuted">
                 A local dashboard for agent usage and merged GitHub pull requests.
               </NativeText>
-              <NativeRow>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                  <NativeText tone="foregroundMuted">App version</NativeText>
-                  <NativeText>{manifest.version}</NativeText>
-                </View>
-              </NativeRow>
+              {version && (
+                <NativeRow>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                    <NativeText tone="foregroundMuted">App version</NativeText>
+                    <NativeText>{version}</NativeText>
+                  </View>
+                </NativeRow>
+              )}
               {links.map(({ href, label }) => (
                 <NativeRow key={href}>
                   <ExternalLink href={href}>

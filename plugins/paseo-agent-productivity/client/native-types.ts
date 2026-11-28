@@ -7,6 +7,7 @@ import type {
 // Fields of the dashboard's allowlisted REST responses that the published client renders.
 export interface NativeBootstrap {
   setupComplete: boolean;
+  version?: string;
   timezone: string;
   today: string;
   lookbackStart: string;

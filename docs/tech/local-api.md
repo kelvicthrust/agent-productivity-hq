@@ -731,6 +731,7 @@ paths:
                   githubLogin: { type: [string, "null"] }
                   greetingName: { type: [string, "null"], description: GitHub profile name's first word if set, else null (UI then greets without a name) }
                   paseoManaged: { const: true, description: The session uses Paseo provider quota reports }
+                  version: { type: string, description: Dashboard version for a Paseo-managed session }
                   issues: { type: array, items: { type: object, properties: { kind: { type: string, enum: [source, account, repo] }, id: { type: string }, label: { type: string } } } }
   /api/work-review/automation:
     get:

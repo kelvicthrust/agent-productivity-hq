@@ -257,12 +257,13 @@ async function checkPackagedService(plugin: string, scratch: string) {
         port?: number;
         ticket?: string;
         expiresAt?: number;
-        result?: { ok: boolean; data: { setupComplete?: boolean } };
+        result?: { ok: boolean; data: { setupComplete?: boolean; version?: string } };
       };
     }
     const fresh = await call({ type: 'native', request: { operation: 'bootstrap' } });
     assert.equal(fresh.result?.ok, true);
     assert.equal(fresh.result?.data.setupComplete, false);
+    assert.equal(fresh.result?.data.version, version);
     const quotaId = ++nextId;
     const hostRequest = once(child, 'message', { signal: deadline.signal });
     child.send({ type: 'native', id: quotaId, request: { operation: 'usage' } });

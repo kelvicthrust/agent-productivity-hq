@@ -199,6 +199,19 @@ export default tseslint.config(
     rules: { 'no-restricted-imports': componentRules },
   },
   { files: ['src/client/lib/**/*.{ts,tsx}'], rules: { 'no-restricted-imports': libRules } },
+  {
+    files: [
+      'plugins/paseo-agent-productivity/index.{client,server}.{ts,tsx}',
+      'plugins/paseo-agent-productivity/{client,server,shared}/**/*.{ts,tsx,js,mjs}',
+    ],
+    rules: {
+      'no-restricted-imports': restrict({
+        patterns: [
+          group(['**/package.json'], 'Paseo plugin modules cannot import package manifests.'),
+        ],
+      }),
+    },
+  },
   ...features.map((name) => ({
     files: [`src/client/features/${name}/**/*.{ts,tsx}`],
     rules: { 'no-restricted-imports': featureRules(name) },

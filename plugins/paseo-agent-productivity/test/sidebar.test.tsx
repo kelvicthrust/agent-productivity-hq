@@ -1103,6 +1103,7 @@ it('shows the saved review on launch, with evidence and versions accessible in P
 });
 
 it('puts the full dashboard and About actions beside Refresh', async () => {
+  native.mockResolvedValueOnce(ok({ setupComplete: true, version: '9.8.7' }));
   renderLauncher(vi.fn());
   fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
   const refresh = await screen.findByRole('button', { name: 'Refresh' });
@@ -1111,5 +1112,6 @@ it('puts the full dashboard and About actions beside Refresh', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'About Agent Productivity HQ' }));
   expect(screen.getByRole('dialog', { name: 'About Agent Productivity HQ' })).toBeTruthy();
   expect(screen.getByText('App version')).toBeTruthy();
+  expect(screen.getByText('9.8.7')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Release notes' })).toBeTruthy();
 });
