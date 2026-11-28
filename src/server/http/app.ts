@@ -171,7 +171,12 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
   const paseoManaged = deps.paseoQuota !== undefined;
   app.route(
     '/',
-    bootstrapRoutes({ db: deps.db, now: deps.now, timezone: deps.timezone, paseoManaged }),
+    bootstrapRoutes({
+      db: deps.db,
+      now: deps.now,
+      timezone: deps.timezone,
+      ...(paseoManaged ? { paseoVersion: deps.version } : {}),
+    }),
   );
   app.route(
     '/',

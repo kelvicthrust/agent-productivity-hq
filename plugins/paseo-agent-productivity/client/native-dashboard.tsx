@@ -86,7 +86,7 @@ export function NativeDashboard({
         iconOnly={compact}
         onPress={onOpenDashboard}
       />
-      <NativeAbout />
+      <NativeAbout version={bootstrap.version} />
     </NativeActions>
   );
   const refreshNotice = (

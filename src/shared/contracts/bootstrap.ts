@@ -22,6 +22,7 @@ export const BootstrapResponse = z.object({
   githubLogin: z.string().nullable().optional(),
   greetingName: z.string().nullable().optional(),
   paseoManaged: z.literal(true).optional(),
+  version: z.string().optional(),
   issues: z.array(BootstrapIssue),
 });
 export type BootstrapResponse = z.infer<typeof BootstrapResponse>;

@@ -7,12 +7,16 @@ export function bootstrapRoutes(deps: {
   db: Db;
   now: () => number;
   timezone: string;
-  paseoManaged?: boolean;
+  paseoVersion?: string;
 }): Hono<HttpEnv> {
   const app = new Hono<HttpEnv>();
   app.get('/api/bootstrap', (c) => {
     const answer = buildBootstrap(deps.db, { nowMs: deps.now(), timezone: deps.timezone });
-    return c.json(deps.paseoManaged ? { ...answer, paseoManaged: true } : answer);
+    return c.json(
+      deps.paseoVersion === undefined
+        ? answer
+        : { ...answer, paseoManaged: true, version: deps.paseoVersion },
+    );
   });
   return app;
 }
