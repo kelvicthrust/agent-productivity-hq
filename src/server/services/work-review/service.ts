@@ -54,6 +54,7 @@ interface Options {
   local?: DiscoveryInput | undefined;
   worker?: WorkReviewWorker | undefined;
   accountStatus?: (() => WorkReviewAccount['status']) | undefined;
+  onAutomationEnabled?: () => void;
 }
 
 function citations(items: Item[]): WorkReviewEvidence[] {
@@ -172,6 +173,7 @@ export function createWorkReviewService({
   local,
   worker,
   accountStatus,
+  onAutomationEnabled,
 }: Options) {
   let active: {
     key: string;
@@ -396,7 +398,9 @@ export function createWorkReviewService({
           'Continue with ChatGPT in Work Review before enabling automatic refresh.',
         );
     }
+    const wasEnabled = getAutomation().enabled;
     setMeta(db, AUTOMATION_ENABLED, enabled ? '1' : '0');
+    if (enabled && !wasEnabled) onAutomationEnabled?.();
     if (!enabled && active?.automatic) await cancel();
     return getAutomation();
   }

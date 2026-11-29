@@ -82,18 +82,18 @@ sign-in in a browser on the Mac running HQ. The first sign-in registers this ins
 with OpenAI and keeps its connection in macOS Keychain. You can disconnect or choose a
 different account from Work Review.
 
-In Paseo, read and copy saved reports from the Work Review card on **HQ** or **Overview**.
-The remote browser dashboard shows the card on **Overview**. Both surfaces show saved
-versions under **Delivery → Work Review** using ordinary Paseo dashboard access.
-To manage the connection or generate a report, use the local dashboard or open
-`/work-review` at the private dashboard origin with the [Mac owner's browser unlock code](#unlock-the-owner-browser).
+In Paseo, use the Work Review card on **HQ** or **Overview** to read and copy saved reports.
+**Manage review** opens **Delivery → Work Review**. Connect ChatGPT, generate a report,
+configure automatic refresh, and browse saved versions on that page in the native plugin
+or the browser dashboard opened from Paseo.
 
 Select a period and choose **Generate update** to confirm which evidence goes to OpenAI.
 Opening a saved review uses no plan allowance. If GPT-6 Luna is unavailable to the
 connected account, HQ shows the reason and keeps your last successful review.
 
-Turn on **Keep this week up to date** to allow recurring use of your ChatGPT plan for
-this week’s review. Turn it off in the same section to stop background generation.
+Under **Keep this week up to date**, choose **Turn on automatic refresh** to allow recurring
+use of your ChatGPT plan. HQ checks for an eligible update immediately and continues to check
+while it runs. Turn it off in the same section to stop background generation.
 Disconnecting Work Review also turns it off.
 
 ## Open Agent HQ from Paseo Desktop
@@ -156,7 +156,7 @@ for up to eight hours or until the share closes. Launch a fresh browser session 
 
 #### Unlock the owner browser
 
-For **Open owner settings** or Work Review management at `/work-review`, open `paseo-browser-code.txt` as the macOS account running Paseo.
+For the legacy **Open owner settings** page, open `paseo-browser-code.txt` as the macOS account running Paseo.
 The default location is `~/Library/Application Support/agent-productivity/paseo-browser-code.txt`.
 Enter its current code in the unlock form. Use an owner-only HQ data directory without macOS
 access-control list entries for browser sharing. Closing the share removes the code file and

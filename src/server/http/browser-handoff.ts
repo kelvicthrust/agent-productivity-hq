@@ -10,11 +10,11 @@ import { ApiError, type ErrorEnvelope } from '../../shared/contracts/errors.ts';
 import type { HttpEnv } from './errors.ts';
 
 // These are the web equivalents of the native Paseo reporting and management operations.
-// Setup runs in Paseo. Review generation, account, and settings require the owner session.
+// Setup runs in Paseo. Reset and Claude Code settings require the owner session.
 const operations: Readonly<Record<string, readonly RegExp[]>> = {
   GET: [
     /^\/api\/(?:bootstrap|hq|overview|series|year|models|records|sources|paseo-quota)$/,
-    /^\/api\/work-review$/,
+    /^\/api\/work-review(?:\/(?:account|automation))?$/,
     /^\/api\/prs(?:\/[^/]+)?$/,
     /^\/api\/usage\/(?:categories|groups(?:\/[^/]+\/roots)?)$/,
     /^\/api\/repos(?:\/discover)?$/,
@@ -26,6 +26,7 @@ const operations: Readonly<Record<string, readonly RegExp[]>> = {
     /^\/api\/repos\/[^/]+\/[^/]+\/recheck$/,
     /^\/api\/paseo-quota\/(?:claude|codex)\/check$/,
     /^\/api\/accounts\/(?:github|chatgpt)\/(?:connect|disconnect)$/,
+    /^\/api\/work-review\/(?:account\/(?:connect|disconnect)|automation|generate)$/,
   ],
   PUT: [/^\/api\/prs\/[^/]+\/links\/\d+$/, /^\/api\/accounts\/github\/app$/],
   DELETE: [/^\/api\/prs\/[^/]+\/links\/\d+$/, /^\/api\/repos\/[^/]+\/[^/]+$/],
@@ -98,6 +99,7 @@ export function createBrowserHandoff(origin: string, now: () => number) {
       const expires = credential.success ? sessions.get(credential.data) : undefined;
       if (!active || expires === undefined || expires <= now()) return c.json(unavailable, 401);
       if (!operations[method]?.some((route) => route.test(path))) return c.json(unavailable, 403);
+      if (method !== 'GET' && c.req.header('origin') !== origin) return c.json(unavailable, 403);
       return next();
     };
   }

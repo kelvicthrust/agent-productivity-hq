@@ -698,6 +698,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         now,
         local: deps.local,
         accountStatus: account ? () => account.status().status : undefined,
+        onAutomationEnabled: () => requestAutomaticReview(),
         worker:
           account && reviewPorts
             ? createWorkReviewWorker({
@@ -736,6 +737,16 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
           if (!deps.logger) clearLogFiles(config.logDir);
         },
       });
+      const runAutomaticReview = async () => {
+        if (closing || reset.running() || !review.getAutomation().enabled) return;
+        await activeRunner.idle();
+        if (!closing && !reset.running()) await review.tick();
+      };
+      const requestAutomaticReview = () => {
+        void runAutomaticReview().catch(() => {
+          logger.error('could not start automatic Work Review', { source: 'work_review' });
+        });
+      };
       /** A repo became readable: read it now rather than at the next 15-minute run. One that is going now is followed by one more. */
       const requestGithubSync = (): void => {
         if (closing || reset.running() || waitsForSetup()) return;
@@ -794,11 +805,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
                       {
                         name: 'work_review',
                         nextDelay: () => REFRESH_INTERVAL_MS,
-                        run: async () => {
-                          if (closing || reset.running() || !review.getAutomation().enabled) return;
-                          await activeRunner.idle();
-                          if (!closing && !reset.running()) await review.tick();
-                        },
+                        run: runAutomaticReview,
                       },
                     ]
                   : []),
@@ -807,10 +814,11 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       step('scheduler', { started: scheduler !== null });
       // On this machine for real: the first run starts once the server is listening, so the history appears without a click. On a
       // first launch (setup not finished) it is Setup's Finish that starts it, so nothing is read before the owner has chosen.
-      if (deps.local && scheduler !== null && adapters.length > 0) {
+      if (scheduler !== null) {
         firstRun = () => {
           if (waitsForSetup()) return;
-          activeRunner.start({ trigger: 'scheduler' });
+          if (deps.local && adapters.length > 0) activeRunner.start({ trigger: 'scheduler' });
+          if (account) requestAutomaticReview();
         };
       }
 

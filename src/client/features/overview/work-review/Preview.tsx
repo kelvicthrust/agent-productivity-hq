@@ -13,7 +13,6 @@ import {
   type Filters,
   type Period,
 } from '../../../lib/filters';
-import { isPaseoBrowser } from '../../../lib/paseoBrowser';
 import { GenerateReview } from './GenerateReview';
 import { CopyReview, ReviewReport } from './ReviewReport';
 import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
@@ -219,8 +218,7 @@ function ReviewFooter({
   href: string;
   copyFeedback: HTMLDivElement | null;
 }) {
-  const canManage = !isPaseoBrowser();
-  const account = useReviewAccount(false, canManage);
+  const account = useReviewAccount();
   const review = state?.review;
   const copyButton = useRef<HTMLButtonElement>(null);
   const [sawGeneration, setSawGeneration] = useState(false);
@@ -234,13 +232,12 @@ function ReviewFooter({
     if (doc.activeElement === doc.body && doc.hasFocus()) button.focus({ preventScroll: true });
   }, [completed]);
 
-  const canGenerate = canManage && account.data?.status === 'connected' && !account.isError;
-  const connect =
-    canManage && !review && state && !loadFailed && !account.isPending && !canGenerate;
+  const canGenerate = account.data?.status === 'connected' && !account.isError;
+  const connect = !review && state && !loadFailed && !account.isPending && !canGenerate;
   return (
     <footer className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-border px-4 py-3 min-[551px]:px-[22px] min-[551px]:py-[15px] [&>button]:justify-self-end [&>p]:col-span-full">
       <Link to={href} className={`${REVIEW_LINK} max-w-full [overflow-wrap:anywhere]`}>
-        {connect ? 'Manage ChatGPT connection' : canManage ? 'Manage review' : 'View saved reviews'}
+        {connect ? 'Manage ChatGPT connection' : 'Manage review'}
       </Link>
       {review ? (
         <CopyReview

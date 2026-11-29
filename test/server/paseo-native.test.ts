@@ -21,7 +21,12 @@ import type {
   RecordsResponse,
 } from '../../src/shared/contracts/prs.ts';
 import type { SeriesResponse, YearResponse } from '../../src/shared/contracts/series.ts';
-import type { WorkReviewState } from '../../src/shared/contracts/work-review.ts';
+import type {
+  WorkReviewAccount,
+  WorkReviewAutomation,
+  WorkReviewConnect,
+  WorkReviewState,
+} from '../../src/shared/contracts/work-review.ts';
 import { RefreshRun } from '../../src/shared/contracts/sources.ts';
 import type {
   ModelsResponse,
@@ -38,6 +43,12 @@ it('keeps the installed plugin report types aligned with the local API codecs', 
   type ApiOutputs = {
     overview: z.output<typeof OverviewResponse>;
     workReview: WorkReviewState;
+    workReviewAccount: WorkReviewAccount;
+    workReviewConnect: z.output<typeof WorkReviewConnect>;
+    workReviewDisconnect: WorkReviewAccount;
+    workReviewAutomation: WorkReviewAutomation;
+    workReviewSetAutomation: WorkReviewAutomation;
+    workReviewGenerate: WorkReviewState;
     series: z.output<typeof SeriesResponse>;
     year: z.output<typeof YearResponse>;
     models: z.output<typeof ModelsResponse>;
@@ -82,6 +93,8 @@ it('does not dispatch an unregistered operation or accept a route as an argument
   for (const request of [
     { operation: 'reset' },
     { operation: 'workReviewGenerate' },
+    { operation: 'workReviewGenerate', parameters: { consent: false } },
+    { operation: 'workReviewSetAutomation', parameters: { enabled: 'yes' } },
     { operation: 'workReview', parameters: { version: 0 } },
     { operation: 'workReview', parameters: { consent: true } },
     { operation: 'claudeHooks' },

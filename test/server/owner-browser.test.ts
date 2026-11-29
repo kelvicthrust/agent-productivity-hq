@@ -39,7 +39,7 @@ function browser(dataDir = tempDir(), now = () => Date.now()) {
 const fields = (code: string, next = '/sources') => new URLSearchParams({ code, next });
 
 it.each(['/work-review', '/delivery?section=work-review'])(
-  'unlocks %s with its report filters',
+  'redirects legacy %s to Paseo Work Review with its report filters',
   async (path) => {
     const { app, code, close } = browser();
     try {
@@ -48,19 +48,18 @@ it.each(['/work-review', '/delivery?section=work-review'])(
       const start = await app.request(link + '&ignore=ignored', {
         headers: owner,
       });
-      expect(start.status).toBe(401);
-      const form = await start.text();
-      expect(form).toContain('value="/work-review"');
-      expect(form).toContain('action="/unlock' + search.replaceAll('&', '&amp;') + '"');
-      expect(form).not.toContain('ignored');
-      const granted = await app.request('/unlock' + search, {
+      expect(start.status).toBe(302);
+      expect(start.headers.get('location')).toBe(
+        '/paseo/delivery?section=work-review&' + search.slice(1),
+      );
+      expect(start.headers.get('set-cookie')).toBeNull();
+      const rejected = await app.request('/unlock' + search, {
         method: 'POST',
         headers: { ...owner, ...formHeaders },
         body: fields(code, '/work-review'),
       });
-      expect(granted.status).toBe(303);
-      expect(granted.headers.get('location')).toBe('/work-review' + search);
-      expect(granted.headers.get('set-cookie')).toBeTruthy();
+      expect(rejected.status).toBe(400);
+      expect(rejected.headers.get('set-cookie')).toBeNull();
     } finally {
       close();
     }

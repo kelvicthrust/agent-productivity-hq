@@ -28,6 +28,9 @@ comma-separated string. Read operations use the same scope, coverage and cursor 
 | Native operation | HTTP route |
 | --- | --- |
 | `overview`, `series`, `year`, `models`, `records` | `GET /api/overview`, `/api/series`, `/api/year`, `/api/models`, `/api/records` |
+| `workReview` | `GET /api/work-review` |
+| `workReviewAccount`, `workReviewConnect`, `workReviewDisconnect` | `GET /api/work-review/account`, `POST /api/work-review/account/connect`, `POST /api/work-review/account/disconnect` |
+| `workReviewAutomation`, `workReviewSetAutomation`, `workReviewGenerate` | `GET` and `POST /api/work-review/automation`, `POST /api/work-review/generate` |
 | `prs`, `prDetail` | `GET /api/prs`, `GET /api/prs/{prId}` |
 | `prLinkSet`, `prLinkRemove` | `PUT` and `DELETE /api/prs/{prId}/links/{sessionId}` |
 | `usageCategories`, `usageGroups`, `usageRoots` | `GET /api/usage/categories`, `/api/usage/groups`, `/api/usage/groups/{groupKey}/roots` |
@@ -50,7 +53,8 @@ management requests. It lasts eight hours and is revoked when the
 share ends. The browser stores it in its tab's session storage.
 
 The session authorizes the native report and management operations shown above, plus bootstrap,
-roster, sources, the GitHub and ChatGPT connections, repo operations and managed quota. Setup
+roster, sources, the GitHub and ChatGPT connections, repo operations and managed quota. Work Review
+uses the same session for account management, generation and automatic refresh. Setup
 runs in Paseo. Reset and Claude Code settings, including legacy capture previews, use the Mac
 owner's browser session. The Tailscale owner check applies to both browser sessions.
 
@@ -739,7 +743,7 @@ paths:
       responses:
         "200": {description: Automatic refresh setting, content: {application/json: {schema: {$ref: "#/components/schemas/WorkReviewAutomation"}}}}
     post:
-      description: Opt in to or stop recurring current-week generation. Enabling requires completed setup and a connected Work Review account.
+      description: Opt in to or stop recurring current-week generation. Enabling requires completed setup and a connected Work Review account, and checks for an eligible update immediately.
       parameters: [{name: X-Agent-Productivity-Request, in: header, required: true, schema: {type: string, const: "1"}}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/WorkReviewAutomation"}}}}
       responses:

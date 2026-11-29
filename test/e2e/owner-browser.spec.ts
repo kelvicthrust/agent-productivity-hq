@@ -186,14 +186,15 @@ test('Open full dashboard enters a fresh browser without the owner code @a11y @r
     await expect(review.getByRole('button', { name: 'Copy update' })).toBeVisible();
     await expect(review).toHaveCSS('opacity', '1');
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-    await review.getByRole('link', { name: 'View saved reviews' }).click();
+    await review.getByRole('link', { name: 'Manage review' }).click();
     await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
     await expect(page.getByText('Shipped the dashboard improvements.')).toBeVisible();
     await page.getByLabel('Review version').selectOption('1');
     await expect(page.getByText('Started the dashboard improvements.')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Open owner Work Review' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Unlock Agent HQ' })).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'ChatGPT plan' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'ChatGPT plan' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Keep this week up to date' })).toBeVisible();
     await page.getByRole('link', { name: 'Sources & repos' }).click();
     await expect(page.getByRole('heading', { name: 'Sources & repos', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Open owner settings' })).toHaveAttribute(
@@ -209,5 +210,56 @@ test('Open full dashboard enters a fresh browser without the owner code @a11y @r
     advance(8 * 60 * 60 * 1_000);
     await page.reload();
     await expect(page.getByText(/reopen.*Paseo/i)).toBeVisible();
+  });
+});
+
+test('manages the Work Review connection and weekly refresh inside Paseo Delivery', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.context().route('https://auth.openai.com/**', (route) => route.abort());
+  await withPrivateShare(page, async ({ origin, share }) => {
+    let status = 'disconnected';
+    let enabled = false;
+    const writes: unknown[] = [];
+    await page.route(`${origin}/api/work-review/account`, async (route) => {
+      await route.fulfill({ json: { status, account: null, message: null } });
+    });
+    await page.route(`${origin}/api/work-review/account/connect`, async (route) => {
+      expect(
+        await route.request().headerValue('x-agent-productivity-browser-session'),
+      ).toBeTruthy();
+      status = 'pending';
+      await route.fulfill({
+        json: { url: 'https://auth.openai.com/api/accounts/authorize?client_id=fixture' },
+      });
+    });
+    await page.route(`${origin}/api/work-review/automation`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'POST') {
+        expect(await request.headerValue('x-agent-productivity-browser-session')).toBeTruthy();
+        const body = request.postDataJSON() as { enabled: boolean };
+        writes.push(body);
+        enabled = body.enabled;
+      }
+      await route.fulfill({ json: { enabled } });
+    });
+
+    const url = `${origin}/paseo/delivery?section=work-review`;
+    await page.goto(`${url}#ticket=${share.issueBrowserTicket()!.ticket}`);
+    const turnOn = page.getByRole('button', { name: 'Turn on automatic refresh' });
+    await expect(turnOn).toBeDisabled();
+    await page.getByRole('button', { name: 'Continue with ChatGPT' }).click();
+    await expect(page.getByRole('link', { name: 'Open ChatGPT sign-in' })).toBeVisible();
+    status = 'connected';
+    await page.getByRole('button', { name: 'Got it' }).click();
+    await expect(turnOn).toBeEnabled();
+    expect(writes).toEqual([]);
+    await turnOn.click();
+    await expect(page.getByRole('button', { name: 'Turn off automatic refresh' })).toBeEnabled();
+    expect(writes).toEqual([{ enabled: true }]);
+    await expect(page).toHaveURL(url);
+    await expect(page.getByRole('heading', { name: 'Unlock Agent HQ' })).toHaveCount(0);
+    expect(await page.context().cookies()).toEqual([]);
   });
 });

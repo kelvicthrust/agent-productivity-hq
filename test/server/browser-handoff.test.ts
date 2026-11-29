@@ -155,11 +155,17 @@ it('grants the usual reports and management operations with owner-only routes de
       '/api/prs',
       '/api/hq',
       '/api/work-review',
+      '/api/work-review/account',
+      '/api/work-review/automation',
     ]) {
       expect((await request(path, { headers })).status, path).toBe(200);
     }
     for (const [method, path, body, status] of [
       ['POST', '/api/accounts/github/connect', {}, 200],
+      ['POST', '/api/work-review/automation', { enabled: false }, 200],
+      ['POST', '/api/work-review/account/connect', {}, 502],
+      ['POST', '/api/work-review/account/disconnect', {}, 502],
+      ['POST', '/api/work-review/generate', { consent: true }, 502],
       [
         'PUT',
         `/api/prs/${encodeURIComponent(prId)}/links/${sessionId}`,
@@ -177,12 +183,6 @@ it('grants the usual reports and management operations with owner-only routes de
       ['PUT', '/api/hq/claude-hooks'],
       ['GET', '/api/accounts/claude/usage-capture/preview'],
       ['PUT', '/api/accounts/claude/usage-capture'],
-      ['GET', '/api/work-review/account'],
-      ['POST', '/api/work-review/account/connect'],
-      ['POST', '/api/work-review/account/disconnect'],
-      ['POST', '/api/work-review/generate'],
-      ['GET', '/api/work-review/automation'],
-      ['POST', '/api/work-review/automation'],
       ['POST', '/api/setup/reset'],
       ['POST', '/api/setup/complete'],
       ['POST', '/api/hq/hooks/claude'],
@@ -201,6 +201,18 @@ it('grants the usual reports and management operations with owner-only routes de
         })
       ).status,
     ).toBe(403);
+    expect((await request('/api/work-review/account')).status).toBe(401);
+    for (const [body, originHeader, status] of [
+      [{}, origin, 400],
+      [{ consent: true }, 'https://other.example.test', 403],
+    ] as const) {
+      const response = await request('/api/work-review/generate', {
+        method: 'POST',
+        headers: { ...headers, Origin: originHeader },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(status);
+    }
   });
 });
 

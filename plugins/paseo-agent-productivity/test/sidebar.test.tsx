@@ -3,7 +3,7 @@ import type {
   PluginOpenScreenInput,
   PluginScreenProps,
 } from '@getpaseo/plugin/client';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -345,6 +345,9 @@ beforeEach(() => {
     if (operation === 'repos') return ok({ active: [] });
     if (operation === 'usage') return ok({ providers: [] });
     if (operation === 'workReview') return ok({ status: 'idle', review: null, versions: [] });
+    if (operation === 'workReviewAccount')
+      return ok({ status: 'disconnected', account: null, message: null });
+    if (operation === 'workReviewAutomation') return ok({ enabled: false });
     throw new Error(`Unexpected operation ${operation}`);
   });
   installNativeRuntime.mockReset();
@@ -1095,11 +1098,85 @@ it('shows the saved review on launch, with evidence and versions accessible in P
   expect(copyText).toHaveBeenCalledWith(
     expect.stringContaining('Shipped the dashboard improvements.'),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'View saved reviews' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage review' }));
   fireEvent.click(await screen.findByRole('radio', { name: 'Version 1' }));
   await screen.findByRole('heading', { name: 'Started the dashboard improvements.' });
   expect(launch).not.toHaveBeenCalled();
   expect(handoff).not.toHaveBeenCalled();
+});
+
+it('connects ChatGPT, enables automatic reviews, and generates on demand from native Delivery', async () => {
+  const fallback = native.getMockImplementation()!;
+  const url = 'https://auth.openai.com/api/accounts/authorize?client_id=fixture';
+  let status = 'disconnected';
+  let enabled = false;
+  externalBrowser.open = vi.fn(async () => {
+    status = 'connected';
+  });
+  native.mockImplementation(async (input) => {
+    switch (input.operation) {
+      case 'workReviewAccount':
+        return ok({ status, message: null, account: null });
+      case 'workReviewConnect':
+        status = 'pending';
+        return ok({ url });
+      case 'workReviewAutomation':
+        return ok({ enabled });
+      case 'workReviewSetAutomation':
+        enabled = input.parameters?.enabled === true;
+        return ok({ enabled });
+      case 'workReviewGenerate':
+        return ok({ status: 'running' });
+      default:
+        return fallback(input);
+    }
+  });
+
+  renderLauncher(vi.fn());
+  fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Work Review.*No review/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Manage review' }));
+  const connect = await screen.findByRole('button', { name: 'Continue with ChatGPT' });
+  expect(
+    (screen.getByRole('button', { name: 'Turn on automatic refresh' }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  fireEvent.click(connect);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open ChatGPT sign-in' }));
+  await screen.findByText('Using ChatGPT plan');
+  expect(externalBrowser.open).toHaveBeenCalledWith(url);
+  await waitFor(() => {
+    expect(
+      (screen.getByRole('button', { name: 'Turn on automatic refresh' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on automatic refresh' }));
+  await screen.findByRole('button', { name: 'Turn off automatic refresh' });
+  expect(native).toHaveBeenCalledWith({
+    operation: 'workReviewSetAutomation',
+    parameters: { enabled: true },
+  });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Generate update' }));
+  const consent = screen.getByRole('dialog', { name: /Generate update for/ });
+  expect(consent.textContent).toContain('HQ sends selected session excerpts');
+  expect(native.mock.calls.some(([input]) => input.operation === 'workReviewGenerate')).toBe(false);
+  fireEvent.click(within(consent).getByRole('button', { name: 'Generate update' }));
+  await waitFor(() =>
+    expect(native).toHaveBeenCalledWith({
+      operation: 'workReviewGenerate',
+      parameters: {
+        start: '2026-11-16',
+        end: '2026-11-22',
+        provider: 'all',
+        author: 'mine',
+        consent: true,
+      },
+    }),
+  );
+  expect(handoff).not.toHaveBeenCalled();
+  expect(launch).not.toHaveBeenCalled();
 });
 
 it('puts the full dashboard and About actions beside Refresh', async () => {

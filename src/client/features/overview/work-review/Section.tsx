@@ -5,7 +5,6 @@ import { deliveryScopeLabel, usageScopeLabel } from '../../../../shared/domain/s
 import { ScopeLine } from '../../../components/ScopeLine';
 import { useBootstrap } from '../../../lib/bootstrap';
 import { useFilters, type Filters } from '../../../lib/filters';
-import { isPaseoBrowser } from '../../../lib/paseoBrowser';
 import { GenerateReview } from './GenerateReview';
 import { ReviewAccount } from './ReviewAccount';
 import { CopyReview, ReviewReport } from './ReviewReport';
@@ -14,7 +13,6 @@ import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
 export function WorkReviewSection() {
   const { filters } = useFilters();
   const timeZone = useBootstrap().data?.timezone;
-  const canManage = !isPaseoBrowser();
   return (
     <section aria-labelledby="delivery-review-title" className="flex min-w-0 flex-col gap-4">
       <div className="min-w-0">
@@ -33,33 +31,20 @@ export function WorkReviewSection() {
         </p>
       ) : (
         <>
-          <ReviewScope
-            key={reviewScopeKey(filters)}
-            filters={filters}
-            timeZone={timeZone}
-            canManage={canManage}
-          />
-          {canManage && <ReviewAccount />}
+          <ReviewScope key={reviewScopeKey(filters)} filters={filters} timeZone={timeZone} />
+          <ReviewAccount />
         </>
       )}
     </section>
   );
 }
 
-function ReviewScope({
-  filters,
-  timeZone,
-  canManage,
-}: {
-  filters: Filters;
-  timeZone: string;
-  canManage: boolean;
-}) {
+function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string }) {
   const [version, setVersion] = useState<number>();
   const result = useWorkReview(filters, version);
-  const account = useReviewAccount(false, canManage);
+  const account = useReviewAccount();
   const state = result.data;
-  const canGenerate = canManage && account.data?.status === 'connected' && !account.isError;
+  const canGenerate = account.data?.status === 'connected' && !account.isError;
 
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card">
@@ -101,7 +86,7 @@ function ReviewScope({
           {state.message ?? 'The work review couldn’t be generated. Try again.'}
         </p>
       )}
-      {!canManage && state?.status === 'running' && version === undefined && (
+      {!canGenerate && state?.status === 'running' && version === undefined && (
         <p role="status" className="text-copy text-ink-muted">
           Generating the work review…
         </p>
@@ -139,6 +124,8 @@ function ReviewScope({
       ) : state?.status === 'idle' ? (
         <p className="text-copy text-ink-muted">
           No review has been saved for this scope.
+          {account.data?.status === 'disconnected' &&
+            ' Connect ChatGPT below to generate your first review.'}
           {canGenerate &&
             ' Generate an update to summarize merged pull requests and local session progress.'}
         </p>

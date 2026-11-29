@@ -1,5 +1,5 @@
 import { copyText, Icon, Modal } from '@getpaseo/plugin/client/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { WorkReviewEvidence, WorkReviewVersion } from '../shared/report-contracts.ts';
@@ -27,6 +27,13 @@ import {
   useColors,
   useDashboardLayout,
 } from './native-ui.tsx';
+import {
+  NativeGenerateReview,
+  NativeReviewSettings,
+  nativeReviewAccountKey,
+  useNativeReviewAccount,
+  useNativeReviewAutomation,
+} from './native-work-review-actions.tsx';
 
 const sections = [
   ['shipped', 'Shipped'],
@@ -44,6 +51,7 @@ function reviewScope(filters: Filters) {
 
 function useReview(version?: number) {
   const { hostId, request, filters, bootstrap } = useDashboard();
+  const client = useQueryClient();
   const query = { ...reviewScope(filters), ...(version === undefined ? {} : { version }) };
   const followWeekly =
     version === undefined &&
@@ -51,15 +59,23 @@ function useReview(version?: number) {
     filters.author === 'mine' &&
     filters.provider === 'all' &&
     filters.repos.length === 0;
+  const automation = useNativeReviewAutomation(followWeekly);
   return useQuery({
     queryKey: [...hostQueryKey(hostId), 'workReview', query],
-    queryFn: () => request('workReview', query),
+    queryFn: async () => {
+      const state = await request('workReview', query);
+      if (version === undefined && state.status === 'failed')
+        void client.invalidateQueries({ queryKey: nativeReviewAccountKey(hostId), exact: true });
+      return state;
+    },
     retry: false,
     refetchInterval: ({ state }) =>
       version === undefined && state.data?.status === 'running'
         ? 1_500
-        : followWeekly && state.data
-          ? 5 * 60_000
+        : followWeekly && automation.data?.enabled && state.data
+          ? state.data.status === 'idle' && !state.data.review
+            ? 15_000
+            : 5 * 60_000
           : false,
   });
 }
@@ -303,7 +319,7 @@ export function NativeWorkReviewPreview() {
               <ReviewContent result={result} context={context} />
               <NativeActions>
                 <NativeButton
-                  label="View saved reviews"
+                  label="Manage review"
                   onPress={() => {
                     setOpen(false);
                     navigate('work-review');
@@ -321,7 +337,12 @@ export function NativeWorkReviewPreview() {
 
 export function NativeWorkReview() {
   const { filters } = useDashboard();
-  return <ReviewScope key={JSON.stringify(reviewScope(filters))} />;
+  return (
+    <>
+      <ReviewScope key={JSON.stringify(reviewScope(filters))} />
+      <NativeReviewSettings />
+    </>
+  );
 }
 
 function ReviewScope() {
@@ -329,6 +350,7 @@ function ReviewScope() {
   const { filters, bootstrap } = context;
   const [version, setVersion] = useState<number>();
   const result = useReview(version);
+  const account = useNativeReviewAccount();
   const { review, versions = [], changed, status, locked } = result.data ?? {};
   const options = versions.length ? versions : version === undefined ? [] : [version];
   return (
@@ -354,6 +376,16 @@ function ReviewScope() {
           range={formatRange(filters.start, filters.end)}
         />
       )}
+      {version === undefined &&
+        result.data &&
+        !result.isError &&
+        account.data?.status === 'connected' &&
+        !account.isError && (
+          <NativeGenerateReview
+            state={result.data}
+            onRequest={() => Promise.all([result.refetch(), account.refetch()])}
+          />
+        )}
       {review && changed && status === 'idle' && version === undefined && (
         <NativeText announce tone="foregroundMuted">
           {locked

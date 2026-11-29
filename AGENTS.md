@@ -37,6 +37,12 @@ experience in the same PR and verify both surfaces. Match the behavior, states,
 and actions using each surface’s native controls and documented access policy.
 For a shared web change, also check the remote dashboard opened from Paseo.
 
+Every in-app action must be available and manageable from the surface where it
+is offered, using the app's existing authorized session. Never create a separate
+unlock screen, unlock code, or owner-browser detour for an in-app action. Show
+required consent in context and use the provider's own sign-in when required.
+See the [in-app action requirement](PRODUCT.md#in-app-actions).
+
 Keep local usage and account reports separate. Paseo adds enrichment, never tokens. Count a PR once
 regardless of its linked sessions, and never allocate session tokens to PRs. Read transcript content in memory only. Retain permitted metadata and evidence identifiers. The [Work Review](docs/tech/data-and-sources.md#work-review) opt-in permits sending selected excerpts to OpenAI and retaining derived notes and reports. Preserve loopback-only
 serving, the outbound boundary and approved credential storage. The app changes a provider's settings only when the owner

@@ -25,6 +25,12 @@ type PrSession = { prId: string; sessionId: number };
 export interface ReportInputs {
   overview: OverviewFilters;
   workReview: OverviewFilters & { version?: number | undefined };
+  workReviewAccount: Record<string, never>;
+  workReviewConnect: { newProfile?: boolean };
+  workReviewDisconnect: Record<string, never>;
+  workReviewAutomation: Record<string, never>;
+  workReviewSetAutomation: WorkReviewAutomation;
+  workReviewGenerate: OverviewFilters & { consent: true; revision?: boolean };
   series: OverviewFilters & { gran?: Granularity | undefined };
   year: Pick<OverviewFilters, 'repos' | 'author'>;
   models: UsageFilters;
@@ -44,6 +50,12 @@ export interface ReportInputs {
 export const reportOperations = [
   'overview',
   'workReview',
+  'workReviewAccount',
+  'workReviewConnect',
+  'workReviewDisconnect',
+  'workReviewAutomation',
+  'workReviewSetAutomation',
+  'workReviewGenerate',
   'series',
   'year',
   'models',
@@ -458,6 +470,12 @@ export interface RefreshRun {
 
 export interface ReportOutputs {
   workReview: WorkReviewState;
+  workReviewAccount: WorkReviewAccount;
+  workReviewConnect: { url: string };
+  workReviewDisconnect: WorkReviewAccount;
+  workReviewAutomation: WorkReviewAutomation;
+  workReviewSetAutomation: WorkReviewAutomation;
+  workReviewGenerate: WorkReviewState;
   overview: OverviewResponse;
   series: SeriesResponse;
   year: YearResponse;
@@ -503,4 +521,14 @@ export interface WorkReviewState {
   versions: number[];
   changed: boolean;
   locked: boolean;
+}
+
+export interface WorkReviewAccount {
+  status: 'unavailable' | 'disconnected' | 'pending' | 'connected' | 'needs_consent';
+  account: string | null;
+  message: string | null;
+}
+
+export interface WorkReviewAutomation {
+  enabled: boolean;
 }

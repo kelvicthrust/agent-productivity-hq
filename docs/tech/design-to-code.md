@@ -21,7 +21,8 @@ composition. The earlier prototype comparisons below remain evidence for their c
 
 - Overview places the Work Review card between the headline metrics and the aligned chart.
   Its modal keeps the management link on the left and the primary action on the right.
-  Management opens the Work Review section in Delivery with the current filter scope. The
+  Management opens the Work Review section in Delivery with the current filter scope. That section
+  includes connection, generation, and automatic refresh controls in the web dashboard and both Paseo views. The
   desktop sidebar links directly to that section. On phones, the Delivery tab contains both
   the merged PR list and Work Review.
 - Overview renders the aligned chart, Recently merged and By repository, then Account-reported

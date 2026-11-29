@@ -10,7 +10,7 @@ import { addActiveSession, addRepo } from '../server/usage/helpers.ts';
 
 const HOUR = 3_600_000;
 
-function fixture() {
+function fixture(onAutomationEnabled?: () => void) {
   const db = memoryDb();
   setMeta(db, 'github_login', 'me');
   setMeta(db, 'setup_completed_at', '1');
@@ -55,6 +55,7 @@ function fixture() {
       now: () => time,
       worker,
       accountStatus: () => (connected ? 'connected' : 'disconnected'),
+      ...(onAutomationEnabled ? { onAutomationEnabled } : {}),
     });
   const service = createService();
   const filters = { start: '2026-10-26', end: '2026-11-01', author: 'all' };
@@ -62,6 +63,30 @@ function fixture() {
 }
 
 describe('automatic current-week review', () => {
+  it('requests an immediate update only when automation transitions to enabled', async () => {
+    const firstCheck = vi.fn();
+    const { db, service, worker, add } = fixture(() => firstCheck());
+    firstCheck.mockImplementation(() => {
+      expect(service.getAutomation().enabled).toBe(true);
+      void service.tick();
+    });
+    try {
+      add(2, 'me', NOW);
+      expect(service.read({}).review).toBeNull();
+      expect(firstCheck).not.toHaveBeenCalled();
+      await service.setAutomation(true);
+      await service.idle();
+      expect(service.read({}).versions).toEqual([1]);
+      await service.setAutomation(true);
+      await service.setAutomation(false);
+      expect(firstCheck).toHaveBeenCalledOnce();
+      expect(worker.summarize).toHaveBeenCalledOnce();
+    } finally {
+      await service.close();
+      db.close();
+    }
+  });
+
   it('requires opt-in, uses the default calendar week, and updates only when there is evidence', async () => {
     const { db, service, worker, add, advance, filters } = fixture();
     addRepo(db, 'me/other');

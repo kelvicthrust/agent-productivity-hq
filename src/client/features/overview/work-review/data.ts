@@ -9,7 +9,6 @@ import { overviewQuery } from '../../../lib/analytics';
 import { apiGet, apiSend, queryString } from '../../../lib/api';
 import { useBootstrap } from '../../../lib/bootstrap';
 import { weekEnd, weekStart, type Filters } from '../../../lib/filters';
-import { isPaseoBrowser } from '../../../lib/paseoBrowser';
 import { queryKeys } from '../../../lib/queryClient';
 
 const PATH = '/api/work-review';
@@ -19,6 +18,7 @@ const AUTOMATION_PATH = `${PATH}/automation`;
 const AUTOMATION_KEY = ['work-review-automation'] as const;
 // An open view can discover background updates without repeatedly collecting a week's evidence.
 const AUTOMATION_READ_INTERVAL_MS = 5 * 60_000;
+const AUTOMATION_SETTING_INTERVAL_MS = 60_000;
 
 export const reviewScopeKey = (filters: Filters): string => queryString(overviewQuery(filters));
 
@@ -37,10 +37,8 @@ export function useWorkReview(filters: Filters, version?: number) {
     filters.author === 'mine' &&
     filters.provider === 'all' &&
     filters.repos.length === 0;
-  const paseo = isPaseoBrowser();
-  const automation = useReviewAutomation(automationScope && !paseo);
-  const followAutomaticUpdates =
-    automationScope && (paseo || (!automation.isError && automation.data?.enabled));
+  const automation = useReviewAutomation(automationScope);
+  const followAutomaticUpdates = automationScope && !automation.isError && automation.data?.enabled;
   return useQuery({
     queryKey: reviewKey(filters, version),
     queryFn: async ({ signal }) => {
@@ -48,15 +46,16 @@ export function useWorkReview(filters: Filters, version?: number) {
         signal,
         query: { ...overviewQuery(filters), version },
       });
-      if (!paseo && state.status === 'failed')
+      if (state.status === 'failed')
         void client.invalidateQueries({ queryKey: ACCOUNT_KEY, exact: true });
       return state;
     },
     refetchInterval: ({ state }) => {
       if (state.data?.status === 'running') return 1_500;
-      return followAutomaticUpdates && state.data?.locked === false
-        ? AUTOMATION_READ_INTERVAL_MS
-        : false;
+      if (!followAutomaticUpdates || state.data?.locked !== false) return false;
+      return state.data.status === 'idle' && !state.data.review
+        ? 15_000
+        : AUTOMATION_READ_INTERVAL_MS;
     },
   });
 }
@@ -87,10 +86,9 @@ export function useGenerateWorkReview(filters: Filters) {
   });
 }
 
-export function useReviewAccount(pollPending = false, enabled = true) {
+export function useReviewAccount(pollPending = false) {
   return useQuery({
     queryKey: ACCOUNT_KEY,
-    enabled,
     queryFn: ({ signal }) => apiGet(ACCOUNT_PATH, WorkReviewAccount, { signal }),
     refetchInterval: (query) =>
       pollPending && query.state.data?.status === 'pending' ? 2_000 : false,
@@ -102,7 +100,7 @@ export function useReviewAutomation(enabled = true) {
     queryKey: AUTOMATION_KEY,
     queryFn: ({ signal }) => apiGet(AUTOMATION_PATH, WorkReviewAutomation, { signal }),
     enabled,
-    refetchInterval: ({ state }) => (state.data?.enabled ? AUTOMATION_READ_INTERVAL_MS : false),
+    refetchInterval: AUTOMATION_SETTING_INTERVAL_MS,
   });
 }
 
@@ -113,7 +111,12 @@ export function useChangeReviewAutomation() {
       apiSend('POST', AUTOMATION_PATH, WorkReviewAutomation, { enabled }),
     onError: () => client.invalidateQueries({ queryKey: ACCOUNT_KEY }),
     // A disconnect or lost response may have changed the setting while this request was in flight.
-    onSettled: () => client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
+        client.invalidateQueries({ queryKey: queryKeys.analytics('work-review') }),
+      ]);
+    },
   });
 }
 
