@@ -112,6 +112,10 @@ jobs:
           pnpm pack:paseo
           pnpm test:cli-package
           pnpm test:paseo-package
+      - name: Compile the Paseo archive with Paseo
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bash scripts/test-paseo-compiler.sh "dist/paseo/kelvicthrust-paseo-agent-productivity-hq-$VERSION.tgz"
       - name: Gather release assets
         env:
           VERSION: ${{ needs.version.outputs.version }}

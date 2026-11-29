@@ -2,7 +2,9 @@
 
 ## Release with GitHub Actions
 
-The [Release workflow](../../.github/workflows/release.yml) builds both packages on a GitHub-hosted Apple Silicon runner. It runs `pnpm verify` and both package smoke tests, then uploads the tarballs and `SHA256SUMS` to the workflow run. Use **Actions → Release → Run workflow** to build and download these assets without publishing.
+The [Release workflow](../../.github/workflows/release.yml) builds both packages on a GitHub-hosted Apple Silicon runner. It runs `pnpm verify` and both package smoke tests. The build also downloads the pinned Apple Silicon Paseo app, verifies its SHA-256, and compiles the client and server from the exact Paseo tarball before uploading the release assets. A compiler failure stops publication. Use **Actions → Release → Run workflow** to exercise these checks and download the assets without publishing.
+
+On Apple Silicon, run `bash scripts/test-paseo-compiler.sh <paseo-tarball>` to run the same compiler check locally. When changing the Paseo pin, update the version and official ZIP checksum in the script and verify its bundled compiler entry point.
 
 ### Configure npm once
 
