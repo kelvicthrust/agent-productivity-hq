@@ -1,5 +1,5 @@
 import { Button } from '@astryxdesign/core/Button';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { formatRange } from '../../../../shared/domain/periods';
 import { deliveryScopeLabel, usageScopeLabel } from '../../../../shared/domain/scope';
 import { ScopeLine } from '../../../components/ScopeLine';
@@ -30,106 +30,156 @@ export function WorkReviewSection() {
           Loading work review…
         </p>
       ) : (
-        <>
-          <ReviewScope key={reviewScopeKey(filters)} filters={filters} timeZone={timeZone} />
-          <ReviewAccount />
-        </>
+        <ReviewScope filters={filters} timeZone={timeZone} />
       )}
     </section>
   );
 }
 
 function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string }) {
-  const [version, setVersion] = useState<number>();
+  const scope = reviewScopeKey(filters);
+  const [selection, setSelection] = useState<{ scope: string; version?: number }>({ scope });
+  if (selection.scope !== scope) setSelection({ scope });
+  const version = selection.scope === scope ? selection.version : undefined;
   const result = useWorkReview(filters, version);
   const account = useReviewAccount();
   const state = result.data;
+  const range = formatRange(filters.start, filters.end);
   const canGenerate = account.data?.status === 'connected' && !account.isError;
+  const activation = state?.review === null && version === undefined && !result.isError;
+  const generateButton = useRef<HTMLButtonElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const [startedScope, setStartedScope] = useState<string>();
+  if (state?.status === 'running' && !state.review && startedScope !== scope)
+    setStartedScope(scope);
+  const firstReviewReady =
+    startedScope === scope && Boolean(state?.review) && version === undefined;
+  useLayoutEffect(() => {
+    const button = copyButton.current;
+    if (!firstReviewReady || !button) return;
+    const doc = button.ownerDocument;
+    if (doc.activeElement === doc.body && doc.hasFocus()) button.focus({ preventScroll: true });
+  }, [firstReviewReady]);
 
   return (
-    <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card">
-      <div className="flex flex-wrap items-center gap-3 empty:hidden">
-        {version === undefined && state && canGenerate && (
-          <GenerateReview filters={filters} state={state} />
-        )}
-        {state?.review && (
-          <CopyReview
-            key={state.review.version}
-            review={state.review}
-            range={formatRange(filters.start, filters.end)}
-          />
-        )}
-        {(version !== undefined || (state?.versions.length ?? 0) > 1) && (
-          <label className="inline-flex flex-wrap items-center gap-2 text-label font-semibold text-ink">
-            Review version
-            <select
-              value={version ?? ''}
-              onChange={(event) =>
-                setVersion(event.target.value ? Number(event.target.value) : undefined)
-              }
-              className="rounded-sm border border-control-border bg-surface px-2 py-1 text-copy text-ink max-[719px]:min-h-11"
-            >
-              <option value="">Latest version</option>
-              {(state?.versions ?? (version === undefined ? [] : [version]))
-                .toSorted((a, b) => b - a)
-                .map((number) => (
-                  <option key={number} value={number}>
-                    Version {number}
-                  </option>
-                ))}
-            </select>
-          </label>
-        )}
-      </div>
-      {state?.status === 'failed' && version === undefined && (
-        <p role="alert" className="text-copy text-danger">
-          {state.message ?? 'The work review couldn’t be generated. Try again.'}
-        </p>
-      )}
-      {!canGenerate && state?.status === 'running' && version === undefined && (
-        <p role="status" className="text-copy text-ink-muted">
-          Generating the work review…
-        </p>
-      )}
-      {state?.review && state.changed && state.status === 'idle' && version === undefined && (
-        <p role="status" className="text-copy text-ink-muted">
-          {state.locked
-            ? 'New evidence is available for this closed period.'
-            : 'New evidence is available for this period.'}
-        </p>
-      )}
-      {result.isPending && (
-        <p role="status" className="text-copy text-ink-muted">
-          Loading work review…
-        </p>
-      )}
-      {result.isError && !state && (
-        <div className="flex flex-wrap items-center gap-3" role="alert">
-          <p className="text-copy text-danger">Couldn’t load the work review.</p>
-          <Button
-            label="Try again"
-            size="sm"
-            variant="secondary"
-            onClick={() => void result.refetch()}
-          />
+    <>
+      {!activation && (
+        <div
+          key={scope}
+          className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card"
+        >
+          <div className="flex flex-wrap items-center gap-3 empty:hidden">
+            {version === undefined && state?.review && canGenerate && (
+              <GenerateReview filters={filters} state={state} />
+            )}
+            {state?.review && (
+              <CopyReview
+                key={state.review.version}
+                review={state.review}
+                range={range}
+                actionRef={copyButton}
+              />
+            )}
+            {(version !== undefined || (state?.versions.length ?? 0) > 1) && (
+              <label className="inline-flex flex-wrap items-center gap-2 text-label font-semibold text-ink">
+                Review version
+                <select
+                  value={version ?? ''}
+                  onChange={(event) =>
+                    setSelection(
+                      event.target.value
+                        ? { scope, version: Number(event.target.value) }
+                        : { scope },
+                    )
+                  }
+                  className="rounded-sm border border-control-border bg-surface px-2 py-1 text-copy text-ink max-[719px]:min-h-11"
+                >
+                  <option value="">Latest version</option>
+                  {(state?.versions ?? (version === undefined ? [] : [version]))
+                    .toSorted((a, b) => b - a)
+                    .map((number) => (
+                      <option key={number} value={number}>
+                        Version {number}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </div>
+          {state?.status === 'failed' && version === undefined && (
+            <p role="alert" className="text-copy text-danger">
+              {state.message ?? 'The work review couldn’t be generated. Try again.'}
+            </p>
+          )}
+          {!canGenerate && state?.status === 'running' && version === undefined && (
+            <p role="status" className="text-copy text-ink-muted">
+              Generating the work review…
+            </p>
+          )}
+          {state?.review && state.changed && state.status === 'idle' && version === undefined && (
+            <p role="status" className="text-copy text-ink-muted">
+              {state.locked
+                ? 'New evidence is available for this closed period.'
+                : 'New evidence is available for this period.'}
+            </p>
+          )}
+          {result.isPending && (
+            <p role="status" className="text-copy text-ink-muted">
+              Loading work review…
+            </p>
+          )}
+          {result.isError && (
+            <div className="flex flex-wrap items-center gap-3" role="alert">
+              <p className="text-copy text-danger">
+                {state?.review
+                  ? 'Couldn’t refresh the work review. Showing the last saved update.'
+                  : 'Couldn’t load the work review.'}
+              </p>
+              <Button
+                label="Try again"
+                size="sm"
+                variant="secondary"
+                onClick={() => void result.refetch()}
+              />
+            </div>
+          )}
+          {state?.review ? (
+            <ReviewReport
+              key={state.review.version}
+              review={state.review}
+              timeZone={timeZone}
+              headingLevel={3}
+            />
+          ) : null}
         </div>
       )}
-      {state?.review ? (
-        <ReviewReport
-          key={state.review.version}
-          review={state.review}
-          timeZone={timeZone}
-          headingLevel={3}
-        />
-      ) : state?.status === 'idle' ? (
-        <p className="text-copy text-ink-muted">
-          No review has been saved for this scope.
-          {account.data?.status === 'disconnected' &&
-            ' Connect ChatGPT below to generate your first review.'}
-          {canGenerate &&
-            ' Generate an update to summarize merged pull requests and local session progress.'}
-        </p>
-      ) : null}
-    </div>
+      <ReviewAccount
+        showWelcome={Boolean(state) && !result.isError}
+        activation={
+          activation && state
+            ? {
+                range,
+                action: (
+                  <GenerateReview
+                    key={scope}
+                    filters={filters}
+                    state={state}
+                    actionRef={generateButton}
+                  />
+                ),
+                running: state.status === 'running',
+                error:
+                  state.status === 'failed'
+                    ? (state.message ?? 'The work review couldn’t be generated. Try again.')
+                    : null,
+                focusAction: () => generateButton.current?.focus(),
+              }
+            : undefined
+        }
+      />
+      <p role="status" className="sr-only">
+        {firstReviewReady ? 'Work Review ready.' : ''}
+      </p>
+    </>
   );
 }

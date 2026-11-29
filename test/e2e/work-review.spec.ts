@@ -250,7 +250,7 @@ test('the open default week shows an automatic update without polling other scop
     await settings;
   }
   await openDefaultWeek();
-  await expect(card).toHaveText(/No review has been saved/);
+  await expect(card).toHaveText(/Generate review/);
   saved = REVIEW;
   await page.clock.fastForward('05:10');
   await expect(card).toContainText(REVIEW.headline);
@@ -295,16 +295,16 @@ test('Work Review offers sign-in again after a rejected grant', async ({ page })
   );
   await page.goto(`${ORIGIN}/work-review?start=2026-10-26&end=2026-11-01&author=all`);
   await acknowledgePlan(page);
-  const account = page.getByRole('region', { name: 'ChatGPT plan' });
+  const account = page.getByRole('region', { name: 'Generate a work review' });
   await expect(account).toContainText('Using ChatGPT plan');
-  await page.getByRole('button', { name: 'Generate update' }).click();
+  await page.getByRole('button', { name: 'Generate review' }).click();
   await page
-    .getByRole('dialog', { name: /^Generate update/ })
-    .getByRole('button', { name: 'Generate update' })
+    .getByRole('dialog', { name: /^Generate review/ })
+    .getByRole('button', { name: 'Generate review' })
     .click();
   await expect(page.getByRole('alert')).toHaveText(message);
   await expect(account.getByRole('button', { name: 'Continue with ChatGPT' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Generate update' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Generate review' })).toHaveCount(0);
 });
 
 async function acknowledgePlan(page: Page) {
@@ -314,11 +314,44 @@ async function acknowledgePlan(page: Page) {
     'href',
     'https://chatgpt.com/settings/usage',
   );
-  await welcome.getByRole('button', { name: 'Got it' }).click();
+  await welcome.getByRole('button', { name: 'Continue to Work Review' }).click();
   await expect(welcome).toBeHidden();
 }
 
-test('Overview opens a scoped review in place, asks for consent, and copies the report @a11y @responsive', async ({
+test('keeps keyboard focus when a loading review resolves to an empty scope', async ({ page }) => {
+  await openWorld(page);
+  let unblock!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  await mockReview(
+    page,
+    () => EMPTY,
+    () => EMPTY,
+  );
+  await page.route(
+    (url) => url.pathname === '/api/work-review',
+    async (route) => {
+      await wait;
+      await route.fallback();
+    },
+  );
+  await page.goto(ORIGIN);
+  const card = page.getByRole('button', { name: /^Work Review/ });
+  await expect(card).toContainText('Loading the work review');
+  await card.click();
+  const preview = page.getByRole('dialog', { name: 'Weekly work review' });
+  await expect(preview).toBeVisible();
+  unblock();
+  await expect(preview).not.toContainText('Loading the work review');
+  await page.keyboard.press('Escape');
+  await expect(card).toBeFocused();
+  await expect(card).toContainText('Generate review');
+  await card.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Generate a work review' })).toBeVisible();
+});
+
+test('Overview starts an empty review in Delivery and opens the saved review in place @a11y @responsive', async ({
   page,
 }) => {
   await openWorld(page);
@@ -361,14 +394,15 @@ test('Overview opens a scoped review in place, asks for consent, and copies the 
 
   const preview = page.getByRole('region', { name: 'Work Review' });
   const card = preview.getByRole('button', { name: /^Work Review/ });
-  await expect(preview.getByRole('button')).toHaveCount(1);
+  await expect(card).toHaveText(/Generate review/);
   await expect(customRange).toBeHidden();
   await card.click();
-  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
-  const close = modal.getByRole('button', { name: 'Close', exact: true });
-  await expect(close).toBeFocused();
-  const generate = modal.getByRole('button', { name: 'Generate update' });
-  const disclosure = page.getByRole('dialog', { name: /^Generate update/ });
+  await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
+  await acknowledgePlan(page);
+  const generate = page
+    .getByRole('region', { name: 'Generate a work review' })
+    .getByRole('button', { name: 'Generate review' });
+  const disclosure = page.getByRole('dialog', { name: /^Generate review/ });
   await generate.click();
   await expect(disclosure).toContainText('selected session excerpts and pull request metadata');
   await expect(disclosure).toContainText('for cloud processing');
@@ -381,9 +415,8 @@ test('Overview opens a scoped review in place, asks for consent, and copies the 
   expect(generations).toHaveLength(0);
 
   await generate.click();
-  await disclosure.getByRole('button', { name: 'Generate update' }).click();
-  await expect(modal).toContainText(REVIEW.headline);
-  await expect(modal.getByRole('button', { name: 'Copy update' })).toBeFocused();
+  await disclosure.getByRole('button', { name: 'Generate review' }).click();
+  await expect(page.getByRole('heading', { name: REVIEW.headline })).toBeVisible();
   expect(generations).toEqual([
     {
       body: { consent: true },
@@ -391,9 +424,11 @@ test('Overview opens a scoped review in place, asks for consent, and copies the 
     },
   ]);
 
-  await expect(page).toHaveURL(
-    `${ORIGIN}/?start=2026-10-26&end=2026-11-01&provider=codex&author=all`,
-  );
+  await page.goto(`${ORIGIN}/?start=2026-10-26&end=2026-11-01&provider=codex&author=all`);
+  await card.click();
+  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
+  const close = modal.getByRole('button', { name: 'Close', exact: true });
+  await expect(close).toBeFocused();
   const manage = modal.getByRole('link', { name: 'Manage review' });
   const copy = modal.getByRole('button', { name: 'Copy update' });
   const target = new URL((await manage.getAttribute('href'))!, ORIGIN);

@@ -1,6 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type Ref } from 'react';
 import type { WorkReviewState } from '../../../../shared/contracts/work-review';
 import { formatRange } from '../../../../shared/domain/periods';
 import { ApiRequestError } from '../../../lib/api';
@@ -9,7 +9,15 @@ import { useGenerateWorkReview } from './data';
 
 const TOUCH = 'max-[719px]:min-h-11';
 
-export function GenerateReview({ filters, state }: { filters: Filters; state: WorkReviewState }) {
+export function GenerateReview({
+  filters,
+  state,
+  actionRef,
+}: {
+  filters: Filters;
+  state: WorkReviewState;
+  actionRef?: Ref<HTMLButtonElement>;
+}) {
   const generate = useGenerateWorkReview(filters);
   const [open, setOpen] = useState(false);
   const confirming = useRef(false);
@@ -20,7 +28,7 @@ export function GenerateReview({ filters, state }: { filters: Filters; state: Wo
   const label = revision
     ? 'Create revision'
     : state.review === null
-      ? 'Generate update'
+      ? 'Generate review'
       : 'Update review';
   const error =
     generate.error instanceof ApiRequestError
@@ -31,7 +39,8 @@ export function GenerateReview({ filters, state }: { filters: Filters; state: Wo
     <>
       {(canGenerate || busy) && (
         <Button
-          label={busy ? 'Generating update…' : label}
+          ref={actionRef}
+          label={busy ? 'Generating review…' : label}
           size="sm"
           variant="primary"
           className={`${TOUCH} aria-disabled:cursor-default aria-disabled:opacity-70`}

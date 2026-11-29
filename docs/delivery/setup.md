@@ -83,11 +83,12 @@ with OpenAI and keeps its connection in macOS Keychain. You can disconnect or ch
 different account from Work Review.
 
 In Paseo, use the Work Review card on **HQ** or **Overview** to read and copy saved reports.
-**Manage review** opens **Delivery → Work Review**. Connect ChatGPT, generate a report,
+An empty card or **Manage review** opens **Delivery → Work Review**. Connect ChatGPT, generate a report,
 configure automatic refresh, and browse saved versions on that page in the native plugin
 or the browser dashboard opened from Paseo.
 
-Select a period and choose **Generate update** to confirm which evidence goes to OpenAI.
+After HQ confirms the connection, choose **Generate review** in the same panel. Confirm
+the selected date range and what HQ sends to OpenAI. The saved review appears on that page.
 Opening a saved review uses no plan allowance. If GPT-6 Luna is unavailable to the
 connected account, HQ shows the reason and keeps your last successful review.
 

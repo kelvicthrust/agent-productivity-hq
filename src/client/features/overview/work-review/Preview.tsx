@@ -1,7 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { useId, useState, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 import type { WorkReviewState } from '../../../../shared/contracts/work-review';
 import { formatRange } from '../../../../shared/domain/periods';
 import { deliveryScopeLabel, usageScopeLabel } from '../../../../shared/domain/scope';
@@ -13,7 +13,6 @@ import {
   type Filters,
   type Period,
 } from '../../../lib/filters';
-import { GenerateReview } from './GenerateReview';
 import { CopyReview, ReviewReport } from './ReviewReport';
 import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
 
@@ -81,12 +80,19 @@ function PreviewContent({
   period: Period;
 }) {
   const result = useWorkReview(filters);
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<HTMLDivElement | null>(null);
   const id = useId();
   const state = result.data;
   const review = state?.review;
   const range = formatRange(filters.start, filters.end);
+  const readyToStart = state?.status === 'idle' && !review && !result.isError && !open;
+  const account = useReviewAccount(false, readyToStart);
+  const startLabel =
+    account.data?.status === 'connected' && !account.isError
+      ? 'Generate review'
+      : 'Set up Work Review';
   const title = PERIOD_TITLE[period] ?? 'Work review';
   const summary =
     review?.headline ??
@@ -96,16 +102,20 @@ function PreviewContent({
         ? 'The work review couldn’t be loaded or generated.'
         : result.isPending
           ? 'Loading the work review…'
-          : 'No review has been saved for this scope.');
+          : `${startLabel} · ${range}`);
 
   return (
     <>
       <button
         type="button"
         className={CARD}
-        aria-haspopup="dialog"
-        aria-controls={id}
+        aria-haspopup={readyToStart ? undefined : 'dialog'}
+        aria-controls={readyToStart ? undefined : id}
         onClick={(event) => {
+          if (readyToStart) {
+            void navigate(href);
+            return;
+          }
           event.currentTarget.focus({ preventScroll: true });
           setOpen(true);
         }}
@@ -188,14 +198,7 @@ function PreviewContent({
               ref={setCopyFeedback}
               className="max-h-[28dvh] shrink-0 overflow-y-auto px-4 py-2 empty:hidden min-[551px]:px-[22px]"
             />
-            <ReviewFooter
-              state={state}
-              loadFailed={result.isError}
-              filters={filters}
-              range={range}
-              href={href}
-              copyFeedback={copyFeedback}
-            />
+            <ReviewFooter state={state} range={range} href={href} copyFeedback={copyFeedback} />
           </>
         )}
       </Dialog>
@@ -204,40 +207,23 @@ function PreviewContent({
 }
 
 function ReviewFooter({
-  filters,
   state,
-  loadFailed,
   range,
   href,
   copyFeedback,
 }: {
-  filters: Filters;
   state: WorkReviewState | undefined;
-  loadFailed: boolean;
   range: string;
   href: string;
   copyFeedback: HTMLDivElement | null;
 }) {
-  const account = useReviewAccount();
   const review = state?.review;
-  const copyButton = useRef<HTMLButtonElement>(null);
   const [sawGeneration, setSawGeneration] = useState(false);
   if (!sawGeneration && !review && state?.status === 'running') setSawGeneration(true);
-  const completed = sawGeneration && Boolean(review);
-  useLayoutEffect(() => {
-    const button = copyButton.current;
-    if (!completed || !button) return;
-    const doc = button.ownerDocument;
-    // Removing the focused Generate button can leave focus on the document body.
-    if (doc.activeElement === doc.body && doc.hasFocus()) button.focus({ preventScroll: true });
-  }, [completed]);
-
-  const canGenerate = account.data?.status === 'connected' && !account.isError;
-  const connect = !review && state && !loadFailed && !account.isPending && !canGenerate;
   return (
     <footer className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-border px-4 py-3 min-[551px]:px-[22px] min-[551px]:py-[15px] [&>button]:justify-self-end [&>p]:col-span-full">
       <Link to={href} className={`${REVIEW_LINK} max-w-full [overflow-wrap:anywhere]`}>
-        {connect ? 'Manage ChatGPT connection' : 'Manage review'}
+        Manage review
       </Link>
       {review ? (
         <CopyReview
@@ -245,14 +231,11 @@ function ReviewFooter({
           review={review}
           range={range}
           variant="primary"
-          actionRef={copyButton}
           feedbackContainer={copyFeedback}
         />
-      ) : state && !loadFailed && canGenerate ? (
-        <GenerateReview filters={filters} state={state} />
       ) : null}
       <p role="status" className="sr-only">
-        {completed ? 'Work review ready.' : ''}
+        {sawGeneration && review ? 'Work review ready.' : ''}
       </p>
     </footer>
   );

@@ -213,15 +213,45 @@ test('Open full dashboard enters a fresh browser without the owner code @a11y @r
   });
 });
 
-test('manages the Work Review connection and weekly refresh inside Paseo Delivery', async ({
+test('starts the first review from the same Paseo panel as ChatGPT sign-in @a11y @responsive', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.context().route('https://auth.openai.com/**', (route) => route.abort());
   await withPrivateShare(page, async ({ origin, share }) => {
     let status = 'disconnected';
     let enabled = false;
+    let generating = false;
+    let ready = false;
     const writes: unknown[] = [];
+    const generations: unknown[] = [];
+    const saved = {
+      version: 1,
+      createdAt: new Date(FIXED_NOW).toISOString(),
+      headline: 'I finished the first work review.',
+      headlineEvidence: [],
+      bullets: [],
+      coverage: [],
+    };
+    const reviewState = () => ({
+      status: ready || !generating ? 'idle' : 'running',
+      review: ready ? saved : null,
+      versions: ready ? [1] : [],
+      changed: false,
+      locked: false,
+      message: null,
+    });
+    await page.route(
+      (url) => url.origin === origin && url.pathname === '/api/work-review',
+      (route) => route.fulfill({ json: reviewState() }),
+    );
+    await page.route(`${origin}/api/work-review/generate?**`, async (route) => {
+      const request = route.request();
+      expect(await request.headerValue('x-agent-productivity-browser-session')).toBeTruthy();
+      generations.push(request.postDataJSON());
+      generating = true;
+      await route.fulfill({ status: 202, json: reviewState() });
+    });
     await page.route(`${origin}/api/work-review/account`, async (route) => {
       await route.fulfill({ json: { status, account: null, message: null } });
     });
@@ -247,12 +277,37 @@ test('manages the Work Review connection and weekly refresh inside Paseo Deliver
 
     const url = `${origin}/paseo/delivery?section=work-review`;
     await page.goto(`${url}#ticket=${share.issueBrowserTicket()!.ticket}`);
+    const activation = page.getByRole('region', { name: 'Generate a work review' });
     const turnOn = page.getByRole('button', { name: 'Turn on automatic refresh' });
     await expect(turnOn).toBeDisabled();
-    await page.getByRole('button', { name: 'Continue with ChatGPT' }).click();
-    await expect(page.getByRole('link', { name: 'Open ChatGPT sign-in' })).toBeVisible();
+    await activation.getByRole('button', { name: 'Continue with ChatGPT' }).click();
+    await expect(activation.getByRole('link', { name: 'Open ChatGPT sign-in' })).toBeVisible();
+    await expect(activation).toContainText('Waiting for ChatGPT to finish connecting to HQ.');
+    await expect(activation.getByRole('button', { name: 'Generate review' })).toHaveCount(0);
     status = 'connected';
-    await page.getByRole('button', { name: 'Got it' }).click();
+    await page.getByRole('button', { name: 'Continue to Work Review' }).click();
+    const generate = activation.getByRole('button', { name: 'Generate review' });
+    await expect(generate).toBeFocused();
+    await expect(activation).toContainText('Using ChatGPT plan');
+    await expect(generate).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    await generate.click();
+    const disclosure = page.getByRole('dialog', { name: /^Generate review/ });
+    await expect(disclosure).toContainText('selected session excerpts and pull request metadata');
+    await disclosure.getByRole('button', { name: 'Cancel' }).click();
+    expect(generations).toEqual([]);
+    await generate.click();
+    await disclosure.getByRole('button', { name: 'Generate review' }).click();
+    await expect(activation).toContainText('The review will appear here when it’s ready.');
+    expect(generations).toEqual([{ consent: true }]);
+    ready = true;
+    await expect(page.getByRole('heading', { name: saved.headline })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy update' })).toBeVisible();
+    await expect(page.getByText('Work Review ready.', { exact: true })).toBeAttached();
     await expect(turnOn).toBeEnabled();
     expect(writes).toEqual([]);
     await turnOn.click();

@@ -1,6 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ApiRequestError } from '../../../lib/api';
 import { markShown, wasShown } from '../../../lib/shownOnce';
 import { REVIEW_LINK } from './Preview';
@@ -24,12 +24,13 @@ function ManageUsage() {
   );
 }
 
-function PlanWelcome() {
+function PlanWelcome({ continueToReview }: { continueToReview?: (() => void) | undefined }) {
   const [open, setOpen] = useState(() => !wasShown(WELCOME_KEY));
   const id = useId();
   function dismiss() {
     markShown(WELCOME_KEY);
     setOpen(false);
+    if (continueToReview) requestAnimationFrame(continueToReview);
   }
   return (
     <Dialog
@@ -47,11 +48,12 @@ function PlanWelcome() {
           <p id={`${id}-description`} className="text-copy text-ink">
             Generating a Work Review uses the allowance of your connected ChatGPT plan. You can
             review your limits in ChatGPT settings.
+            {continueToReview && ' On Work Review, choose Generate review when you’re ready.'}
           </p>
           <div className="flex flex-wrap items-center justify-end gap-3">
             <ManageUsage />
             <Button
-              label="Got it"
+              label="Continue to Work Review"
               size="sm"
               variant="primary"
               className={TOUCH}
@@ -64,13 +66,28 @@ function PlanWelcome() {
   );
 }
 
-export function ReviewAccount() {
+export function ReviewAccount({
+  activation,
+  showWelcome,
+}: {
+  showWelcome: boolean;
+  activation?:
+    | {
+        range: string;
+        action: ReactNode;
+        running: boolean;
+        error: string | null;
+        focusAction: () => void;
+      }
+    | undefined;
+}) {
   const result = useReviewAccount(true);
   const connect = useConnectReviewAccount();
   const disconnect = useDisconnectReviewAccount();
   const id = useId();
   const signInLink = useRef<HTMLAnchorElement>(null);
   const status = result.data?.status;
+  const connected = status === 'connected' && !result.isError;
   const authUrl = authorizationUrl(connect.data?.url);
   const pending = status === 'pending';
   const canConnect = status === 'disconnected' || status === 'needs_consent';
@@ -107,8 +124,13 @@ export function ReviewAccount() {
     >
       <div className="flex min-w-0 flex-col gap-1">
         <h3 id={`${id}-title`} className="font-display text-title-section text-ink">
-          ChatGPT plan
+          {activation ? 'Generate a work review' : 'ChatGPT plan'}
         </h3>
+        {activation && (
+          <p className="mb-1 max-w-[65ch] text-copy text-ink-muted">
+            Summarize merged pull requests and local session progress for {activation.range}.
+          </p>
+        )}
         <p role="status" className="text-copy text-ink-muted [overflow-wrap:anywhere]">
           {status === 'connected' ? (
             <>Using ChatGPT plan{result.data?.account ? ` · ${result.data.account}` : ''}</>
@@ -117,7 +139,7 @@ export function ReviewAccount() {
           ) : status === 'unavailable' ? (
             'Sign in with ChatGPT is unavailable for Work Review on this installation.'
           ) : pending ? (
-            'Waiting for ChatGPT sign-in.'
+            'Waiting for ChatGPT to finish connecting to HQ.'
           ) : result.isPending ? (
             'Checking the Work Review connection…'
           ) : status === 'needs_consent' ? (
@@ -128,7 +150,9 @@ export function ReviewAccount() {
         </p>
         {(canConnect || pending) && (
           <p id={`${id}-instructions`} className="text-caption text-ink-muted">
-            Finish sign-in in a browser on the Mac running HQ.
+            {pending
+              ? 'Finish sign-in in a browser on the Mac running HQ. Return here when HQ confirms the connection.'
+              : 'Finish sign-in in a browser on the Mac running HQ.'}
           </p>
         )}
       </div>
@@ -198,7 +222,20 @@ export function ReviewAccount() {
             onClick={() => void result.refetch()}
           />
         )}
+        {connected && activation?.action}
       </div>
+      {activation?.running && (
+        <p className="basis-full text-copy text-ink-muted" role="status">
+          {connected
+            ? 'The review will appear here when it’s ready.'
+            : 'Generating the work review…'}
+        </p>
+      )}
+      {activation?.error && (
+        <p className="basis-full text-copy text-danger" role="alert">
+          {activation.error}
+        </p>
+      )}
       {result.isError && (
         <p role="alert" className="basis-full text-copy text-danger">
           Couldn’t read the Work Review connection.
@@ -218,17 +255,17 @@ export function ReviewAccount() {
         >
           {connect.data
             ? 'HQ couldn’t use the returned sign-in URL. Cancel and try again.'
-            : 'Continue in the browser where you started sign-in, or cancel and start again here.'}
+            : 'If the browser did not return to HQ, cancel and start again from the Mac running HQ.'}
         </p>
       )}
-      {status === 'connected' && <PlanWelcome />}
+      {connected && showWelcome && <PlanWelcome continueToReview={activation?.focusAction} />}
     </section>
   );
 
   return (
     <>
       {plan}
-      <ReviewAutomation connected={status === 'connected' && !result.isError} accountBusy={busy} />
+      <ReviewAutomation connected={connected} accountBusy={busy} />
     </>
   );
 }

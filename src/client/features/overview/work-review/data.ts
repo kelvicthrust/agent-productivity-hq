@@ -86,9 +86,10 @@ export function useGenerateWorkReview(filters: Filters) {
   });
 }
 
-export function useReviewAccount(pollPending = false) {
+export function useReviewAccount(pollPending = false, enabled = true) {
   return useQuery({
     queryKey: ACCOUNT_KEY,
+    enabled,
     queryFn: ({ signal }) => apiGet(ACCOUNT_PATH, WorkReviewAccount, { signal }),
     refetchInterval: (query) =>
       pollPending && query.state.data?.status === 'pending' ? 2_000 : false,

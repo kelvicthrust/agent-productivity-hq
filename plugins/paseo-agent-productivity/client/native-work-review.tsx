@@ -29,10 +29,13 @@ import {
 } from './native-ui.tsx';
 import {
   NativeGenerateReview,
-  NativeReviewSettings,
+  NativeReviewAutomation,
+  NativeReviewConnection,
   nativeReviewAccountKey,
   useNativeReviewAccount,
   useNativeReviewAutomation,
+  useNativeReviewSettings,
+  type NativeReviewSettingsState,
 } from './native-work-review-actions.tsx';
 
 const sections = [
@@ -218,11 +221,15 @@ function ReviewContent({
   context,
   timezone,
   latest = true,
+  showEmpty = true,
+  showRunning = true,
 }: {
   result: ReturnType<typeof useReview>;
   context: EvidenceContext;
   timezone?: string;
   latest?: boolean;
+  showEmpty?: boolean;
+  showRunning?: boolean;
 }) {
   const state = result.data;
   return (
@@ -244,9 +251,9 @@ function ReviewContent({
           context={context}
           timezone={timezone}
         />
-      ) : state?.status === 'running' ? (
+      ) : showRunning && state?.status === 'running' ? (
         <NativeText announce>Generating the work review…</NativeText>
-      ) : state?.status === 'idle' ? (
+      ) : showEmpty && state?.status === 'idle' ? (
         <NativeText tone="foregroundMuted">No review has been saved for this scope.</NativeText>
       ) : null}
     </>
@@ -261,6 +268,12 @@ export function NativeWorkReviewPreview() {
   const theme = useColors();
   const layout = useDashboardLayout();
   const review = result.data?.review;
+  const readyToStart = result.data?.status === 'idle' && !review && !result.isError;
+  const account = useNativeReviewAccount(readyToStart);
+  const startLabel =
+    account.data?.status === 'connected' && !account.isError
+      ? 'Generate review'
+      : 'Set up Work Review';
   const range = formatRange(filters.start, filters.end);
   const period = periodOf(filters, bootstrap);
   const title =
@@ -279,13 +292,13 @@ export function NativeWorkReviewPreview() {
         ? 'Loading the work review…'
         : result.data?.status === 'running'
           ? 'Generating the work review…'
-          : 'No review has been saved for this scope.');
+          : `${startLabel} · ${range}`);
   return (
     <>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Work Review, ${summary}`}
-        onPress={() => setOpen(true)}
+        onPress={() => (readyToStart ? navigate('work-review') : setOpen(true))}
         style={({ pressed }) => ({
           ...cardShadow,
           backgroundColor: pressed ? colors['surface-sunken'] : colors.surface,
@@ -319,7 +332,7 @@ export function NativeWorkReviewPreview() {
               <ReviewContent result={result} context={context} />
               <NativeActions>
                 <NativeButton
-                  label="Manage review"
+                  label={readyToStart ? startLabel : 'Manage review'}
                   onPress={() => {
                     setOpen(false);
                     navigate('work-review');
@@ -337,68 +350,89 @@ export function NativeWorkReviewPreview() {
 
 export function NativeWorkReview() {
   const { filters } = useDashboard();
+  const settings = useNativeReviewSettings();
   return (
     <>
-      <ReviewScope key={JSON.stringify(reviewScope(filters))} />
-      <NativeReviewSettings />
+      <ReviewScope key={JSON.stringify(reviewScope(filters))} settings={settings} />
+      <NativeReviewAutomation settings={settings} />
     </>
   );
 }
 
-function ReviewScope() {
+function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
   const context = useDashboard();
   const { filters, bootstrap } = context;
   const [version, setVersion] = useState<number>();
   const result = useReview(version);
-  const account = useNativeReviewAccount();
   const { review, versions = [], changed, status, locked } = result.data ?? {};
   const options = versions.length ? versions : version === undefined ? [] : [version];
+  const firstReview = version === undefined && !review;
+  const range = formatRange(filters.start, filters.end);
+  const generation =
+    version === undefined && !result.isError && settings.connected ? result.data : undefined;
   return (
-    <NativeCard title="Work Review">
-      <NativeText tone="foregroundMuted">
-        PRs: {deliveryScope(filters)} · Sessions: {usageScope(filters)}
-      </NativeText>
-      {(options.length > 1 || version !== undefined) && (
-        <ReportSegments
-          label="Review version"
-          value={version === undefined ? 'latest' : String(version)}
-          options={[
-            { value: 'latest', label: 'Latest version' },
-            ...options.map((value) => ({ value: String(value), label: `Version ${value}` })),
-          ]}
-          onChange={(value) => setVersion(value === 'latest' ? undefined : Number(value))}
-        />
-      )}
-      {review && (
-        <CopyReview
-          key={review.version}
-          review={review}
-          range={formatRange(filters.start, filters.end)}
-        />
-      )}
-      {version === undefined &&
-        result.data &&
-        !result.isError &&
-        account.data?.status === 'connected' &&
-        !account.isError && (
-          <NativeGenerateReview
-            state={result.data}
-            onRequest={() => Promise.all([result.refetch(), account.refetch()])}
+    <>
+      <NativeCard title={firstReview ? 'Generate a work review' : 'Work Review'}>
+        {firstReview && (
+          <>
+            <NativeText heading>{range}</NativeText>
+            <NativeText>
+              Summarize what shipped, what progressed, and what’s still open using merged PRs and
+              local agent sessions.
+            </NativeText>
+          </>
+        )}
+        <NativeText tone="foregroundMuted">
+          PRs · {deliveryScope(filters)}
+          {'\n'}Sessions · {usageScope(filters)}
+        </NativeText>
+        {(options.length > 1 || version !== undefined) && (
+          <ReportSegments
+            label="Review version"
+            value={version === undefined ? 'latest' : String(version)}
+            options={[
+              { value: 'latest', label: 'Latest version' },
+              ...options.map((value) => ({ value: String(value), label: `Version ${value}` })),
+            ]}
+            onChange={(value) => setVersion(value === 'latest' ? undefined : Number(value))}
           />
         )}
-      {review && changed && status === 'idle' && version === undefined && (
-        <NativeText announce tone="foregroundMuted">
-          {locked
-            ? 'New evidence is available for this closed period.'
-            : 'New evidence is available for this period.'}
-        </NativeText>
+        {review && <CopyReview key={review.version} review={review} range={range} />}
+        {firstReview &&
+          (settings.connected ? (
+            <NativeText announce tone="foregroundMuted">
+              You’re using your ChatGPT plan. Generating a review uses its allowance.
+            </NativeText>
+          ) : (
+            <NativeReviewConnection settings={settings} primary />
+          ))}
+        {generation && (
+          <NativeGenerateReview
+            state={generation}
+            onRequest={() => Promise.all([result.refetch(), settings.account.refetch()])}
+          />
+        )}
+        {review && changed && status === 'idle' && version === undefined && (
+          <NativeText announce tone="foregroundMuted">
+            {locked
+              ? 'New evidence is available for this closed period.'
+              : 'New evidence is available for this period.'}
+          </NativeText>
+        )}
+        <ReviewContent
+          result={result}
+          context={context}
+          timezone={bootstrap.timezone}
+          latest={version === undefined}
+          showEmpty={!firstReview}
+          showRunning={!generation}
+        />
+      </NativeCard>
+      {(!firstReview || settings.connected) && (
+        <NativeCard title="ChatGPT plan">
+          <NativeReviewConnection settings={settings} />
+        </NativeCard>
       )}
-      <ReviewContent
-        result={result}
-        context={context}
-        timezone={bootstrap.timezone}
-        latest={version === undefined}
-      />
-    </NativeCard>
+    </>
   );
 }
