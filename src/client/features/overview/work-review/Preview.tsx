@@ -1,4 +1,3 @@
-import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -20,6 +19,7 @@ import {
   type Period,
 } from '../../../lib/filters';
 import { GenerateReview } from './GenerateReview';
+import { ReviewButton } from './ReviewButton';
 import { REVIEW_LINK, ReviewAccount } from './ReviewAccount';
 import { CopyReview, ReviewReport } from './ReviewReport';
 import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
@@ -169,11 +169,9 @@ function PreviewContent({
                   {range}
                 </p>
               </div>
-              <Button
+              <ReviewButton
                 label="Close"
-                size="sm"
-                variant="secondary"
-                className="min-h-10 shrink-0 max-[719px]:min-h-11"
+                className="shrink-0"
                 data-autofocus
                 onClick={() => setOpen(false)}
               />
@@ -187,11 +185,9 @@ function PreviewContent({
                       ? 'Couldn’t refresh the work review. Showing the last saved update.'
                       : 'Couldn’t load the work review.'}
                   </p>
-                  <Button
+                  <ReviewButton
                     label="Try again"
-                    variant="secondary"
-                    size="sm"
-                    className="max-[719px]:min-h-11"
+                    className="ml-auto"
                     onClick={() => void result.refetch()}
                   />
                 </div>
@@ -288,7 +284,6 @@ function ReviewFooter({
             key={review.version}
             review={review}
             range={range}
-            variant="primary"
             feedbackContainer={copyFeedback}
           />
         )}

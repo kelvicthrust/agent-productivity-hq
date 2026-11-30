@@ -1,4 +1,3 @@
-import { Button } from '@astryxdesign/core/Button';
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   availableReviewConnections,
@@ -10,6 +9,7 @@ import { ScopeLine } from '../../../components/ScopeLine';
 import { useBootstrap } from '../../../lib/bootstrap';
 import { useFilters, type Filters } from '../../../lib/filters';
 import { GenerateReview } from './GenerateReview';
+import { ReviewButton } from './ReviewButton';
 import { ReviewAccount } from './ReviewAccount';
 import { ReviewAutomation } from './ReviewAutomation';
 import { CopyReview, ReviewReport } from './ReviewReport';
@@ -75,7 +75,7 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
           key={scope}
           className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card"
         >
-          <div className="flex flex-wrap items-start gap-3 empty:hidden">
+          <div className="flex flex-wrap items-center gap-3 empty:hidden">
             {(version !== undefined || (state?.versions.length ?? 0) > 1) && (
               <label className="inline-flex flex-wrap items-center gap-2 text-label font-semibold text-ink">
                 Review version
@@ -100,21 +100,6 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
                     ))}
                 </select>
               </label>
-            )}
-            {state?.review && (
-              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
-                {version === undefined && !result.isError && !noEvidence && (
-                  <GenerateReview filters={filters} state={state} connections={connections} />
-                )}
-                <CopyReview
-                  key={state.review.version}
-                  review={state.review}
-                  range={range}
-                  variant="primary"
-                  actionRef={copyButton}
-                  feedbackContainer={copyFeedback}
-                />
-              </div>
             )}
           </div>
           <div ref={setCopyFeedback} className="empty:hidden" />
@@ -144,20 +129,32 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
                   ? 'Couldn’t refresh the work review. Showing the last saved update.'
                   : 'Couldn’t load the work review.'}
               </p>
-              <Button
+              <ReviewButton
                 label="Try again"
-                size="sm"
-                variant="secondary"
+                className="ml-auto"
                 onClick={() => void result.refetch()}
               />
             </div>
           )}
           {state?.review ? (
             <ReviewReport
-              key={state.review.version}
               review={state.review}
               timeZone={timeZone}
               headingLevel={3}
+              actions={
+                <>
+                  {version === undefined && !result.isError && !noEvidence && (
+                    <GenerateReview filters={filters} state={state} connections={connections} />
+                  )}
+                  <CopyReview
+                    key={state.review.version}
+                    review={state.review}
+                    range={range}
+                    actionRef={copyButton}
+                    feedbackContainer={copyFeedback}
+                  />
+                </>
+              }
             />
           ) : null}
         </div>
@@ -166,32 +163,33 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
         aria-label={activation ? 'Generate a work review' : 'Work Review accounts'}
         className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card"
       >
-        <h3 className="font-display text-title-section text-ink">
-          {activation ? 'Generate a work review' : 'Work Review accounts'}
-        </h3>
-        {activation && (
-          <p className="text-copy text-ink-muted">
-            Summarize merged pull requests and local session progress for {range}.
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-[1_1_16rem] space-y-2">
+            <h3 className="font-display text-title-section text-ink">
+              {activation ? 'Generate a work review' : 'Work Review accounts'}
+            </h3>
+            {activation && (
+              <p className="text-copy text-ink-muted">
+                Summarize merged pull requests and local session progress for {range}.
+              </p>
+            )}
+          </div>
+          {activation && state && !noEvidence && (
+            <div className="ml-auto flex w-fit min-w-0 max-w-full flex-wrap justify-end gap-2 empty:hidden">
+              <GenerateReview filters={filters} state={state} connections={connections} />
+            </div>
+          )}
+        </div>
+        <ReviewAccount result={account} />
+        {activation && noEvidence && (
+          <p className="text-copy text-ink-muted" role="status">
+            {reviewEmptyMessage(false)}
           </p>
         )}
-        <ReviewAccount result={account} />
-        {activation && state && (
-          <>
-            {noEvidence ? (
-              <p className="text-copy text-ink-muted" role="status">
-                {reviewEmptyMessage(false)}
-              </p>
-            ) : (
-              <div className="flex flex-wrap justify-end gap-2 empty:hidden">
-                <GenerateReview filters={filters} state={state} connections={connections} />
-              </div>
-            )}
-            {state.status === 'failed' && (
-              <p className="text-copy text-danger" role="alert">
-                {state.message ?? 'The work review couldn’t be generated. Try again.'}
-              </p>
-            )}
-          </>
+        {activation && state?.status === 'failed' && (
+          <p className="text-copy text-danger" role="alert">
+            {state.message ?? 'The work review couldn’t be generated. Try again.'}
+          </p>
         )}
       </section>
       <ReviewAutomation account={account} connections={connections} />

@@ -5,7 +5,7 @@ import type {
 } from '@getpaseo/plugin/client';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StrictMode, useState, type ReactNode } from 'react';
+import { StrictMode, useState, type CSSProperties, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { idleReviewRoster } from '../../../test/fixtures/hq/scripted.ts';
 import { ConfigureLauncher } from '../client/settings.tsx';
@@ -117,65 +117,104 @@ vi.mock('@getpaseo/plugin/client/ui', () => ({
   ),
   SettingsSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock('react-native', () => ({
-  AppState: { addEventListener: () => ({ remove() {} }) },
-  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Text: ({
-    accessibilityRole,
-    children,
-    selectable,
-  }: {
-    accessibilityRole?: string;
-    children: ReactNode;
-    selectable?: boolean;
-  }) => (
-    <span
-      role={accessibilityRole === 'header' ? 'heading' : undefined}
-      style={selectable ? { userSelect: 'text' } : undefined}
-    >
-      {children}
-    </span>
-  ),
-  Pressable: ({
-    accessibilityLabel,
-    accessibilityRole,
-    children,
-    disabled,
-    onPress,
-  }: {
-    accessibilityLabel?: string;
-    accessibilityRole?: string;
-    children: ReactNode;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
-    <button
-      role={accessibilityRole}
-      aria-label={accessibilityLabel}
-      disabled={disabled}
-      onClick={onPress}
-    >
-      {children}
-    </button>
-  ),
-  TextInput: ({
-    accessibilityLabel,
-    onChangeText,
-    value,
-  }: {
-    accessibilityLabel: string;
-    onChangeText?(value: string): void;
-    value: string;
-  }) => (
-    <input
-      aria-label={accessibilityLabel}
-      value={value}
-      onChange={(event) => onChangeText?.(event.target.value)}
-      readOnly={!onChangeText}
-    />
-  ),
-}));
+vi.mock('react-native', () => {
+  type NativeStyle = CSSProperties & { marginStart?: CSSProperties['marginInlineStart'] };
+  function layoutStyle(style: NativeStyle | NativeStyle[] | undefined): CSSProperties {
+    const {
+      alignItems,
+      backgroundColor,
+      borderColor,
+      borderRadius,
+      flexBasis,
+      flexDirection,
+      flexWrap,
+      gap,
+      justifyContent,
+      marginStart,
+      minHeight,
+      paddingHorizontal,
+    } = Object.assign({}, ...[style].flat()) as NativeStyle & { paddingHorizontal?: number };
+    return {
+      display: flexDirection ? 'flex' : undefined,
+      alignItems,
+      backgroundColor,
+      borderColor,
+      borderRadius,
+      flexBasis,
+      flexDirection,
+      flexWrap,
+      gap,
+      justifyContent,
+      marginInlineStart: marginStart,
+      minHeight,
+      paddingInline: paddingHorizontal,
+    };
+  }
+  return {
+    AppState: { addEventListener: () => ({ remove() {} }) },
+    ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    View: ({ children, style }: { children: ReactNode; style?: NativeStyle }) => (
+      <div style={layoutStyle(style)}>{children}</div>
+    ),
+    Text: ({
+      accessibilityRole,
+      children,
+      selectable,
+    }: {
+      accessibilityRole?: string;
+      children: ReactNode;
+      selectable?: boolean;
+    }) => (
+      <span
+        role={accessibilityRole === 'header' ? 'heading' : undefined}
+        style={selectable ? { userSelect: 'text' } : undefined}
+      >
+        {children}
+      </span>
+    ),
+    Pressable: ({
+      accessibilityLabel,
+      accessibilityRole,
+      children,
+      disabled,
+      onPress,
+      style,
+    }: {
+      accessibilityLabel?: string;
+      accessibilityRole?: string;
+      children: ReactNode;
+      disabled?: boolean;
+      onPress: () => void;
+      style?: NativeStyle | ((event: { pressed: boolean }) => NativeStyle[]);
+    }) => (
+      <button
+        role={accessibilityRole}
+        aria-label={accessibilityLabel}
+        disabled={disabled}
+        onClick={onPress}
+        style={layoutStyle(typeof style === 'function' ? style({ pressed: false }) : style)}
+      >
+        {children}
+      </button>
+    ),
+    TextInput: ({
+      accessibilityLabel,
+      onChangeText,
+      value,
+    }: {
+      accessibilityLabel: string;
+      onChangeText?(value: string): void;
+      value: string;
+    }) => (
+      <input
+        aria-label={accessibilityLabel}
+        value={value}
+        onChange={(event) => onChangeText?.(event.target.value)}
+        readOnly={!onChangeText}
+      />
+    ),
+  };
+});
 vi.mock('../client/native-hq-scene.tsx', () => ({
   IllustratedHq: ({ quiet }: { quiet: boolean }) => (
     <div data-testid={quiet ? 'hq-afk' : 'hq-scene'} />
@@ -1388,135 +1427,184 @@ it('keeps the saved report and rechecks the account after failed regeneration', 
   expect(dialog.getByRole('button', { name: 'Manage review' })).toBeTruthy();
 });
 
-it('groups native saved review actions and regenerates the displayed latest closed version', async () => {
-  const fallback = native.getMockImplementation()!;
-  native.mockImplementation(async (input) => {
-    if (input.operation === 'workReviewAccount')
-      return ok({
-        status: 'connected',
-        message: null,
-        account: null,
-        providers: [
-          {
-            provider: 'chatgpt',
-            source: 'sources',
-            status: 'connected',
-            message: null,
-            account: null,
-          },
-        ],
+it.each([layout, { platform: 'ios', compact: true } as const])(
+  'groups native saved review actions and regenerates the displayed latest closed version ($platform)',
+  async (reviewLayout) => {
+    const fallback = native.getMockImplementation()!;
+    let finishRegeneration!: () => void;
+    const regenerateReport = new Promise<void>((resolve) => {
+      finishRegeneration = resolve;
+    });
+    native.mockImplementation(async (input) => {
+      if (input.operation === 'workReviewAccount')
+        return ok({
+          status: 'connected',
+          message: null,
+          account: null,
+          providers: [
+            {
+              provider: 'chatgpt',
+              source: 'sources',
+              status: 'connected',
+              message: null,
+              account: null,
+            },
+          ],
+        });
+      if (input.operation === 'workReviewGenerate') {
+        await regenerateReport;
+        return { ok: false, reason: 'unavailable', message: 'The Codex sign-in changed.' };
+      }
+      if (input.operation !== 'workReview') return fallback(input);
+      const version = input.parameters?.version ?? 2;
+      const citation = (id: string, label: string) => ({
+        kind: 'session',
+        id,
+        label,
+        date: '2026-11-20',
+        repo: null,
+        notes: ['Evidence from the native report.'],
       });
-    if (input.operation === 'workReviewGenerate') return ok({ status: 'running' });
-    if (input.operation !== 'workReview') return fallback(input);
-    const version = input.parameters?.version ?? 2;
-    const citation = (id: string, label: string) => ({
-      kind: 'session',
-      id,
-      label,
-      date: '2026-11-20',
-      repo: null,
-      notes: ['Evidence from the native report.'],
+
+      return ok({
+        status: 'idle',
+        locked: true,
+        review: {
+          version,
+          createdAt: '2026-11-20T12:00:00Z',
+          headline: version === 1 ? 'I started the feature.' : 'I finished the feature.',
+          headlineEvidence: [citation('1', 'Headline source')],
+          bullets: [
+            ...(version === 1
+              ? []
+              : [
+                  {
+                    kind: 'progress',
+                    text: 'I finished the feature',
+                    evidence: [citation('2', 'Matching headline source')],
+                  },
+                  {
+                    kind: 'shipped',
+                    text: 'I shipped the native controls.',
+                    evidence: [citation('3', 'Controls source')],
+                  },
+                  {
+                    kind: 'progress',
+                    text: 'I verified the focused tests.',
+                    evidence: [citation('4', 'Checks source')],
+                  },
+                  {
+                    kind: 'open',
+                    text: 'I still need to review the layout.',
+                    evidence: [citation('5', 'Layout source')],
+                  },
+                ]),
+          ],
+          coverage: [],
+        },
+        versions: [2, 1],
+      });
     });
+    renderLauncher(vi.fn(), reviewLayout);
+    fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
+    const card = await screen.findByRole('button', { name: /Work Review.*I finished the feature/ });
+    expect(card.textContent).toContain('I shipped the native controls.');
+    expect(card.textContent).toContain('I verified the focused tests.');
+    expect(card.textContent).not.toContain('I still need to review the layout.');
+    fireEvent.click(card);
+    const dialog = within(screen.getByRole('dialog', { name: 'Weekly work review' }));
+    const regenerate = await dialog.findByRole('button', { name: 'Regenerate with ChatGPT' });
+    const copy = dialog.getByRole('button', { name: 'Copy update' });
+    const actionGroup = regenerate.parentElement!;
+    expect(copy.parentElement?.parentElement).toBe(actionGroup);
+    expect(actionGroup.style.justifyContent).toBe('flex-end');
+    const lastEvidence = dialog.getByRole('button', { name: 'Layout source' });
+    expect(
+      lastEvidence.compareDocumentPosition(actionGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(regenerate.style.minHeight).toBe(reviewLayout.compact ? '44px' : '30px');
+    const dialogButtons = [
+      regenerate,
+      copy,
+      dialog.getByRole('button', { name: 'Manage review' }),
+      dialog.getByRole('button', { name: 'Headline source' }),
+    ];
+    for (const label of [
+      'Headline source',
+      'Matching headline source',
+      'Controls source',
+      'Checks source',
+      'Layout source',
+    ]) {
+      expect(dialog.getByRole('button', { name: label })).toBeTruthy();
+    }
+    expect(dialog.getAllByText(/I shipped the native controls/)).toHaveLength(1);
+    expect(dialog.getAllByRole('heading', { name: 'I finished the feature.' })).toHaveLength(1);
+    fireEvent.click(copy);
+    await dialog.findByText('Copied to clipboard.');
+    expect(copyText).toHaveBeenCalledWith(
+      expect.stringContaining('I still need to review the layout.'),
+    );
+    fireEvent.click(dialog.getByRole('button', { name: 'Manage review' }));
+    const weekly = await screen.findByRole('button', { name: 'Turn on automatic refresh' });
+    for (const button of dialogButtons) expect(button.style.cssText).toBe(weekly.style.cssText);
 
-    return ok({
-      status: 'idle',
-      locked: true,
-      review: {
-        version,
-        createdAt: '2026-11-20T12:00:00Z',
-        headline: version === 1 ? 'I started the feature.' : 'I finished the feature.',
-        headlineEvidence: [citation('1', 'Headline source')],
-        bullets: [
-          ...(version === 1
-            ? []
-            : [
-                {
-                  kind: 'progress',
-                  text: 'I finished the feature',
-                  evidence: [citation('2', 'Matching headline source')],
-                },
-                {
-                  kind: 'shipped',
-                  text: 'I shipped the native controls.',
-                  evidence: [citation('3', 'Controls source')],
-                },
-                {
-                  kind: 'progress',
-                  text: 'I verified the focused tests.',
-                  evidence: [citation('4', 'Checks source')],
-                },
-                {
-                  kind: 'open',
-                  text: 'I still need to review the layout.',
-                  evidence: [citation('5', 'Layout source')],
-                },
-              ]),
-        ],
-        coverage: [],
-      },
-      versions: [2, 1],
-    });
-  });
-  renderLauncher(vi.fn());
-  fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
-  const card = await screen.findByRole('button', { name: /Work Review.*I finished the feature/ });
-  expect(card.textContent).toContain('I shipped the native controls.');
-  expect(card.textContent).toContain('I verified the focused tests.');
-  expect(card.textContent).not.toContain('I still need to review the layout.');
-  fireEvent.click(card);
-  const dialog = within(screen.getByRole('dialog', { name: 'Weekly work review' }));
-  const regenerate = await dialog.findByRole('button', { name: 'Regenerate with ChatGPT' });
-  const copy = dialog.getByRole('button', { name: 'Copy update' });
-  expect(copy.parentElement?.parentElement).toBe(regenerate.parentElement);
-  for (const label of [
-    'Headline source',
-    'Matching headline source',
-    'Controls source',
-    'Checks source',
-    'Layout source',
-  ]) {
-    expect(dialog.getByRole('button', { name: label })).toBeTruthy();
-  }
-  expect(dialog.getAllByText(/I shipped the native controls/)).toHaveLength(1);
-  expect(dialog.getAllByRole('heading', { name: 'I finished the feature.' })).toHaveLength(1);
-  fireEvent.click(copy);
-  await dialog.findByText('Copied to clipboard.');
-  expect(copyText).toHaveBeenCalledWith(
-    expect.stringContaining('I still need to review the layout.'),
-  );
-  fireEvent.click(dialog.getByRole('button', { name: 'Manage review' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Version 1' }));
+    expect(await screen.findByRole('heading', { name: 'I started the feature.' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Regenerate with ChatGPT' })).toBeNull();
+    expect(native.mock.calls.some(([input]) => input.operation === 'workReviewGenerate')).toBe(
+      false,
+    );
 
-  fireEvent.click(await screen.findByRole('radio', { name: 'Version 1' }));
-  expect(await screen.findByRole('heading', { name: 'I started the feature.' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Regenerate with ChatGPT' })).toBeNull();
-  expect(native.mock.calls.some(([input]) => input.operation === 'workReviewGenerate')).toBe(false);
-
-  fireEvent.click(screen.getByRole('radio', { name: 'Latest version' }));
-  expect(await screen.findByRole('heading', { name: 'I finished the feature.' })).toBeTruthy();
-  expect(screen.getAllByText(/I shipped the native controls/)).toHaveLength(1);
-  fireEvent.click(await screen.findByRole('button', { name: 'Regenerate with ChatGPT' }));
-  const consent = within(screen.getByRole('dialog', { name: /Regenerate with ChatGPT for/ }));
-  expect(
-    consent.getByText(/Regenerating saves a new version and keeps the previous review/),
-  ).toBeTruthy();
-  fireEvent.click(consent.getByRole('button', { name: 'Regenerate with ChatGPT' }));
-  await waitFor(() =>
-    expect(native).toHaveBeenCalledWith({
-      operation: 'workReviewGenerate',
-      parameters: {
-        start: '2026-11-16',
-        end: '2026-11-22',
-        provider: 'all',
-        author: 'mine',
-        consent: true,
-        generationProvider: 'chatgpt',
-        source: 'sources',
-        regenerateVersion: 2,
-        revision: true,
-      },
-    }),
-  );
-});
+    fireEvent.click(screen.getByRole('radio', { name: 'Latest version' }));
+    const headline = await screen.findByRole('heading', { name: 'I finished the feature.' });
+    expect(screen.getAllByText(/I shipped the native controls/)).toHaveLength(1);
+    const trigger = await screen.findByRole('button', { name: 'Regenerate with ChatGPT' });
+    const deliveryActions = trigger.parentElement!;
+    const summaryRow = headline.parentElement?.parentElement;
+    expect(deliveryActions.parentElement?.parentElement).toBe(summaryRow);
+    expect(deliveryActions.style.justifyContent).toBe('flex-end');
+    expect(deliveryActions.parentElement?.style.marginInlineStart).toBe('auto');
+    expect(summaryRow?.style.flexWrap).toBe('wrap');
+    fireEvent.click(trigger);
+    const consent = within(screen.getByRole('dialog', { name: /Regenerate with ChatGPT for/ }));
+    expect(
+      consent.getByText(/Regenerating saves a new version and keeps the previous review/),
+    ).toBeTruthy();
+    for (const name of ['Cancel', 'Regenerate with ChatGPT'])
+      expect(consent.getByRole('button', { name }).style.cssText).toBe(weekly.style.cssText);
+    fireEvent.click(consent.getByRole('button', { name: 'Regenerate with ChatGPT' }));
+    const firstEvidence = screen.getByRole('button', { name: 'Headline source' });
+    try {
+      await waitFor(() =>
+        expect(native).toHaveBeenCalledWith({
+          operation: 'workReviewGenerate',
+          parameters: {
+            start: '2026-11-16',
+            end: '2026-11-22',
+            provider: 'all',
+            author: 'mine',
+            consent: true,
+            generationProvider: 'chatgpt',
+            source: 'sources',
+            regenerateVersion: 2,
+            revision: true,
+          },
+        }),
+      );
+      const progress = await screen.findByText('Generating the work review…');
+      expect(
+        progress.compareDocumentPosition(firstEvidence) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    } finally {
+      finishRegeneration();
+    }
+    const failure = await screen.findByText('The Codex sign-in changed.');
+    expect(
+      failure.compareDocumentPosition(firstEvidence) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  },
+);
 
 it('retries a failed account check and removes only an existing legacy Work Review sign-in', async () => {
   const fallback = native.getMockImplementation()!;

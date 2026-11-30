@@ -1,10 +1,10 @@
-import { Button } from '@astryxdesign/core/Button';
-import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { reviewHighlights } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import type { WorkReviewVersion } from '../../../../shared/contracts/work-review';
 import { formatStarted } from '../../../lib/format';
 import { EvidenceList } from './Evidence';
+import { ReviewButton } from './ReviewButton';
 
 const SECTIONS = [
   ['shipped', 'Shipped'],
@@ -16,13 +16,11 @@ const SECTIONS = [
 export function CopyReview({
   review,
   range,
-  variant = 'secondary',
   actionRef,
   feedbackContainer,
 }: {
   review: WorkReviewVersion;
   range: string;
-  variant?: 'primary' | 'secondary';
   actionRef?: Ref<HTMLButtonElement>;
   feedbackContainer?: HTMLElement | null;
 }) {
@@ -74,14 +72,7 @@ export function CopyReview({
 
   return (
     <>
-      <Button
-        ref={actionRef}
-        label="Copy update"
-        size="sm"
-        variant={variant}
-        className={variant === 'primary' ? 'min-h-10 max-[719px]:min-h-11' : 'max-[719px]:min-h-11'}
-        onClick={() => void copyText()}
-      />
+      <ReviewButton ref={actionRef} label="Copy update" onClick={() => void copyText()} />
       {feedbackContainer ? createPortal(feedback, feedbackContainer) : feedback}
     </>
   );
@@ -90,11 +81,13 @@ export function CopyReview({
 export function ReviewReport({
   review,
   timeZone,
+  actions,
   presentation = 'page',
   headingLevel = 2,
 }: {
   review: WorkReviewVersion;
   timeZone: string;
+  actions?: ReactNode;
   presentation?: 'page' | 'dialog';
   headingLevel?: 2 | 3;
 }) {
@@ -110,22 +103,30 @@ export function ReviewReport({
     >
       <header>
         {!inDialog && (
-          <p className="text-caption text-ink-muted">
+          <p className="mb-1 text-caption text-ink-muted">
             Version {review.version} · Saved{' '}
             <time dateTime={review.createdAt}>{formatStarted(review.createdAt, timeZone)}</time>
           </p>
         )}
-        <Headline
-          id={heading}
-          className={
-            inDialog ? 'text-copy text-ink' : 'mt-1 font-display text-title-section text-ink'
-          }
-        >
-          {review.headline}
-        </Headline>
-        <EvidenceList evidence={review.headlineEvidence} />
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+          <Headline
+            id={heading}
+            className={`min-w-0 flex-[1_1_16rem] ${inDialog ? 'text-copy text-ink' : 'font-display text-title-section text-ink'}`}
+          >
+            {review.headline}
+          </Headline>
+          {actions && (
+            <div className="ml-auto flex w-fit min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+              {actions}
+            </div>
+          )}
+        </div>
+        <EvidenceList key={`headline-${review.version}`} evidence={review.headlineEvidence} />
         {highlights.length > 0 && (
-          <ul className="mt-3 list-disc space-y-3 ps-5 text-copy text-ink">
+          <ul
+            key={`highlights-${review.version}`}
+            className="mt-3 list-disc space-y-3 ps-5 text-copy text-ink"
+          >
             {highlights.map((bullet) => (
               <li key={bullet.text}>
                 <SectionHeading className="text-label font-semibold text-ink-muted">
@@ -144,7 +145,10 @@ export function ReviewReport({
         );
         if (bullets.length === 0) return null;
         return (
-          <section key={kind} className={inDialog ? undefined : 'border-t border-border pt-3'}>
+          <section
+            key={`${kind}-${review.version}`}
+            className={inDialog ? undefined : 'border-t border-border pt-3'}
+          >
             <SectionHeading className="font-display text-title-section text-ink">
               {title}
             </SectionHeading>

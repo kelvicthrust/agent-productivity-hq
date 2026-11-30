@@ -13,7 +13,7 @@ This is the experience brief and artifact index for the MVP defined in [PRODUCT.
   and up to two distinct saved highlights. The whole card opens a dialog where the user can
   generate an initial review for the selected filters or read an existing one. The dialog
   shows the date range and groups personal delivery, team merges, other progress and recorded
-  open work. Omit empty sections. Expand a claim to see its dated sources. Group **Copy update** and the latest review’s regeneration action on the right.
+  open work. Omit empty sections. Expand a claim to see its dated sources. Use the same small outlined button as the weekly refresh control throughout the card and dialog, with a 44px touch target below 720px. Place **Copy update** and regeneration on the right of the dialog footer. In the Delivery card, put those actions beside the report headline. When space is tight, let them wrap beneath the headline and keep their trailing alignment.
   Keep the management link and actions reachable while scrolling on a phone.
   Closing the dialog returns focus to the card.
   **Manage review** selects **Work Review** within Delivery. Delivery opens on **Merged PRs**

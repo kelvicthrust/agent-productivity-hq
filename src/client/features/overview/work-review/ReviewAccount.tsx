@@ -1,4 +1,3 @@
-import { Button } from '@astryxdesign/core/Button';
 import { Link } from 'react-router';
 import {
   availableReviewConnections,
@@ -7,11 +6,10 @@ import {
 } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import { ApiRequestError } from '../../../lib/api';
 import { useDisconnectReviewAccount, useReviewAccount } from './data';
+import { ReviewButton } from './ReviewButton';
 
 export const REVIEW_LINK =
   'inline-flex w-fit items-center gap-1.5 rounded-sm text-label font-semibold text-action underline underline-offset-2 max-[719px]:min-h-11';
-
-const TOUCH = 'max-[719px]:min-h-11';
 
 export function ReviewAccount({
   result,
@@ -57,13 +55,10 @@ export function ReviewAccount({
           </p>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
         {retryAccount && (
-          <Button
+          <ReviewButton
             label={result.isFetching ? 'Checking accounts…' : 'Retry account check'}
-            size="sm"
-            variant="secondary"
-            className={TOUCH}
             isDisabled={result.isFetching}
             onClick={() => void result.refetch()}
           />
@@ -74,11 +69,8 @@ export function ReviewAccount({
           </Link>
         )}
         {legacy && (
-          <Button
+          <ReviewButton
             label={disconnect.isPending ? 'Disconnecting…' : 'Disconnect old Work Review sign-in'}
-            size="sm"
-            variant="secondary"
-            className={TOUCH}
             isDisabled={disconnect.isPending}
             onClick={() => disconnect.mutate()}
           />

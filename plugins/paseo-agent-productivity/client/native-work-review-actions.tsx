@@ -303,6 +303,7 @@ export function NativeGenerateReview({
   connections,
   onRequest,
   copyAction,
+  renderActions,
   inlineConsent,
   initialConnection,
 }: {
@@ -310,6 +311,7 @@ export function NativeGenerateReview({
   connections: ReviewConnection[];
   onRequest(): Promise<unknown>;
   copyAction?: ReactNode;
+  renderActions?(buttons: ReactNode, feedback: ReactNode): ReactNode;
   inlineConsent?: boolean;
   initialConnection?: ReviewConnection;
 }) {
@@ -392,28 +394,26 @@ export function NativeGenerateReview({
           label={consentLabel}
           disabled={busy || state.empty}
           onPress={() => confirm(pending)}
-          primary
         />
       </NativeActions>
     </>
   );
 
-  return (
+  const buttons = (copyAction || (showProviderActions && connections.length > 0)) && (
     <>
-      {(copyAction || (showProviderActions && connections.length > 0)) && (
-        <NativeActions trailing>
-          {showProviderActions &&
-            connections.map((connection) => (
-              <NativeButton
-                key={connection.provider}
-                label={reviewGenerationLabel(connection, displayedVersion !== undefined)}
-                onPress={() => setSelected(confirmation(connection))}
-                primary={displayedVersion === undefined}
-              />
-            ))}
-          {copyAction}
-        </NativeActions>
-      )}
+      {showProviderActions &&
+        connections.map((connection) => (
+          <NativeButton
+            key={connection.provider}
+            label={reviewGenerationLabel(connection, displayedVersion !== undefined)}
+            onPress={() => setSelected(confirmation(connection))}
+          />
+        ))}
+      {copyAction}
+    </>
+  );
+  const feedback = (
+    <>
       {busy && (
         <NativeText announce>
           {state.review
@@ -422,6 +422,19 @@ export function NativeGenerateReview({
         </NativeText>
       )}
       <NativeProblem message={action.problem} />
+    </>
+  );
+
+  return (
+    <>
+      {renderActions ? (
+        renderActions(buttons, feedback)
+      ) : (
+        <>
+          {buttons && <NativeActions trailing>{buttons}</NativeActions>}
+          {feedback}
+        </>
+      )}
       {consentTitle &&
         (inlineConsent ? (
           <>

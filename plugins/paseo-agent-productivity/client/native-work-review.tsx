@@ -1,6 +1,6 @@
 import { copyText, Icon, Modal } from '@getpaseo/plugin/client/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { WorkReviewEvidence, WorkReviewVersion } from '../shared/report-contracts.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
@@ -132,14 +132,44 @@ function EvidenceRow({ item, context }: { item: WorkReviewEvidence; context: Evi
   );
 }
 
+function ReviewActionRow({
+  children,
+  buttons,
+  feedback,
+}: {
+  children: ReactNode;
+  buttons: ReactNode;
+  feedback: ReactNode;
+}) {
+  return (
+    <>
+      {buttons ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}>
+          <View style={{ flexBasis: 220, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+            {children}
+          </View>
+          <View style={{ marginStart: 'auto', maxWidth: '100%' }}>
+            <NativeActions trailing>{buttons}</NativeActions>
+          </View>
+        </View>
+      ) : (
+        children
+      )}
+      {feedback}
+    </>
+  );
+}
+
 function ReviewReport({
   review,
   context,
   timezone,
+  renderHeadline,
 }: {
   review: WorkReviewVersion;
   context: EvidenceContext;
   timezone?: string;
+  renderHeadline?(headline: ReactNode): ReactNode;
 }) {
   const highlights = reviewHighlights(review);
   const remaining = review.bullets.filter((bullet) => !highlights.includes(bullet));
@@ -164,6 +194,7 @@ function ReviewReport({
     );
   }
 
+  const headline = <NativeText heading>{review.headline}</NativeText>;
   return (
     <View style={{ gap: 12 }}>
       {timezone && (
@@ -171,7 +202,7 @@ function ReviewReport({
           Version {review.version} · Saved {formatInstant(review.createdAt, timezone)}
         </NativeText>
       )}
-      <NativeText heading>{review.headline}</NativeText>
+      {renderHeadline ? renderHeadline(headline) : headline}
       {evidence(review.headlineEvidence)}
       {highlights.map((bullet, index) => claim(bullet, index, true))}
       {sections.map(([kind, title]) => {
@@ -220,7 +251,7 @@ function CopyReview({ review, range }: { review: WorkReviewVersion; range: strin
 
   return (
     <View style={{ gap: 4 }}>
-      <NativeButton label="Copy update" onPress={() => void copyUpdate()} primary />
+      <NativeButton label="Copy update" onPress={() => void copyUpdate()} />
       {copy === 'done' && <NativeText announce>Copied to clipboard.</NativeText>}
       {copy === 'failed' && (
         <View style={{ gap: 4 }}>
@@ -243,6 +274,7 @@ function ReviewContent({
   latest = true,
   showEmpty = true,
   showRunning = true,
+  renderHeadline,
 }: {
   result: ReturnType<typeof useReview>;
   context: EvidenceContext;
@@ -250,6 +282,7 @@ function ReviewContent({
   latest?: boolean;
   showEmpty?: boolean;
   showRunning?: boolean;
+  renderHeadline?(headline: ReactNode): ReactNode;
 }) {
   const state = result.data;
   return (
@@ -270,6 +303,7 @@ function ReviewContent({
           review={state.review}
           context={context}
           timezone={timezone}
+          renderHeadline={renderHeadline}
         />
       ) : showRunning && state?.status === 'running' ? (
         <NativeText announce>Generating the work review…</NativeText>
@@ -395,7 +429,6 @@ function ReviewPreviewScope() {
               )}
               <NativeButton
                 label="Manage review"
-                variant="ghost"
                 onPress={() => {
                   setOpen(false);
                   navigate('work-review');
@@ -447,32 +480,22 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
   const copyAction = review && <CopyReview key={review.version} review={review} range={range} />;
   const generation =
     version === undefined && !result.isError && !noEvidence ? result.data : undefined;
-  return (
-    <>
-      <NativeCard title={firstReview ? 'Generate a work review' : 'Work Review'}>
-        {firstReview && (
-          <>
-            <NativeText heading>{range}</NativeText>
-            <NativeText>
-              Summarize what shipped, what progressed, and what’s still open using merged PRs and
-              local agent sessions.
-            </NativeText>
-          </>
-        )}
-        <NativeText tone="foregroundMuted">
-          PRs · {deliveryScope(filters)}
-          {'\n'}Sessions · {usageScope(filters)}
-        </NativeText>
-        {(options.length > 1 || version !== undefined) && (
-          <ReportSegments
-            label="Review version"
-            value={version === undefined ? 'latest' : String(version)}
-            options={[
-              { value: 'latest', label: 'Latest version' },
-              ...options.map((value) => ({ value: String(value), label: `Version ${value}` })),
-            ]}
-            onChange={(value) => setVersion(value === 'latest' ? undefined : Number(value))}
-          />
+  const scope = (
+    <NativeText tone="foregroundMuted">
+      PRs · {deliveryScope(filters)}
+      {'\n'}Sessions · {usageScope(filters)}
+    </NativeText>
+  );
+
+  function renderReview(buttons: ReactNode, feedback?: ReactNode) {
+    return (
+      <>
+        {review ? (
+          scope
+        ) : (
+          <ReviewActionRow buttons={buttons} feedback={feedback}>
+            {scope}
+          </ReviewActionRow>
         )}
         {firstReview && <NativeReviewConnection settings={settings} />}
         {noEvidence && (
@@ -480,15 +503,6 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
             {reviewEmptyMessage(Boolean(review))}
           </NativeText>
         )}
-        {generation && (
-          <NativeGenerateReview
-            state={generation}
-            connections={settings.connections}
-            onRequest={() => result.refetch()}
-            copyAction={copyAction}
-          />
-        )}
-        {!generation && copyAction && <NativeActions trailing>{copyAction}</NativeActions>}
         {review && changed && status === 'idle' && version === undefined && !noEvidence && (
           <NativeText announce tone="foregroundMuted">
             {locked
@@ -503,7 +517,50 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
           latest={version === undefined}
           showEmpty={!firstReview}
           showRunning={!generation}
+          renderHeadline={(headline) => (
+            <ReviewActionRow buttons={buttons} feedback={feedback}>
+              {headline}
+            </ReviewActionRow>
+          )}
         />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <NativeCard title={firstReview ? 'Generate a work review' : 'Work Review'}>
+        {firstReview && (
+          <>
+            <NativeText heading>{range}</NativeText>
+            <NativeText>
+              Summarize what shipped, what progressed, and what’s still open using merged PRs and
+              local agent sessions.
+            </NativeText>
+          </>
+        )}
+        {(options.length > 1 || version !== undefined) && (
+          <ReportSegments
+            label="Review version"
+            value={version === undefined ? 'latest' : String(version)}
+            options={[
+              { value: 'latest', label: 'Latest version' },
+              ...options.map((value) => ({ value: String(value), label: `Version ${value}` })),
+            ]}
+            onChange={(value) => setVersion(value === 'latest' ? undefined : Number(value))}
+          />
+        )}
+        {generation ? (
+          <NativeGenerateReview
+            state={generation}
+            connections={settings.connections}
+            onRequest={() => result.refetch()}
+            copyAction={copyAction}
+            renderActions={renderReview}
+          />
+        ) : (
+          renderReview(copyAction)
+        )}
       </NativeCard>
       {!firstReview && (
         <NativeCard title="Work Review accounts">

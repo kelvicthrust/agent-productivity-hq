@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { PullRequest } from '../../src/shared/contracts/prs.ts';
 import type {
   WorkReviewAccount,
@@ -136,6 +136,68 @@ async function mockReview(
   return generations;
 }
 
+function buttonAppearance(button: Locator) {
+  return button.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return Object.fromEntries(
+      [
+        'color',
+        'background-color',
+        'border-block-start-color',
+        'border-block-start-style',
+        'border-block-start-width',
+        'border-radius',
+        'padding-block-start',
+        'padding-block-end',
+        'padding-inline-start',
+        'padding-inline-end',
+        'font-size',
+        'font-weight',
+        'line-height',
+        'height',
+      ].map((property) => [property, style.getPropertyValue(property)]),
+    );
+  });
+}
+
+async function expectReportActionPlacement(
+  report: Locator,
+  regenerate: Locator,
+  copy: Locator,
+  phone: boolean,
+) {
+  await expect(regenerate).toBeVisible();
+  await expect(copy).toBeVisible();
+  await expect(async () => {
+    const article = (await report.boundingBox())!;
+    const headline = (await report
+      .getByRole('heading', { name: REVIEW.headline, exact: true })
+      .boundingBox())!;
+    const regenerateBox = (await regenerate.boundingBox())!;
+    const copyBox = (await copy.boundingBox())!;
+    expect(Math.abs(copyBox.x + copyBox.width - article.x - article.width)).toBeLessThanOrEqual(2);
+    expect(regenerateBox.height).toBe(copyBox.height);
+    if (phone) {
+      const evidence = (await report
+        .getByRole('list', { name: 'Evidence' })
+        .first()
+        .boundingBox())!;
+      expect(Math.min(regenerateBox.y, copyBox.y)).toBeGreaterThanOrEqual(
+        headline.y + headline.height,
+      );
+      expect(
+        Math.max(regenerateBox.y + regenerateBox.height, copyBox.y + copyBox.height),
+      ).toBeLessThanOrEqual(evidence.y);
+    } else {
+      expect(regenerateBox.x).toBeGreaterThanOrEqual(headline.x + headline.width);
+      expect(copyBox.x).toBeGreaterThanOrEqual(regenerateBox.x + regenerateBox.width);
+      expect(Math.abs(regenerateBox.y - copyBox.y)).toBeLessThanOrEqual(1);
+      expect(regenerateBox.y).toBeLessThan(headline.y + headline.height);
+      expect(regenerateBox.y + regenerateBox.height).toBeGreaterThan(headline.y);
+    }
+  }).toPass({ timeout: 5_000 });
+}
+
 test('weekly automation needs separate consent and can be turned off @a11y @responsive', async ({
   page,
 }) => {
@@ -184,19 +246,24 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   const turnOff = setting.getByRole('button', { name: 'Turn off automatic refresh' });
   const settingStatus = setting.locator('p[role="status"]');
   async function expectStatusBelow(control: typeof turnOn) {
-    const button = (await control.boundingBox())!;
-    const status = (await settingStatus.boundingBox())!;
-    expect(status.y).toBeGreaterThanOrEqual(button.y + button.height);
-    expect(Math.abs(status.x + status.width - button.x - button.width)).toBeLessThanOrEqual(1);
+    await expect(async () => {
+      const button = (await control.boundingBox())!;
+      const status = (await settingStatus.boundingBox())!;
+      expect(status.y).toBeGreaterThanOrEqual(button.y + button.height);
+      expect(Math.abs(status.x + status.width - button.x - button.width)).toBeLessThanOrEqual(1);
+    }).toPass({ timeout: 5_000 });
   }
   await expect(setting.getByRole('alert')).toContainText('Couldn’t read');
   refuseRead = false;
-  await setting.getByRole('button', { name: 'Try again' }).click();
+  const retry = setting.getByRole('button', { name: 'Try again' });
+  const retryAppearance = await buttonAppearance(retry);
+  await retry.click();
   await expect(setting.locator('p[role="status"]')).toHaveText('Off');
   await expect(
     page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 }),
   ).toBeVisible();
   await expect(turnOn).toBeEnabled();
+  expect(retryAppearance).toEqual(await buttonAppearance(turnOn));
   await expect(turnOn).toHaveAccessibleDescription(
     /selected session excerpts and pull request metadata/,
   );
@@ -313,6 +380,7 @@ test('the open default week shows an automatic update without polling other scop
 
 test('Work Review directs the owner to Sources after a rejected grant', async ({ page }) => {
   await openWorld(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
   let rejected = false;
   const message = 'Check the Codex sign-in in Sources & repos and try again.';
   await mockReview(
@@ -334,11 +402,39 @@ test('Work Review directs the owner to Sources after a rejected grant', async ({
   await page.goto(`${ORIGIN}/work-review?start=2026-10-26&end=2026-11-01&author=all`);
   const account = page.getByRole('region', { name: 'Generate a work review' });
   await expect(account).toContainText('ChatGPT plan · review@example.test · Existing sign-in');
-  await page.getByRole('button', { name: 'Generate with ChatGPT' }).click();
-  await page
-    .getByRole('dialog', { name: /^Generate with ChatGPT/ })
-    .getByRole('button', { name: 'Generate with ChatGPT' })
-    .click();
+  const heading = account.getByRole('heading', { name: 'Generate a work review' });
+  const help = account.getByText(/Summarize merged pull requests and local session progress/);
+  const generate = account.getByRole('button', { name: 'Generate with ChatGPT' });
+  const weekly = page
+    .getByRole('region', { name: 'Keep this week up to date' })
+    .getByRole('button', { name: 'Turn on automatic refresh' });
+  await expect(generate).toBeVisible();
+  await expect(weekly).toBeVisible();
+  const desktopHeading = (await heading.boundingBox())!;
+  const desktopGenerate = (await generate.boundingBox())!;
+  expect(desktopGenerate.x).toBeGreaterThanOrEqual(desktopHeading.x + desktopHeading.width);
+  expect(desktopGenerate.y).toBeLessThan(desktopHeading.y + desktopHeading.height);
+  expect(await buttonAppearance(generate)).toEqual(await buttonAppearance(weekly));
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  const phoneHelp = (await help.boundingBox())!;
+  const phoneGenerate = (await generate.boundingBox())!;
+  const phoneWeekly = (await weekly.boundingBox())!;
+  expect(phoneGenerate.y).toBeGreaterThanOrEqual(phoneHelp.y + phoneHelp.height);
+  expect(
+    Math.abs(phoneGenerate.x + phoneGenerate.width - phoneWeekly.x - phoneWeekly.width),
+  ).toBeLessThanOrEqual(2);
+  const weeklyPhone = await buttonAppearance(weekly);
+  expect(await buttonAppearance(generate)).toEqual(weeklyPhone);
+
+  await generate.click();
+  const consent = page.getByRole('dialog', { name: /^Generate with ChatGPT/ });
+  const confirm = consent.getByRole('button', { name: 'Generate with ChatGPT' });
+  expect(await buttonAppearance(confirm)).toEqual(weeklyPhone);
+  expect(await buttonAppearance(consent.getByRole('button', { name: 'Cancel' }))).toEqual(
+    weeklyPhone,
+  );
+  await confirm.click();
   await expect(page.getByRole('alert')).toHaveText(message);
   await expect(account.getByRole('link', { name: 'Open Sources & repos' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Generate with ChatGPT' })).toHaveCount(0);
@@ -488,19 +584,20 @@ test('Overview generates the first review in place and opens the saved review @a
     section: 'work-review',
   });
   async function expectFooterOrder() {
+    await expect(manage).toBeInViewport();
+    await expect(regenerate).toBeInViewport();
+    await expect(copy).toBeInViewport();
     const left = (await manage.boundingBox())!;
     const right = (await copy.boundingBox())!;
-    const regen = (await regenerate.boundingBox())!;
     expect(left.x + left.width).toBeLessThanOrEqual(right.x);
-    expect(regen.height).toBe(right.height);
     await manage.focus();
     await page.keyboard.press('Tab');
     await expect(regenerate).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(copy).toBeFocused();
   }
-  await expectFooterOrder();
   const report = modal.getByRole('article', { name: REVIEW.headline });
+  await expectFooterOrder();
   for (const heading of [
     'Shipped',
     'Team merges',
@@ -590,6 +687,9 @@ test('Overview generates the first review in place and opens the saved review @a
   await page.setViewportSize({ width: 320, height: 700 });
   await expect(modal.getByRole('button', { name: 'Copy update' })).toBeInViewport();
   await expect(close).toBeInViewport();
+  const footerY = (await copy.boundingBox())!.y;
+  await report.getByText(REVIEW.coverage[0]!, { exact: true }).scrollIntoViewIfNeeded();
+  expect((await copy.boundingBox())!.y).toBe(footerY);
   await expectFooterOrder();
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => {
@@ -632,7 +732,20 @@ test('Manage review opens the same filtered section reachable from Delivery navi
   const workReview = sections.getByRole('radio', { name: 'Work Review' });
   const merged = sections.getByRole('radio', { name: 'Merged PRs' });
   await page.getByRole('button', { name: /^Work Review/ }).click();
-  await page.getByRole('link', { name: 'Manage review' }).click();
+  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
+  const modalCopy = modal.getByRole('button', { name: 'Copy update' });
+  const modalRegenerate = modal.getByRole('button', { name: 'Regenerate with ChatGPT' });
+  const modalClose = modal.getByRole('button', { name: 'Close' });
+  await expect(modalRegenerate).toBeVisible();
+  const modalDesktop = await Promise.all(
+    [modalCopy, modalRegenerate, modalClose].map(buttonAppearance),
+  );
+  await page.setViewportSize({ width: 320, height: 700 });
+  const modalPhone = await Promise.all(
+    [modalCopy, modalRegenerate, modalClose].map(buttonAppearance),
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await modal.getByRole('link', { name: 'Manage review' }).click();
   await expect(workReview).toBeChecked();
   const sidebarReview = nav.getByRole('link', { name: 'Work Review', exact: true });
   await expect(sidebarReview).toHaveAttribute('aria-current', 'page');
@@ -648,11 +761,15 @@ test('Manage review opens the same filtered section reachable from Delivery navi
   await expect(report.locator('header').getByText(SHIPPED_PR.label, { exact: true })).toBeVisible();
   const copy = page.getByRole('button', { name: 'Copy update' });
   const regenerate = page.getByRole('button', { name: 'Regenerate with ChatGPT' });
-  await expect(regenerate).toBeVisible();
-  const copyBox = (await copy.boundingBox())!;
-  const regenerateBox = (await regenerate.boundingBox())!;
-  expect(copyBox.x).toBeGreaterThan(regenerateBox.x);
-  expect(regenerateBox.height).toBe(copyBox.height);
+  const weekly = page
+    .getByRole('region', { name: 'Keep this week up to date' })
+    .getByRole('button', { name: 'Turn on automatic refresh' });
+  await expect(weekly).toBeVisible();
+  const weeklyDesktop = await buttonAppearance(weekly);
+  expect(modalDesktop).toEqual([weeklyDesktop, weeklyDesktop, weeklyDesktop]);
+  expect(await buttonAppearance(copy)).toEqual(weeklyDesktop);
+  expect(await buttonAppearance(regenerate)).toEqual(weeklyDesktop);
+  await expectReportActionPlacement(report, regenerate, copy, false);
   const active = new URL(page.url());
   expect(active.pathname).toBe('/delivery');
   expect(Object.fromEntries(active.searchParams)).toEqual({
@@ -666,6 +783,12 @@ test('Manage review opens the same filtered section reachable from Delivery navi
     path: test.info().outputPath('delivery-review-desktop.png'),
     animations: 'disabled',
   });
+  await page.setViewportSize({ width: 320, height: 700 });
+  const weeklyPhone = await buttonAppearance(weekly);
+  expect(modalPhone).toEqual([weeklyPhone, weeklyPhone, weeklyPhone]);
+  expect(await buttonAppearance(copy)).toEqual(weeklyPhone);
+  expect(await buttonAppearance(regenerate)).toEqual(weeklyPhone);
+  await expectReportActionPlacement(report, regenerate, copy, true);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({
     path: test.info().outputPath('delivery-review-phone.png'),
@@ -757,10 +880,12 @@ test('regenerates an unchanged open review from the Overview dialog', async ({ p
   expect(calls).toHaveLength(0);
   await consent.getByRole('button', { name: 'Regenerate with ChatGPT' }).click();
   await expect(modal).toContainText('Generating the work review');
+  await expect(regenerate).toBeFocused();
   await expect(modal.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   expect(calls.map(({ body }) => body)).toEqual([{ ...CHATGPT_CONSENT, regenerateVersion: 1 }]);
   ready = true;
   await expect(modal.getByRole('article', { name: fresh.headline })).toBeVisible();
+  await expect(regenerate).toBeFocused();
   await expect(page).toHaveURL(ORIGIN + '/');
 });
 

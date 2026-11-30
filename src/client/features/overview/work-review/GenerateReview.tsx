@@ -1,4 +1,3 @@
-import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,8 +11,7 @@ import { formatRange } from '../../../../shared/domain/periods';
 import { ApiRequestError } from '../../../lib/api';
 import type { Filters } from '../../../lib/filters';
 import { useGenerateWorkReview } from './data';
-
-const TOUCH = 'max-[719px]:min-h-11';
+import { ReviewButton } from './ReviewButton';
 
 export function GenerateReview({
   filters,
@@ -118,23 +116,13 @@ export function GenerateReview({
           ' Regenerating saves a new version and keeps the previous review.'}
       </p>
       <div className="flex shrink-0 flex-wrap justify-end gap-2">
-        <Button
+        <ReviewButton
           ref={cancel}
           label="Cancel"
-          size="sm"
-          variant="secondary"
-          className={TOUCH}
           onClick={() => closeConsent(Boolean(inlineConsent))}
           data-autofocus
         />
-        <Button
-          label={consentLabel}
-          size="sm"
-          variant="primary"
-          className={TOUCH}
-          aria-disabled={busy || undefined}
-          onClick={confirm}
-        />
+        <ReviewButton label={consentLabel} aria-disabled={busy || undefined} onClick={confirm} />
       </div>
     </div>
   );
@@ -143,13 +131,10 @@ export function GenerateReview({
     <>
       {!initialConnection &&
         connections.map((connection) => (
-          <Button
+          <ReviewButton
             key={connection.provider}
             ref={connections.length === 1 ? singleTrigger : undefined}
             label={reviewGenerationLabel(connection, Boolean(state.review))}
-            size="sm"
-            variant={state.review ? 'secondary' : 'primary'}
-            className={state.review ? `min-h-10 ${TOUCH}` : TOUCH}
             aria-disabled={busy || Boolean(selectedConnection) || undefined}
             onClick={(event) => {
               if (busy || selectedConnection || confirming.current) return;

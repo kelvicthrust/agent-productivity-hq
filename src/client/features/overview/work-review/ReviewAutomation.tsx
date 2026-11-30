@@ -1,4 +1,3 @@
-import { Button } from '@astryxdesign/core/Button';
 import { useEffect, useId, useRef } from 'react';
 import {
   reviewDataDisclosure,
@@ -9,8 +8,7 @@ import {
 } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import { ApiRequestError } from '../../../lib/api';
 import { useChangeReviewAutomation, useReviewAccount, useReviewAutomation } from './data';
-
-const TOUCH = 'max-[719px]:min-h-11';
+import { ReviewButton } from './ReviewButton';
 
 export function ReviewAutomation({
   connections,
@@ -114,12 +112,9 @@ export function ReviewAutomation({
         </div>
         <div className="flex w-fit min-w-0 max-w-full flex-col items-end gap-1 justify-self-end">
           {enabled && (
-            <Button
+            <ReviewButton
               ref={control}
               label="Turn off automatic refresh"
-              size="sm"
-              variant="secondary"
-              className={TOUCH}
               aria-describedby={`${id}-description ${id}-status`}
               aria-disabled={change.isPending || undefined}
               onClick={(event) => save(false, event.currentTarget)}
@@ -128,7 +123,7 @@ export function ReviewAutomation({
           {choices.map((connection) => {
             const key = connection?.provider ?? 'waiting';
             return (
-              <Button
+              <ReviewButton
                 key={key}
                 ref={choices.length === 1 ? control : undefined}
                 label={
@@ -136,9 +131,6 @@ export function ReviewAutomation({
                     ? `Turn on with ${reviewProviderName(connection.provider)}`
                     : 'Turn on automatic refresh'
                 }
-                size="sm"
-                variant="secondary"
-                className={TOUCH}
                 aria-describedby={`${id}-description ${id}-${key} ${id}-status`}
                 aria-disabled={change.isPending || undefined}
                 onClick={(event) => save(true, event.currentTarget, connection)}
@@ -165,11 +157,9 @@ export function ReviewAutomation({
         </p>
       )}
       {result.isError && (
-        <Button
+        <ReviewButton
           label="Try again"
-          size="sm"
-          variant="secondary"
-          className={`self-start ${TOUCH}`}
+          className="self-end"
           onClick={() => void result.refetch()}
         />
       )}
