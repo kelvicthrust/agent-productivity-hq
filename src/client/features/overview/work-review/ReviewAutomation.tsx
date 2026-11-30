@@ -1,86 +1,167 @@
-import { Button } from '@astryxdesign/core/Button';
-import { useId } from 'react';
-import { useChangeReviewAutomation, useReviewAutomation } from './data';
-
-const TOUCH = 'max-[719px]:min-h-11';
+import { useEffect, useId, useRef } from 'react';
+import {
+  reviewDataDisclosure,
+  reviewProviderName,
+  waitingReviewConnection,
+  type ReviewConnection,
+  type ReviewSelection,
+} from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
+import { ApiRequestError } from '../../../lib/api';
+import { useChangeReviewAutomation, useReviewAccount, useReviewAutomation } from './data';
+import { ReviewButton } from './ReviewButton';
 
 export function ReviewAutomation({
-  connected,
-  accountBusy,
+  connections,
+  account,
 }: {
-  connected: boolean;
-  accountBusy: boolean;
+  account: ReturnType<typeof useReviewAccount>;
+  connections: ReviewConnection[];
 }) {
   const id = useId();
+  const submitting = useRef(false);
+  const control = useRef<HTMLButtonElement>(null);
+  const statusElement = useRef<HTMLParagraphElement>(null);
+  const actionWasFocused = useRef(false);
   const result = useReviewAutomation();
   const change = useChangeReviewAutomation();
   const enabled = result.data?.enabled;
-  const disabled = change.isPending || accountBusy || (!enabled && (!connected || result.isError));
-  const changeFailed = change.isError && enabled !== change.variables;
-  const action = enabled ? 'Turn off automatic refresh' : 'Turn on automatic refresh';
-  let status = '';
-  if (change.isPending) status = 'Saving automatic refresh setting…';
-  else if (result.isPending) status = 'Checking automatic refresh…';
-  else if (enabled === true)
-    status = connected ? 'On' : 'Paused. Connect ChatGPT to resume automatic refresh.';
-  else if (enabled === false)
-    status = connected ? 'Off' : 'Off. Connect ChatGPT to turn on automatic refresh.';
+  const canEnable = enabled === false && !result.isError && !account.isPending && !account.isError;
+  const choices = canEnable ? (connections.length ? connections : [undefined]) : [];
+  const savedProvider = result.data?.provider;
+  const ready =
+    result.data?.ready ??
+    connections.some((connection) => !savedProvider || connection.provider === savedProvider);
+  const currentSelection =
+    result.data?.provider && result.data.source
+      ? { provider: result.data.provider, source: result.data.source }
+      : connections[0];
+  const waiting = 'On. Waiting for a Work Review connection.';
+  const status = change.isPending
+    ? 'Saving automatic refresh setting…'
+    : result.isPending
+      ? 'Checking automatic refresh…'
+      : result.isError
+        ? 'Couldn’t read the automatic refresh setting.'
+        : enabled
+          ? ready
+            ? savedProvider
+              ? `On · ${reviewProviderName(savedProvider)}`
+              : 'On'
+            : waiting
+          : 'Off';
+
+  useEffect(() => {
+    if (change.isPending || !actionWasFocused.current) return;
+    actionWasFocused.current = false;
+    const element = control.current ?? statusElement.current;
+    if (element?.ownerDocument.activeElement === element?.ownerDocument.body) element?.focus();
+  }, [change.isPending]);
+
+  function save(enable: boolean, button: HTMLButtonElement, connection?: ReviewSelection) {
+    if (submitting.current) return;
+    actionWasFocused.current = button === button.ownerDocument.activeElement;
+    submitting.current = true;
+    change.mutate(
+      !enable
+        ? { enabled: false }
+        : connection
+          ? { enabled: true, provider: connection.provider, source: connection.source }
+          : { enabled: true, ...waitingReviewConnection },
+      {
+        onSettled: () => {
+          submitting.current = false;
+        },
+      },
+    );
+  }
 
   return (
     <section
       aria-labelledby={`${id}-title`}
       className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card"
     >
-      <div className="space-y-1">
-        <h3 id={`${id}-title`} className="font-display text-title-section text-ink">
-          Keep this week up to date
-        </h3>
-        <p id={`${id}-description`} className="max-w-[75ch] text-copy text-ink-muted">
-          When enabled, HQ can refresh the current week’s review when evidence changes and HQ is
-          running, at most once every 6 hours. This continues each week until you turn it off. The
-          review covers My PRs, all repos and both providers. A refresh can send selected session
-          excerpts and pull request metadata to OpenAI and use the allowance of your connected
-          ChatGPT plan.
-        </p>
+      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)]">
+        <div className="min-w-0 space-y-2">
+          <h3 id={`${id}-title`} className="font-display text-title-section text-ink">
+            Keep this week up to date
+          </h3>
+          <p id={`${id}-description`} className="max-w-[75ch] text-copy text-ink-muted">
+            HQ can refresh the current week’s review when evidence changes and HQ is running, at
+            most once every 6 hours. The review covers My PRs, all repos and both agent providers.
+            This continues each week until you turn it off.
+          </p>
+          {enabled && currentSelection && (
+            <p className="max-w-[75ch] text-copy text-ink-muted">
+              {reviewDataDisclosure(currentSelection)}
+            </p>
+          )}
+          {enabled && !ready && connections.length > 0 && (
+            <p className="text-copy text-ink-muted">
+              To use a different connection, turn off automatic refresh and then turn it on again.
+            </p>
+          )}
+          {choices.map((connection) => {
+            const key = connection?.provider ?? 'waiting';
+            return (
+              <p key={key} id={`${id}-${key}`} className="max-w-[75ch] text-copy text-ink-muted">
+                {!connection && 'HQ waits for an eligible Sources connection before sending data. '}
+                {reviewDataDisclosure(connection ?? waitingReviewConnection)}
+              </p>
+            );
+          })}
+        </div>
+        <div className="flex w-fit min-w-0 max-w-full flex-col items-end gap-1 justify-self-end">
+          {enabled && (
+            <ReviewButton
+              ref={control}
+              label="Turn off automatic refresh"
+              aria-describedby={`${id}-description ${id}-status`}
+              aria-disabled={change.isPending || undefined}
+              onClick={(event) => save(false, event.currentTarget)}
+            />
+          )}
+          {choices.map((connection) => {
+            const key = connection?.provider ?? 'waiting';
+            return (
+              <ReviewButton
+                key={key}
+                ref={choices.length === 1 ? control : undefined}
+                label={
+                  choices.length > 1 && connection
+                    ? `Turn on with ${reviewProviderName(connection.provider)}`
+                    : 'Turn on automatic refresh'
+                }
+                aria-describedby={`${id}-description ${id}-${key} ${id}-status`}
+                aria-disabled={change.isPending || undefined}
+                onClick={(event) => save(true, event.currentTarget, connection)}
+              />
+            );
+          })}
+          <p
+            ref={statusElement}
+            id={`${id}-status`}
+            role={result.isError ? 'alert' : 'status'}
+            tabIndex={-1}
+            className="max-w-56 text-right text-copy text-ink"
+          >
+            {status}
+          </p>
+        </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p id={`${id}-status`} role="status" className="text-copy text-ink">
-          {status}
-        </p>
-        {enabled !== undefined && (
-          <Button
-            label={action}
-            size="sm"
-            variant="secondary"
-            className={TOUCH}
-            aria-describedby={`${id}-description ${id}-status`}
-            aria-disabled={disabled || undefined}
-            onClick={() => {
-              if (!disabled) change.mutate(!enabled);
-            }}
-          />
-        )}
-      </div>
-      {changeFailed && (
+      {change.isError && enabled !== change.variables?.enabled && (
         <p role="alert" className="text-copy text-danger">
-          {change.variables
-            ? 'Couldn’t turn on automatic refresh. Try again.'
-            : 'Couldn’t turn off automatic refresh. Try again.'}
+          {change.error instanceof ApiRequestError &&
+          (change.error.code === 'refresh_running' || change.error.code === 'invalid_input')
+            ? change.error.message
+            : 'Couldn’t confirm the automatic refresh setting. Check its status and try again.'}
         </p>
       )}
       {result.isError && (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="alert" className="text-copy text-danger">
-            Couldn’t read the automatic refresh setting.
-          </p>
-          <Button
-            label="Try again"
-            size="sm"
-            variant="secondary"
-            className={TOUCH}
-            onClick={() => void result.refetch()}
-          />
-        </div>
+        <ReviewButton
+          label="Try again"
+          className="self-end"
+          onClick={() => void result.refetch()}
+        />
       )}
     </section>
   );

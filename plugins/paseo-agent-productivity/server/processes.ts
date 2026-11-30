@@ -366,10 +366,17 @@ function dashboardCommands(
       return { ticket, expiresAt };
     },
     async native(request) {
-      // Paseo's usage providers can take 20 seconds on a cold read.
-      const usage = request.operation === 'usage' || request.operation === 'usageFallback';
+      // Usage and Work Review connection checks can start a provider process on a cold read.
+      const slowRead =
+        request.operation === 'usage' ||
+        request.operation === 'usageFallback' ||
+        request.operation === 'workReviewAccount' ||
+        request.operation === 'workReviewDisconnect' ||
+        request.operation === 'workReviewAutomation' ||
+        request.operation === 'workReviewSetAutomation' ||
+        request.operation === 'workReviewGenerate';
       return nativeResult.parse(
-        await call({ type: 'native', request }, 'native-result', usage ? 29_000 : 12_000),
+        await call({ type: 'native', request }, 'native-result', slowRead ? 29_000 : 12_000),
       ).result;
     },
   };

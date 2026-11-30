@@ -22,7 +22,16 @@ import {
   UsageGroupsResponse,
   UsageRootsResponse,
 } from '../shared/contracts/usage.ts';
-import { WorkReviewState } from '../shared/contracts/work-review.ts';
+import {
+  GenerateWorkReview,
+  WorkReviewAccount,
+  WorkReviewAutomation,
+  WorkReviewAutomationRequest,
+  WorkReviewProvider,
+  WorkReviewConnect,
+  WorkReviewConnectRequest,
+  WorkReviewState,
+} from '../shared/contracts/work-review.ts';
 import { CSRF_HEADER, CSRF_VALUE } from './http/guards.ts';
 import { MAX_PRS_LIMIT, MAX_SEARCH_LENGTH } from './services/delivery.ts';
 import { MAX_RECORDS_LIMIT } from './services/metrics.ts';
@@ -189,6 +198,32 @@ const nativeRoutes = {
     overview.extend({ version: z.int().positive().optional() }),
     WorkReviewState,
   ),
+  workReviewAccount: fixed(get('/api/work-review/account', WorkReviewAccount)),
+  workReviewConnect: (value: unknown) =>
+    post(
+      '/api/work-review/account/connect',
+      WorkReviewConnectRequest.parse(value ?? {}),
+      WorkReviewConnect,
+    ),
+  workReviewDisconnect: fixed(post('/api/work-review/account/disconnect', {}, WorkReviewAccount)),
+  workReviewAutomation: fixed(get('/api/work-review/automation', WorkReviewAutomation)),
+  workReviewSetAutomation: (value: unknown) =>
+    post(
+      '/api/work-review/automation',
+      WorkReviewAutomationRequest.parse(value),
+      WorkReviewAutomation,
+    ),
+  workReviewGenerate: (value: unknown) => {
+    const { consent, revision, regenerateVersion, generationProvider, source, ...query } = overview
+      .extend(GenerateWorkReview.omit({ provider: true }).shape)
+      .extend({ generationProvider: WorkReviewProvider.optional() })
+      .parse(value);
+    return post(
+      withQuery('/api/work-review/generate', query),
+      { consent, revision, regenerateVersion, provider: generationProvider, source },
+      WorkReviewState,
+    );
+  },
   series: report('/api/series', series, SeriesResponse),
   year: report('/api/year', year, YearResponse),
   models: report('/api/models', usage, ModelsResponse),

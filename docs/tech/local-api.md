@@ -28,6 +28,9 @@ comma-separated string. Read operations use the same scope, coverage and cursor 
 | Native operation | HTTP route |
 | --- | --- |
 | `overview`, `series`, `year`, `models`, `records` | `GET /api/overview`, `/api/series`, `/api/year`, `/api/models`, `/api/records` |
+| `workReview` | `GET /api/work-review` |
+| `workReviewAccount`, `workReviewConnect`, `workReviewDisconnect` | `GET /api/work-review/account`, `POST /api/work-review/account/connect`, `POST /api/work-review/account/disconnect` |
+| `workReviewAutomation`, `workReviewSetAutomation`, `workReviewGenerate` | `GET` and `POST /api/work-review/automation`, `POST /api/work-review/generate` |
 | `prs`, `prDetail` | `GET /api/prs`, `GET /api/prs/{prId}` |
 | `prLinkSet`, `prLinkRemove` | `PUT` and `DELETE /api/prs/{prId}/links/{sessionId}` |
 | `usageCategories`, `usageGroups`, `usageRoots` | `GET /api/usage/categories`, `/api/usage/groups`, `/api/usage/groups/{groupKey}/roots` |
@@ -50,7 +53,8 @@ management requests. It lasts eight hours and is revoked when the
 share ends. The browser stores it in its tab's session storage.
 
 The session authorizes the native report and management operations shown above, plus bootstrap,
-roster, sources, the GitHub and ChatGPT connections, repo operations and managed quota. Setup
+roster, sources, the GitHub and ChatGPT connections, repo operations and managed quota. Work Review
+uses the same session for account management, generation and automatic refresh. Setup
 runs in Paseo. Reset and Claude Code settings, including legacy capture previews, use the Mac
 owner's browser session. The Tailscale owner check applies to both browser sessions.
 
@@ -202,7 +206,19 @@ components:
       type: object
       additionalProperties: false
       required: [enabled]
-      properties: {enabled: {type: boolean}}
+      properties:
+        enabled: {type: boolean}
+        provider: {type: string, enum: [chatgpt, claude]}
+        source: {type: string, enum: [sources, legacy]}
+        ready: {type: boolean}
+    WorkReviewAutomationRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+        provider: {type: string, enum: [chatgpt, claude]}
+        source: {type: string, enum: [sources, legacy]}
     WorkReviewAccount:
       type: object
       required: [status, account, message]
@@ -210,6 +226,18 @@ components:
         status: {type: string, enum: [unavailable, disconnected, pending, connected, needs_consent]}
         account: {type: [string, "null"]}
         message: {type: [string, "null"]}
+        legacyGrant: {type: boolean}
+        providers:
+          type: array
+          items:
+            type: object
+            required: [provider, source, status, account, message]
+            properties:
+              provider: {type: string, enum: [chatgpt, claude]}
+              source: {type: string, enum: [sources, legacy]}
+              status: {type: string, enum: [unavailable, disconnected, pending, connected, needs_consent]}
+              account: {type: [string, "null"]}
+              message: {type: [string, "null"]}
     WorkReviewEvidence:
       type: object
       required: [kind, id, label, date, repo]
@@ -247,6 +275,7 @@ components:
         versions: {type: array, items: {type: integer, exclusiveMinimum: 0}}
         changed: {type: boolean}
         locked: {type: boolean}
+        empty: {type: boolean, description: No usable evidence is available for this review scope. A previous saved version can still be present.}
     ErrorEnvelope:
       type: object
       required: [error]
@@ -739,21 +768,21 @@ paths:
       responses:
         "200": {description: Automatic refresh setting, content: {application/json: {schema: {$ref: "#/components/schemas/WorkReviewAutomation"}}}}
     post:
-      description: Opt in to or stop recurring current-week generation. Enabling requires completed setup and a connected Work Review account.
+      description: Opt in to or stop recurring current-week generation after setup. Opt-in can be saved before Work Review has a connected ChatGPT account. HQ checks for an eligible update immediately once the authorized connection is available, subject to the usual refresh cadence. Opt-in returns a retryable conflict while disconnect or an account change is in progress.
       parameters: [{name: X-Agent-Productivity-Request, in: header, required: true, schema: {type: string, const: "1"}}]
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/WorkReviewAutomation"}}}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/WorkReviewAutomationRequest"}}}}
       responses:
         "200": {description: Saved setting, content: {application/json: {schema: {$ref: "#/components/schemas/WorkReviewAutomation"}}}}
         "400": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/work-review/account:
     get:
-      description: Check the status of the separate Work Review plan-use permission.
+      description: Check existing Sources connections eligible for Work Review and report a previously authorized legacy grant when available.
       responses:
         "200": {description: Local connection status, content: {application/json: {schema: {$ref: "#/components/schemas/WorkReviewAccount"}}}}
   /api/work-review/account/connect:
     post:
-      description: Begin a local PKCE registration or reauthorization. Finish in a browser on the Mac running HQ.
+      description: Legacy compatibility route. Live installations direct new sign-ins to Sources & repos.
       parameters: [{name: X-Agent-Productivity-Request, in: header, required: true, schema: {type: string, const: "1"}}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {newProfile: {type: boolean}}}}}}
       responses:
@@ -762,7 +791,7 @@ paths:
         "502": { $ref: "#/components/responses/Error" }
   /api/work-review/account/disconnect:
     post:
-      description: Stop generation and disconnect the Work Review account.
+      description: Stop generation through the legacy grant and return its sign-out outcome. Read the account endpoint for current Sources availability.
       parameters: [{name: X-Agent-Productivity-Request, in: header, required: true, schema: {type: string, const: "1"}}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {}}}}}
       responses:
@@ -786,7 +815,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
   /api/work-review/generate:
     post:
-      description: Owner explicitly requests generation for these filters. Updating a changed, closed period requires revision true.
+      description: Owner explicitly requests generation for these filters. Supplying regenerateVersion for the latest saved version creates another version even when evidence is unchanged. Retrying a previous saved version returns the current state without starting generation. Creating a new version in a closed period that already has a saved review requires revision true.
       parameters:
         - { $ref: "#/components/parameters/start" }
         - { $ref: "#/components/parameters/end" }
@@ -795,9 +824,9 @@ paths:
         - { $ref: "#/components/parameters/provider" }
         - { $ref: "#/components/parameters/author" }
         - { name: X-Agent-Productivity-Request, in: header, required: true, schema: {type: string, const: "1"} }
-      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [consent], properties: {consent: {const: true}, revision: {type: boolean}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [consent], properties: {consent: {const: true}, revision: {type: boolean}, regenerateVersion: {type: integer, exclusiveMinimum: 0}, provider: {type: string, enum: [chatgpt, claude]}, source: {type: string, enum: [sources, legacy]}}}}}}
       responses:
-        "200": {description: Cached review, content: { application/json: {schema: {$ref: "#/components/schemas/WorkReviewState"}}}}
+        "200": {description: Cached review or empty scope, content: { application/json: {schema: {$ref: "#/components/schemas/WorkReviewState"}}}}
         "202": {description: Generating, content: { application/json: {schema: {$ref: "#/components/schemas/WorkReviewState"}}}}
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }

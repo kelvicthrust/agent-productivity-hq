@@ -1,11 +1,14 @@
+import { z } from 'zod';
 import type { Scope } from '../../../shared/contracts/common.ts';
 import { ApiError } from '../../../shared/contracts/errors.ts';
-import type {
-  WorkReviewAccount,
-  WorkReviewBullet,
-  WorkReviewEvidence,
-  WorkReviewState,
-  WorkReviewVersion,
+import {
+  WorkReviewConnectionSource,
+  WorkReviewProvider,
+  type WorkReviewAccount,
+  type WorkReviewBullet,
+  type WorkReviewEvidence,
+  type WorkReviewState,
+  type WorkReviewVersion,
 } from '../../../shared/contracts/work-review.ts';
 import { todayIn, utcBounds } from '../../../shared/domain/periods.ts';
 import type { RawFilters } from '../../../shared/domain/scope.ts';
@@ -25,17 +28,35 @@ import { collectWorkReviewEvidence, readWorkReviewTurns } from './evidence.ts';
 import type { WorkReviewWorker } from './worker.ts';
 
 const WORKER_ERRORS: Record<string, string> = {
-  sign_in_required: 'Sign in to Work Review again to use your ChatGPT plan.',
-  model_unavailable: 'GPT-6 Luna is unavailable to this ChatGPT account.',
+  sign_in_required:
+    'Check your provider connection in Sources & repos before trying Work Review again.',
+  model_unavailable: 'The model is unavailable for this Work Review connection.',
   usage_limit: 'Your ChatGPT plan or this app has reached its usage limit. Check Manage usage.',
-  not_eligible: 'This ChatGPT account or workspace does not allow plan use for Work Review.',
-  unsupported: 'This account cannot complete tool-free requests with GPT-6 Luna.',
+  not_eligible: 'This account or workspace does not allow plan use for Work Review.',
+  unsupported: 'This connection cannot complete restricted Work Review requests.',
   timeout: 'The request to OpenAI timed out. You can retry this update.',
   unavailable: 'OpenAI could not complete the request. Check your connection and try again.',
 };
 const AUTOMATION_ENABLED = 'work_review_automatic_refresh';
+const WAITING_FOR_CONNECTION = 'waiting_for_connection';
 const LAST_AUTOMATIC_ATTEMPT = 'work_review_last_automatic_attempt';
 const AUTOMATIC_INTERVAL_MS = 6 * 60 * 60_000;
+const AutomationConsent = z.object({
+  provider: WorkReviewProvider,
+  source: WorkReviewConnectionSource,
+  connectionId: z.string().nullable(),
+});
+type AutomationConsent = z.infer<typeof AutomationConsent>;
+type AccountStatus = Pick<WorkReviewAccount, 'status' | 'account' | 'message'>;
+
+export interface WorkReviewProviderPort {
+  provider: WorkReviewProvider;
+  source: WorkReviewConnectionSource;
+  read(): Promise<{ account: AccountStatus; connectionId: string | null }>;
+  worker(connectionId: string): WorkReviewWorker;
+  invalidate?(): void;
+}
+
 type Evidence = ReturnType<typeof collectWorkReviewEvidence>;
 interface Item {
   kind: WorkReviewBullet['kind'];
@@ -54,6 +75,8 @@ interface Options {
   local?: DiscoveryInput | undefined;
   worker?: WorkReviewWorker | undefined;
   accountStatus?: (() => WorkReviewAccount['status']) | undefined;
+  onAutomationEnabled?: () => void;
+  providers?: readonly WorkReviewProviderPort[];
 }
 
 function citations(items: Item[]): WorkReviewEvidence[] {
@@ -114,19 +137,15 @@ async function summarizeBatch(
 }
 
 async function compose(worker: WorkReviewWorker, scope: Scope, items: Item[], run: ReviewRun) {
-  // Team PRs never enter a first-person writing prompt.
-  let personal = items.filter((item) => item.kind !== 'team');
-  const team = items.filter((item) => item.kind === 'team');
-  // Long months and custom ranges still get one short update. A model batch produces at most eight
-  // bullets. Resolve its citations back to the original rows at every level of the roll-up.
-  while (personal.length > 80) {
+  let compacted = items;
+  // Resolve roll-up citations back to the original items at each level.
+  while (compacted.length > 80) {
     const next: Item[] = [];
-    for (const kind of ['shipped', 'progress', 'open'] as const) {
-      const section = personal.filter((item) => item.kind === kind);
+    for (const kind of ['shipped', 'team', 'progress', 'open'] as const) {
+      const section = compacted.filter((item) => item.kind === kind);
       for (let offset = 0; offset < section.length; offset += 80) {
         const batch = section.slice(offset, offset + 80);
         const result = await summarizeBatch(worker, scope, batch, run);
-        // A short batch can be expressed entirely in its headline. Its sources all share this kind.
         if (result.bullets.length) next.push(...result.bullets);
         else
           next.push({
@@ -137,31 +156,14 @@ async function compose(worker: WorkReviewWorker, scope: Scope, items: Item[], ru
           });
       }
     }
-    personal = next;
+    compacted = next;
   }
-  const result = personal.length
-    ? await summarizeBatch(worker, scope, personal, run)
-    : {
-        headline: team.length
-          ? `The team merged ${team.length} pull request${team.length === 1 ? '' : 's'} in this period.`
-          : 'No work update could be established from the available evidence.',
-        headlineEvidence: citations(team),
-        bullets: [],
-      };
+  const result = await summarizeBatch(worker, scope, compacted, run);
   const bullets: WorkReviewBullet[] = result.bullets.map(({ kind, text, evidence }) => ({
     kind,
     text,
     evidence,
   }));
-  if (team.length <= 3) {
-    bullets.push(...team.map(({ kind, text, evidence }) => ({ kind, text, evidence })));
-  } else {
-    bullets.push({
-      kind: 'team',
-      text: `Other contributors authored ${team.length} merged pull requests in the selected repositories.`,
-      evidence: citations(team),
-    });
-  }
   return { headline: result.headline, headlineEvidence: result.headlineEvidence, bullets };
 }
 
@@ -172,15 +174,51 @@ export function createWorkReviewService({
   local,
   worker,
   accountStatus,
+  onAutomationEnabled,
+  providers,
 }: Options) {
   let active: {
     key: string;
     automatic: boolean;
+    source: WorkReviewConnectionSource;
     controller: AbortController;
     done: Promise<void>;
   } | null = null;
   let failure: { key: string; message: string } | null = null;
+  let empty: { key: string; fingerprint: string } | null = null;
   let closed = false;
+  let accountChanges = 0;
+  let consentRevision = 0;
+  let accountRevision = 0;
+
+  function providerPort(provider: WorkReviewProvider, source: WorkReviewConnectionSource) {
+    return providers?.find((port) => port.provider === provider && port.source === source);
+  }
+
+  async function getAccount(): Promise<WorkReviewAccount | undefined> {
+    if (!providers) return;
+    const results = await Promise.all(
+      providers.map(async (port) => ({
+        ...(await port.read()).account,
+        provider: port.provider,
+        source: port.source,
+      })),
+    );
+    const supported = ['chatgpt', 'claude'] as const;
+    const preferred = supported.flatMap((provider) => {
+      const entries = results.filter((entry) => entry.provider === provider);
+      const entry = entries.find(({ status }) => status === 'connected') ?? entries[0];
+      return entry ? [entry] : [];
+    });
+    const primary = preferred.find(({ status }) => status === 'connected') ?? preferred[0];
+    return {
+      status: primary?.status ?? 'unavailable',
+      message: primary?.message ?? null,
+      account: primary?.account ?? null,
+      providers: preferred,
+    };
+  }
+
   function selection(raw: RawFilters, nowMs = now()) {
     const scope = resolveUsageScope(db, raw, { nowMs, timezone });
     if (scope.ignoredRepos?.length)
@@ -205,19 +243,28 @@ export function createWorkReviewService({
       throw new ApiError('not_found', 'This review version is unavailable.');
     const running = active?.key === key;
     const message = failure?.key === key ? failure.message : null;
+    const fingerprint =
+      saved || empty?.key === key
+        ? (inputs ?? collectWorkReviewEvidence(db, scope, now())).fingerprint
+        : undefined;
     return {
       status: running ? 'running' : message ? 'failed' : 'idle',
       message,
       review: saved?.review ?? null,
       versions,
-      changed:
-        saved !== null &&
-        saved.hash !== (inputs ?? collectWorkReviewEvidence(db, scope, now())).fingerprint,
+      changed: saved !== null && saved.hash !== fingerprint,
+      ...(version === undefined &&
+      !running &&
+      empty?.key === key &&
+      empty.fingerprint === fingerprint
+        ? { empty: true }
+        : {}),
       locked: scope.end < todayIn(now(), timezone),
     };
   }
 
   async function generateVersion(
+    worker: WorkReviewWorker,
     scope: Scope,
     key: string,
     inputs: Evidence,
@@ -225,7 +272,6 @@ export function createWorkReviewService({
     run: ReviewRun,
   ) {
     run.check();
-    if (!worker) throw new Error('unavailable');
     const items: Item[] = [];
     const prs = new Map<string, WorkReviewEvidence>();
     for (const pr of inputs.prs) {
@@ -239,9 +285,7 @@ export function createWorkReviewService({
       prs.set(pr.id, ref);
       items.push({
         kind: pr.mine ? 'shipped' : 'team',
-        text: pr.mine
-          ? pr.title
-          : `${pr.repo}#${pr.number} merged (${pr.author ?? 'author unknown'}): ${pr.title}`,
+        text: pr.title,
         group: `pr:${pr.id}`,
         evidence: [ref],
       });
@@ -295,6 +339,11 @@ export function createWorkReviewService({
           evidence: [{ ...session, notes: [note.text] }, ...linked],
         });
     }
+    if (items.length === 0) {
+      run.check();
+      empty = { key, fingerprint: inputs.fingerprint };
+      return;
+    }
     const result = await compose(worker, scope, items, run);
     const completedAt = now();
     run.check(completedAt);
@@ -318,6 +367,8 @@ export function createWorkReviewService({
   }
 
   function start(
+    selectedWorker: WorkReviewWorker,
+    source: WorkReviewConnectionSource,
     scope: Scope,
     key: string,
     evidence: Evidence,
@@ -338,8 +389,9 @@ export function createWorkReviewService({
       },
     };
     failure = null;
+    if (empty?.key === key) empty = null;
     const done = Promise.resolve()
-      .then(() => generateVersion(scope, key, evidence, version, run))
+      .then(() => generateVersion(selectedWorker, scope, key, evidence, version, run))
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
@@ -354,70 +406,205 @@ export function createWorkReviewService({
         clearTimeout(timer);
         active = null;
       });
-    active = { key, automatic, controller, done };
+    active = { key, automatic, source, controller, done };
     return done;
   }
 
-  function generate(raw: RawFilters, revision: boolean) {
+  function generate(
+    raw: RawFilters,
+    revision: boolean,
+    regenerateVersion?: number,
+    selectedWorker = accountStatus && accountStatus() !== 'connected' ? undefined : worker,
+    source: WorkReviewConnectionSource = 'legacy',
+  ) {
     const { scope, key } = selection(raw);
     if (closed || !readSetupState(db).complete)
       throw new ApiError('invalid_input', 'Finish setup before generating a work review.');
-    if (active?.key === key) return state(scope, key);
+    if (regenerateVersion === undefined && active?.key === key) return state(scope, key);
     const evidence = collectWorkReviewEvidence(db, scope, now());
     const current = state(scope, key, undefined, evidence);
-    if (current.review && !current.changed) return current;
+    if (regenerateVersion !== undefined) {
+      if (!current.versions.includes(regenerateVersion))
+        throw new ApiError('invalid_input', 'Select an existing review version to regenerate.');
+      // A newer version satisfies a retry without another model run.
+      if (current.versions[0] !== regenerateVersion) return current;
+    } else if (current.review && !current.changed) {
+      return current;
+    }
     if (current.review && current.locked && !revision)
       throw new ApiError('invalid_input', 'Create a revision to update this saved review.');
+    if (active?.key === key) return current;
     if (active)
       throw new ApiError(
         'refresh_running',
         'Another work review is being generated. Try again when it finishes.',
       );
-    if (!worker || (accountStatus && accountStatus() !== 'connected'))
+    if (accountChanges > 0)
+      throw new ApiError(
+        'refresh_running',
+        'Wait for the Work Review connection to finish changing.',
+      );
+    if (!selectedWorker)
       throw new ApiError(
         'upstream_unavailable',
-        'Continue with ChatGPT in Work Review before generating an update.',
+        'Connect an eligible provider in Sources & repos before generating a Work Review.',
       );
-    void start(scope, key, evidence, (current.versions[0] ?? 0) + 1, false);
+    if (evidence.prs.length === 0 && evidence.sessionDays.length === 0) {
+      failure = null;
+      empty = { key, fingerprint: evidence.fingerprint };
+      return state(scope, key, undefined, evidence);
+    }
+    void start(selectedWorker, source, scope, key, evidence, (current.versions[0] ?? 0) + 1, false);
     return { ...current, status: 'running' as const, message: null };
   }
 
-  function getAutomation() {
-    return { enabled: getMeta(db, AUTOMATION_ENABLED) === '1' };
+  async function requestGeneration(
+    raw: RawFilters,
+    revision: boolean,
+    provider: WorkReviewProvider = 'chatgpt',
+    source: WorkReviewConnectionSource = 'legacy',
+    regenerateVersion?: number,
+  ) {
+    if (!providers) return generate(raw, revision, regenerateVersion);
+    const port = providerPort(provider, source);
+    const at = accountRevision;
+    const connectionId = (await port?.read())?.connectionId;
+    if (at !== accountRevision)
+      throw new ApiError('refresh_running', 'The Work Review connection changed. Try again.');
+    return generate(
+      raw,
+      revision,
+      regenerateVersion,
+      port && connectionId ? port.worker(connectionId) : undefined,
+      source,
+    );
   }
 
-  async function setAutomation(enabled: boolean) {
+  function readConsent(): AutomationConsent | null {
+    const raw = getMeta(db, AUTOMATION_ENABLED);
+    if (!raw || raw === '0') return null;
+    if (raw === '1' || raw === WAITING_FOR_CONNECTION)
+      return { provider: 'chatgpt', source: 'legacy', connectionId: null };
+    try {
+      const parsed = AutomationConsent.safeParse(JSON.parse(raw));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function getAutomation() {
+    const consent = readConsent();
+    if (!consent) return { enabled: false };
+    return providers
+      ? { enabled: true, provider: consent.provider, source: consent.source }
+      : { enabled: true };
+  }
+
+  async function readAutomation() {
+    const consent = readConsent();
+    const setting = getAutomation();
+    if (!providers || !consent) return setting;
+    const at = consentRevision;
+    const port = providerPort(consent.provider, consent.source);
+    const connectionId = (await port?.read())?.connectionId;
+    if (at !== consentRevision) return getAutomation();
+    return {
+      ...setting,
+      ready: !!connectionId && (!consent.connectionId || consent.connectionId === connectionId),
+    };
+  }
+
+  async function setAutomation(
+    enabled: boolean,
+    provider: WorkReviewProvider = 'chatgpt',
+    source: WorkReviewConnectionSource = 'legacy',
+  ) {
     if (enabled) {
+      if (accountChanges > 0)
+        throw new ApiError(
+          'refresh_running',
+          'Work Review is changing its connection. Try again when it finishes.',
+        );
       if (closed || !readSetupState(db).complete)
         throw new ApiError('invalid_input', 'Finish setup before enabling automatic Work Review.');
-      if (!worker || accountStatus?.() !== 'connected')
-        throw new ApiError(
-          'upstream_unavailable',
-          'Continue with ChatGPT in Work Review before enabling automatic refresh.',
-        );
+      const current = readConsent();
+      if (current) {
+        if (providers && (provider !== current.provider || source !== current.source))
+          throw new ApiError(
+            'refresh_running',
+            'Turn off automatic refresh before changing its provider.',
+          );
+        return readAutomation();
+      }
+      if (providers) {
+        if (provider !== 'chatgpt' && !providerPort(provider, source))
+          throw new ApiError(
+            'invalid_input',
+            'That provider is unavailable for automatic Work Review.',
+          );
+        const at = ++consentRevision;
+        const port = providerPort(provider, source);
+        const connectionId = (await port?.read())?.connectionId ?? null;
+        if (at !== consentRevision || closed || accountChanges > 0)
+          throw new ApiError(
+            'refresh_running',
+            'The automatic refresh setting changed. Try again.',
+          );
+        setMeta(db, AUTOMATION_ENABLED, JSON.stringify({ provider, source, connectionId }));
+        if (connectionId) onAutomationEnabled?.();
+        return { ...getAutomation(), ready: connectionId !== null };
+      }
+      const connected = worker && accountStatus?.() === 'connected';
+      setMeta(db, AUTOMATION_ENABLED, connected ? '1' : WAITING_FOR_CONNECTION);
+      if (connected) onAutomationEnabled?.();
+    } else {
+      consentRevision++;
+      setMeta(db, AUTOMATION_ENABLED, '0');
+      if (active?.automatic) await cancel();
     }
-    setMeta(db, AUTOMATION_ENABLED, enabled ? '1' : '0');
-    if (!enabled && active?.automatic) await cancel();
     return getAutomation();
   }
 
   async function tick() {
-    if (closed || active || !worker || !getAutomation().enabled || !readSetupState(db).complete)
+    if (closed || active || accountChanges > 0 || !readSetupState(db).complete) return;
+    const consent = readConsent();
+    if (!consent) return;
+    const revision = consentRevision;
+    let selectedWorker = worker;
+    if (providers) {
+      const port = providerPort(consent.provider, consent.source);
+      const connectionId = (await port?.read())?.connectionId;
+      if (!connectionId || !port || (consent.connectionId && connectionId !== consent.connectionId))
+        return;
+      if (closed || active || accountChanges > 0 || revision !== consentRevision) return;
+      if (!consent.connectionId) {
+        consentRevision++;
+        setMeta(db, AUTOMATION_ENABLED, JSON.stringify({ ...consent, connectionId }));
+      }
+      selectedWorker = port.worker(connectionId);
+    } else if (accountStatus?.() !== 'connected') {
       return;
+    } else if (getMeta(db, AUTOMATION_ENABLED) === WAITING_FOR_CONNECTION) {
+      setMeta(db, AUTOMATION_ENABLED, '1');
+    }
+    if (!selectedWorker) return;
     const at = now();
     const previous = getMeta(db, LAST_AUTOMATIC_ATTEMPT);
     if (previous !== null && at - Number(previous) < AUTOMATIC_INTERVAL_MS) return;
-    if (accountStatus?.() !== 'connected') return;
 
     // The dashboard's default scope stays fixed through Sunday. The collector stops at today.
     const { scope, key } = selection({}, at);
     const evidence = collectWorkReviewEvidence(db, scope, at);
     const version = reviewVersions(db, key)[0] ?? 0;
-    if (version === 0 && !evidence.prs.length && !evidence.sessionDays.length) return;
+    if (!evidence.prs.length && !evidence.sessionDays.length) {
+      empty = { key, fingerprint: evidence.fingerprint };
+      return;
+    }
     if (version > 0 && readVersion(db, key, version)?.hash === evidence.fingerprint) return;
     // Claim the window before any outbound call, including attempts interrupted by a restart.
     setMeta(db, LAST_AUTOMATIC_ATTEMPT, String(at));
-    await start(scope, key, evidence, version + 1, true);
+    await start(selectedWorker, consent.source, scope, key, evidence, version + 1, true);
   }
 
   async function cancel() {
@@ -425,16 +612,47 @@ export function createWorkReviewService({
     await active?.done;
     failure = null;
   }
+
+  async function whileChangingAccount<T>(change: () => Promise<T>): Promise<T> {
+    accountChanges++;
+    accountRevision++;
+    consentRevision++;
+    try {
+      return await change();
+    } finally {
+      accountChanges--;
+    }
+  }
+
+  async function disconnect(source: WorkReviewConnectionSource = 'legacy') {
+    for (const port of providers ?? []) {
+      if (port.source === source) port.invalidate?.();
+    }
+    consentRevision++;
+    if (readConsent()?.source === source) setMeta(db, AUTOMATION_ENABLED, '0');
+    if (active?.source === source) await cancel();
+  }
+
+  async function prepareSignIn(newProfile: boolean) {
+    const consent = readConsent();
+    const waiting = providers
+      ? consent?.source === 'legacy' && consent.connectionId === null
+      : getMeta(db, AUTOMATION_ENABLED) === WAITING_FOR_CONNECTION;
+    if (newProfile || !waiting) await disconnect();
+  }
+
   return {
     read,
     generate,
+    requestGeneration,
+    getAccount,
     getAutomation,
+    readAutomation,
     setAutomation,
     tick,
-    disconnect: () => {
-      setMeta(db, AUTOMATION_ENABLED, '0');
-      return cancel();
-    },
+    prepareSignIn,
+    whileChangingAccount,
+    disconnect,
     idle: async () => {
       await active?.done;
     },

@@ -37,12 +37,18 @@ experience in the same PR and verify both surfaces. Match the behavior, states,
 and actions using each surface’s native controls and documented access policy.
 For a shared web change, also check the remote dashboard opened from Paseo.
 
+Every in-app action must be available and manageable from the surface where it
+is offered, using the app's existing authorized session. Never create a separate
+unlock screen, unlock code, or owner-browser detour for an in-app action. Show
+required consent in context and use the provider's own sign-in when required.
+See the [in-app action requirement](PRODUCT.md#in-app-actions).
+
 Keep local usage and account reports separate. Paseo adds enrichment, never tokens. Count a PR once
-regardless of its linked sessions, and never allocate session tokens to PRs. Read transcript content in memory only. Retain permitted metadata and evidence identifiers. The [Work Review](docs/tech/data-and-sources.md#work-review) opt-in permits sending selected excerpts to OpenAI and retaining derived notes and reports. Preserve loopback-only
+regardless of its linked sessions, and never allocate session tokens to PRs. Read transcript content in memory only. Retain permitted metadata and evidence identifiers. The [Work Review](docs/tech/data-and-sources.md#work-review) contract defines what the selected provider receives and which derived notes and reports HQ can retain. Preserve loopback-only
 serving, the outbound boundary and approved credential storage. The app changes a provider's settings only when the owner
 turns on a switch that says exactly what will change, and can undo it; today that is HQ's Claude Code hooks (entries in the
 user-level `settings.json`, 2026-11-19), and nothing else is ever written to a provider. The Claude subscription endpoint can use the active Claude Code sign-in after an explicit plan
-check action or an explicit **Refresh** or **Refresh all** action for a previously checked profile. Work Review uses its own Sign in with ChatGPT grant stored in the system credential store.
+check action or an explicit **Refresh** or **Refresh all** action for a previously checked profile. Work Review reuses eligible sign-ins from Sources. For ChatGPT, let the Mac’s Codex runtime use its own credential store. Keep review generation inside the app and enforce the restricted execution and disclosure rules in the Work Review contract.
 Legacy status-line settings are restored by their owner. Do not introduce API keys or
 broader access to make setup work.
 
@@ -56,6 +62,11 @@ API changes need `pnpm test:contract`; token changes need
 the token parity script defined in [package.json](package.json); rendered behavior needs
 the appropriate functional, accessibility and responsive browser groups. Preserve the full required
 project gates for candidate assessment; a focused pass cannot replace them.
+
+For Work Review sign-in or generation changes, exercise the existing Sources connection
+through to a saved, cited review that survives a reload. When automatic refresh changes,
+verify the resulting report as well as the saved preference. Identify simulated providers
+in verification reports.
 
 For documentation changes, check links, script names, environment-variable descriptions and the
 install/build/start order against the repository. The README and local setup guide checks are in

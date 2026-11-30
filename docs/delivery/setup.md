@@ -77,24 +77,24 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 ## Connect Work Review
 
-After setup, open **Delivery → Work Review → Continue with ChatGPT**. Complete
-sign-in in a browser on the Mac running HQ. The first sign-in registers this installation
-with OpenAI and keeps its connection in macOS Keychain. You can disconnect or choose a
-different account from Work Review.
+Select the **Work Review** card in **Overview** or open **Delivery → Work Review**. Choose the dates you want to cover and select
+**Generate with ChatGPT**. HQ uses the eligible ChatGPT sign-in from **Sources & repos**.
+If a connection is needed, follow the Sources link in the review.
+The Claude plan connection reports usage and does not currently generate reviews.
 
-In Paseo, read and copy saved reports from the Work Review card on **HQ** or **Overview**.
-The remote browser dashboard shows the card on **Overview**. Both surfaces show saved
-versions under **Delivery → Work Review** using ordinary Paseo dashboard access.
-To manage the connection or generate a report, use the local dashboard or open
-`/work-review` at the private dashboard origin with the [Mac owner's browser unlock code](#unlock-the-owner-browser).
+Confirm the evidence and allowance on the page. When the Mac’s Codex writes the review,
+OpenAI receives the selected evidence, your global Codex instructions and the path of
+an empty working folder. HQ runs Codex with tools disabled. The provider-written
+review appears on the same page with its evidence links. You can read it again from
+**Overview** or **HQ** without using more allowance. Saved versions remain available
+if a later generation fails.
 
-Select a period and choose **Generate update** to confirm which evidence goes to OpenAI.
-Opening a saved review uses no plan allowance. If GPT-6 Luna is unavailable to the
-connected account, HQ shows the reason and keeps your last successful review.
-
-Turn on **Keep this week up to date** to allow recurring use of your ChatGPT plan for
-this week’s review. Turn it off in the same section to stop background generation.
-Disconnecting Work Review also turns it off.
+Under **Keep this week up to date**, enable automatic refresh to authorize future
+reviews of the current week for My PRs across all repositories and both agent
+sources. HQ checks as soon as the connection and preference are ready. While HQ
+runs, it can regenerate when evidence changes, at most once every six hours. You
+can turn it off in the same section. Both the native Paseo plugin and its browser
+dashboard offer these actions.
 
 ## Open Agent HQ from Paseo Desktop
 
@@ -156,7 +156,7 @@ for up to eight hours or until the share closes. Launch a fresh browser session 
 
 #### Unlock the owner browser
 
-For **Open owner settings** or Work Review management at `/work-review`, open `paseo-browser-code.txt` as the macOS account running Paseo.
+For the legacy **Open owner settings** page, open `paseo-browser-code.txt` as the macOS account running Paseo.
 The default location is `~/Library/Application Support/agent-productivity/paseo-browser-code.txt`.
 Enter its current code in the unlock form. Use an owner-only HQ data directory without macOS
 access-control list entries for browser sharing. Closing the share removes the code file and

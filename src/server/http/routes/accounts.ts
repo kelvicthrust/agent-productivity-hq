@@ -53,6 +53,9 @@ export function accountRoutes(deps: {
   /** The Claude plan-usage capture (services/claude-account.ts). Without it the two capture routes say so. */
   claude?: ClaudeAccounts | undefined;
   paseoManaged?: boolean;
+  disconnectChatgpt?: (
+    disconnect: ChatgptAccounts['disconnect'],
+  ) => Promise<ReturnType<ChatgptAccounts['disconnect']>>;
 }): Hono<HttpEnv> {
   const app = new Hono<HttpEnv>();
 
@@ -87,9 +90,15 @@ export function accountRoutes(deps: {
     switch (accountOf(c.req.param('account'))) {
       case 'github':
         return c.json(await githubOf(deps.github).disconnect());
-      case 'chatgpt':
-        if (!deps.chatgpt) throw notYet('ChatGPT');
-        return c.json(deps.chatgpt.disconnect());
+      case 'chatgpt': {
+        const chatgpt = deps.chatgpt;
+        if (!chatgpt) throw notYet('ChatGPT');
+        return c.json(
+          deps.disconnectChatgpt
+            ? await deps.disconnectChatgpt(() => chatgpt.disconnect())
+            : chatgpt.disconnect(),
+        );
+      }
       case 'claude':
         throw new ApiError('invalid_input', 'Claude has no sign-in to disconnect here.', {
           status: 422,

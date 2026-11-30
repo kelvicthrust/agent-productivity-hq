@@ -23,6 +23,7 @@ import {
   WorkReviewBullet,
   WorkReviewAccount,
   WorkReviewAutomation,
+  WorkReviewAutomationRequest,
 } from './work-review.ts';
 import { LinkHealth } from './link-health.ts';
 import { PaseoQuotaResponse } from './paseo-quota.ts';
@@ -43,6 +44,7 @@ export const COMPONENTS = {
   WorkReviewBullet,
   WorkReviewAccount,
   WorkReviewAutomation,
+  WorkReviewAutomationRequest,
   ErrorEnvelope,
   Provider,
   Scope,

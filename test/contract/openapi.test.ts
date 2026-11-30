@@ -358,7 +358,6 @@ describe('what the server serves against the document', () => {
 
   /** The status each served route answers with when it works (everything else is 200). */
   const SUCCESS: Record<string, number> = {
-    'POST /api/work-review/generate': 202,
     'POST /api/refresh': 202,
     'POST /api/setup/complete': 202,
     'POST /api/setup/reset': 204,

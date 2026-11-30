@@ -2,15 +2,19 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { WorkReviewState } from '../../src/shared/contracts/work-review.ts';
+import { WorkReviewAccount, WorkReviewState } from '../../src/shared/contracts/work-review.ts';
 import { boot, REFRESH_INTERVAL_MS } from '../../src/server/boot.ts';
 import type { NetFetch } from '../../src/server/collectors/github/ports.ts';
 import { WORK_REVIEW_MODELS_URL, WORK_REVIEW_RESPONSES_URL } from '../../src/server/lib/net.ts';
 import { setMeta } from '../../src/server/db/queries/meta.ts';
 import { upsertPullRequests } from '../../src/server/db/queries/prs.ts';
 import { workReviewKeyring } from '../../src/server/services/work-review/keyring.ts';
-import { createWorkReviewWorker } from '../../src/server/services/work-review/worker.ts';
+import {
+  createWorkReviewWorker,
+  type WorkReviewWorker,
+} from '../../src/server/services/work-review/worker.ts';
 import { createWorkReviewService } from '../../src/server/services/work-review/service.ts';
+import { loadScenario, scriptedAppServer } from '../collectors/chatgpt/scripted.ts';
 import { createMemoryKeyring } from '../fixtures/github/scripted-github.ts';
 import { gate, scriptedAdapter, succeeds } from '../fixtures/scripted-adapters/scripted.ts';
 import {
@@ -215,6 +219,13 @@ it('boot schedules opted-in Work Review after the source refresh finishes', asyn
     setMeta(db, 'setup_completed_at', '1');
     setMeta(db, 'github_login', 'me');
     addRepo(db, 'me/app');
+    const optedIn = await call(server.app, '/api/work-review/automation', {
+      method: 'POST',
+      headers: WRITE,
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(optedIn.status).toBe(200);
+    expect(modelNet).not.toHaveBeenCalled();
     workReviewKeyring(db, keyring).set(
       'agent-productivity-work-review',
       createHash('sha256').update(config.dataDir).digest('hex'),
@@ -230,12 +241,6 @@ it('boot schedules opted-in Work Review after the source refresh finishes', asyn
         },
       }),
     );
-    const optedIn = await call(server.app, '/api/work-review/automation', {
-      method: 'POST',
-      headers: WRITE,
-      body: JSON.stringify({ enabled: true }),
-    });
-    expect(optedIn.status).toBe(200);
     await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
     expect(adapter.calls).toBe(1);
     expect(modelNet).not.toHaveBeenCalled();
@@ -252,5 +257,141 @@ it('boot schedules opted-in Work Review after the source refresh finishes', asyn
     releaseImport.release();
     await server?.shutdown();
     vi.useRealTimers();
+  }
+});
+
+it('uses the Sources-owned Codex account for weekly and manual reviews without rebinding consent', async () => {
+  let connectionId: string | null = null;
+  const status = vi.fn(async () =>
+    connectionId === null
+      ? { status: 'sign_in_required' as const }
+      : { status: 'connected' as const, connectionId },
+  );
+  const summarize = vi.fn<WorkReviewWorker['summarize']>(async ({ items }) => ({
+    headline: 'I improved the import.',
+    ids: [items[0]!.id],
+    bullets: [],
+  }));
+  const worker = vi.fn(() => ({ extract: vi.fn(), summarize }));
+  const appServer = scriptedAppServer(loadScenario('chatgpt-with-threads'));
+  const server = await boot(tempConfig(), {
+    now: () => NOW,
+    timezone: TZ,
+    scheduler: false,
+    logger: memoryLogger().logger,
+    listen: async () => ({ close: (done) => done?.() }),
+    chatgpt: appServer,
+    workReviewCodex: { status, worker },
+  });
+
+  try {
+    const db = server.db!;
+    setMeta(db, 'setup_completed_at', '1');
+    setMeta(db, 'github_login', 'me');
+    addRepo(db, 'me/app');
+    function addPullRequest(number: number) {
+      upsertPullRequests(db, [
+        {
+          nodeId: 'sources-pr-' + number,
+          repoId: 'me/app',
+          number,
+          title: 'Improve imports',
+          url: 'https://github.com/me/app/pull/' + number,
+          authorLogin: 'me',
+          mergedByLogin: 'me',
+          mergedAt: NOW,
+          headRef: null,
+          baseRef: null,
+          mergeCommitSha: null,
+          commits: [],
+          commitsComplete: true,
+        },
+      ]);
+    }
+    addPullRequest(1);
+    const post = (path: string, body: object) =>
+      call(server.app, path, { method: 'POST', headers: WRITE, body: JSON.stringify(body) });
+    const get = (path: string) => call(server.app, path, { headers: HOST });
+    const accountPath = '/api/work-review/account';
+    const automationPath = '/api/work-review/automation';
+    const generatePath = '/api/work-review/generate';
+    const choice = { provider: 'chatgpt', source: 'sources' };
+    expect(WorkReviewAccount.parse(await (await get(accountPath)).json())).toMatchObject({
+      status: 'disconnected',
+      providers: [{ ...choice, status: 'disconnected' }],
+      legacyGrant: false,
+    });
+    expect((await post(accountPath + '/connect', {})).status).toBe(400);
+    setMeta(db, 'work_review_automatic_refresh', '1');
+    expect(await (await get(automationPath)).json()).toEqual({
+      enabled: true,
+      provider: 'chatgpt',
+      source: 'legacy',
+      ready: false,
+    });
+    await post(automationPath, { enabled: false });
+
+    expect(await (await post(automationPath, { enabled: true, ...choice })).json()).toEqual({
+      enabled: true,
+      ...choice,
+      ready: false,
+    });
+    expect(worker).not.toHaveBeenCalled();
+    connectionId = 'fixture-first-account';
+    expect((await post('/api/accounts/chatgpt/connect', {})).status).toBe(200);
+    expect(WorkReviewAccount.parse(await (await get(accountPath)).json())).toMatchObject({
+      status: 'connected',
+      providers: [{ ...choice, status: 'connected' }],
+    });
+    await vi.waitFor(async () => {
+      expect(
+        WorkReviewState.parse(await (await get('/api/work-review')).json()).review,
+      ).toMatchObject({
+        headline: 'I improved the import.',
+        version: 1,
+        headlineEvidence: [{ id: 'sources-pr-1' }],
+      });
+    });
+    expect(worker).toHaveBeenCalledOnce();
+    expect(worker).toHaveBeenCalledWith('fixture-first-account');
+
+    connectionId = 'fixture-second-account';
+    addPullRequest(2);
+    expect(await (await get(automationPath)).json()).toEqual({
+      enabled: true,
+      ...choice,
+      ready: false,
+    });
+    expect(
+      (await post(generatePath, { consent: true, provider: 'chatgpt', source: 'legacy' })).status,
+    ).toBe(502);
+    expect((await post(generatePath, { consent: true, ...choice })).status).toBe(202);
+    await vi.waitFor(async () => {
+      expect(
+        WorkReviewState.parse(await (await get('/api/work-review')).json()).review?.version,
+      ).toBe(2);
+    });
+    expect(
+      (await post(generatePath, { consent: true, ...choice, regenerateVersion: 2 })).status,
+    ).toBe(202);
+    await vi.waitFor(async () => {
+      expect(WorkReviewState.parse(await (await get('/api/work-review')).json())).toMatchObject({
+        review: { version: 3 },
+        versions: [3, 2, 1],
+        changed: false,
+      });
+    });
+    expect(worker).toHaveBeenLastCalledWith('fixture-second-account');
+    expect(summarize).toHaveBeenCalledTimes(3);
+    expect(await (await get(automationPath)).json()).toMatchObject({ ready: false });
+    expect((await post('/api/accounts/chatgpt/disconnect', {})).status).toBe(200);
+    status.mockClear();
+    expect(await (await get(automationPath)).json()).toEqual({ enabled: false });
+    expect(WorkReviewAccount.parse(await (await get(accountPath)).json()).status).toBe(
+      'disconnected',
+    );
+    expect(status).not.toHaveBeenCalled();
+  } finally {
+    await server.shutdown();
   }
 });
