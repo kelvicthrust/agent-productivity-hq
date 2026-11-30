@@ -29,8 +29,14 @@ export interface ReportInputs {
   workReviewConnect: { newProfile?: boolean };
   workReviewDisconnect: Record<string, never>;
   workReviewAutomation: Record<string, never>;
-  workReviewSetAutomation: WorkReviewAutomation;
-  workReviewGenerate: OverviewFilters & { consent: true; revision?: boolean };
+  workReviewSetAutomation: Omit<WorkReviewAutomation, 'ready'>;
+  workReviewGenerate: OverviewFilters & {
+    consent: true;
+    revision?: boolean;
+    regenerateVersion?: number;
+    generationProvider?: WorkReviewProvider;
+    source?: WorkReviewConnectionSource;
+  };
   series: OverviewFilters & { gran?: Granularity | undefined };
   year: Pick<OverviewFilters, 'repos' | 'author'>;
   models: UsageFilters;
@@ -521,14 +527,25 @@ export interface WorkReviewState {
   versions: number[];
   changed: boolean;
   locked: boolean;
+  empty?: boolean;
 }
 
+export type WorkReviewProvider = 'chatgpt' | 'claude';
+export type WorkReviewConnectionSource = 'sources' | 'legacy';
 export interface WorkReviewAccount {
   status: 'unavailable' | 'disconnected' | 'pending' | 'connected' | 'needs_consent';
   account: string | null;
   message: string | null;
+  legacyGrant?: boolean;
+  providers?: (Pick<WorkReviewAccount, 'status' | 'account' | 'message'> & {
+    provider: WorkReviewProvider;
+    source: WorkReviewConnectionSource;
+  })[];
 }
 
 export interface WorkReviewAutomation {
   enabled: boolean;
+  provider?: WorkReviewProvider;
+  source?: WorkReviewConnectionSource;
+  ready?: boolean;
 }

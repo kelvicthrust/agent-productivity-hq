@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { PullRequest } from '../../src/shared/contracts/prs.ts';
 import type {
   WorkReviewAccount,
@@ -84,12 +84,25 @@ const EMPTY: WorkReviewState = {
   locked: true,
 };
 
-const CONNECTED: WorkReviewAccount = {
+const CHATGPT_CONNECTION = {
+  provider: 'chatgpt',
+  source: 'sources',
   status: 'connected',
   account: 'review@example.test',
   message: null,
+} as const;
+const CONNECTED: WorkReviewAccount = {
+  ...CHATGPT_CONNECTION,
+  providers: [CHATGPT_CONNECTION],
 };
-const DISCONNECTED: WorkReviewAccount = { status: 'disconnected', account: null, message: null };
+const DISCONNECTED: WorkReviewAccount = {
+  status: 'disconnected',
+  account: null,
+  message: null,
+  providers: [],
+};
+const WEEKLY_OPT_IN = { enabled: true, provider: 'chatgpt', source: 'sources' };
+const CHATGPT_CONSENT = { consent: true, provider: 'chatgpt', source: 'sources' };
 const AUTOMATION_PATH = `${ORIGIN}/api/work-review/automation`;
 
 type Generation = { body: unknown; scope: Record<string, string> };
@@ -98,7 +111,7 @@ async function mockReview(
   page: Page,
   read: (query: URLSearchParams) => WorkReviewState,
   generate: () => WorkReviewState,
-  account = () => CONNECTED,
+  account: () => WorkReviewAccount | Promise<WorkReviewAccount> = () => CONNECTED,
 ) {
   const generations: Generation[] = [];
   await page.route(`${ORIGIN}/api/work-review**`, async (route) => {
@@ -107,7 +120,7 @@ async function mockReview(
     if (request.method() === 'GET' && pathname === '/api/work-review') {
       await route.fulfill({ json: read(searchParams) });
     } else if (request.method() === 'GET' && pathname === '/api/work-review/account') {
-      await route.fulfill({ json: account() });
+      await route.fulfill({ json: await account() });
     } else if (request.method() === 'GET' && pathname === '/api/work-review/automation') {
       await route.fulfill({ json: { enabled: false } });
     } else if (request.method() === 'POST' && pathname === '/api/work-review/generate') {
@@ -123,6 +136,68 @@ async function mockReview(
   return generations;
 }
 
+function buttonAppearance(button: Locator) {
+  return button.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return Object.fromEntries(
+      [
+        'color',
+        'background-color',
+        'border-block-start-color',
+        'border-block-start-style',
+        'border-block-start-width',
+        'border-radius',
+        'padding-block-start',
+        'padding-block-end',
+        'padding-inline-start',
+        'padding-inline-end',
+        'font-size',
+        'font-weight',
+        'line-height',
+        'height',
+      ].map((property) => [property, style.getPropertyValue(property)]),
+    );
+  });
+}
+
+async function expectReportActionPlacement(
+  report: Locator,
+  regenerate: Locator,
+  copy: Locator,
+  phone: boolean,
+) {
+  await expect(regenerate).toBeVisible();
+  await expect(copy).toBeVisible();
+  await expect(async () => {
+    const article = (await report.boundingBox())!;
+    const headline = (await report
+      .getByRole('heading', { name: REVIEW.headline, exact: true })
+      .boundingBox())!;
+    const regenerateBox = (await regenerate.boundingBox())!;
+    const copyBox = (await copy.boundingBox())!;
+    expect(Math.abs(copyBox.x + copyBox.width - article.x - article.width)).toBeLessThanOrEqual(2);
+    expect(regenerateBox.height).toBe(copyBox.height);
+    if (phone) {
+      const evidence = (await report
+        .getByRole('list', { name: 'Evidence' })
+        .first()
+        .boundingBox())!;
+      expect(Math.min(regenerateBox.y, copyBox.y)).toBeGreaterThanOrEqual(
+        headline.y + headline.height,
+      );
+      expect(
+        Math.max(regenerateBox.y + regenerateBox.height, copyBox.y + copyBox.height),
+      ).toBeLessThanOrEqual(evidence.y);
+    } else {
+      expect(regenerateBox.x).toBeGreaterThanOrEqual(headline.x + headline.width);
+      expect(copyBox.x).toBeGreaterThanOrEqual(regenerateBox.x + regenerateBox.width);
+      expect(Math.abs(regenerateBox.y - copyBox.y)).toBeLessThanOrEqual(1);
+      expect(regenerateBox.y).toBeLessThan(headline.y + headline.height);
+      expect(regenerateBox.y + regenerateBox.height).toBeGreaterThan(headline.y);
+    }
+  }).toPass({ timeout: 5_000 });
+}
+
 test('weekly automation needs separate consent and can be turned off @a11y @responsive', async ({
   page,
 }) => {
@@ -134,6 +209,10 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   let enabled = false;
   let refuseRead = true;
   let refuseWrite = false;
+  let releaseRead!: () => void;
+  const followUpRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
   const writes: unknown[] = [];
   const generations = await mockReview(
     page,
@@ -144,6 +223,7 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   await page.route(AUTOMATION_PATH, async (route) => {
     const request = route.request();
     if (request.method() === 'GET') {
+      if (enabled) await followUpRead;
       await route.fulfill(refuseRead ? { status: 500, json: {} } : { json: { enabled } });
     } else {
       expect(request.method()).toBe('POST');
@@ -164,57 +244,82 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   const setting = page.getByRole('region', { name: 'Keep this week up to date' });
   const turnOn = setting.getByRole('button', { name: 'Turn on automatic refresh' });
   const turnOff = setting.getByRole('button', { name: 'Turn off automatic refresh' });
+  const settingStatus = setting.locator('p[role="status"]');
+  async function expectStatusBelow(control: typeof turnOn) {
+    await expect(async () => {
+      const button = (await control.boundingBox())!;
+      const status = (await settingStatus.boundingBox())!;
+      expect(status.y).toBeGreaterThanOrEqual(button.y + button.height);
+      expect(Math.abs(status.x + status.width - button.x - button.width)).toBeLessThanOrEqual(1);
+    }).toPass({ timeout: 5_000 });
+  }
   await expect(setting.getByRole('alert')).toContainText('Couldn’t read');
   refuseRead = false;
-  await setting.getByRole('button', { name: 'Try again' }).click();
-  await expect(turnOn).toBeDisabled();
-  await expect(setting).toContainText('Connect ChatGPT');
-  expect(writes).toEqual([]);
-
-  account = CONNECTED;
-  await page.reload();
-  await acknowledgePlan(page);
+  const retry = setting.getByRole('button', { name: 'Try again' });
+  const retryAppearance = await buttonAppearance(retry);
+  await retry.click();
+  await expect(setting.locator('p[role="status"]')).toHaveText('Off');
   await expect(
     page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 }),
   ).toBeVisible();
   await expect(turnOn).toBeEnabled();
+  expect(retryAppearance).toEqual(await buttonAppearance(turnOn));
   await expect(turnOn).toHaveAccessibleDescription(
     /selected session excerpts and pull request metadata/,
   );
   await expect(setting).toContainText('OpenAI');
-  await expect(setting).toContainText('allowance');
+  await expect(setting).toContainText('ChatGPT account signed into Codex at send time');
+  await expect(setting).toContainText(
+    'global Codex instructions and the path of an empty working folder',
+  );
   await expect(setting).toContainText('every 6 hours');
   await expect(setting).toContainText('continues each week until you turn it off');
   await expect(setting).toContainText('My PRs');
   await expect(setting).toContainText('all repos');
-  await expect(setting).toContainText('both providers');
+  await expect(setting).toContainText('both agent providers');
+  await expectStatusBelow(turnOn);
   await setting.screenshot({ path: test.info().outputPath('weekly-automation-off-desktop.png') });
   expect(writes).toEqual([]);
 
-  await turnOn.press('Enter');
-  await expect(turnOff).toBeEnabled();
-  expect(writes).toEqual([{ enabled: true }]);
+  try {
+    await turnOn.press('Enter');
+    await expect(turnOff).toBeEnabled();
+    await expect(setting.locator('p[role="status"]')).toHaveText(
+      'On. Waiting for a Work Review connection.',
+    );
+  } finally {
+    releaseRead();
+  }
+  expect(writes).toEqual([WEEKLY_OPT_IN]);
+
+  account = CONNECTED;
   await page.reload();
   await expect(turnOff).toBeEnabled();
+  await expect(setting.locator('p[role="status"]')).toHaveText('On');
   await page.setViewportSize({ width: 320, height: 700 });
+  await expectStatusBelow(turnOff);
   await setting.screenshot({ path: test.info().outputPath('weekly-automation-on-phone.png') });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
   refuseWrite = true;
   await turnOff.click();
-  await expect(setting.getByRole('alert')).toContainText('Couldn’t turn off');
+  await expect(setting.getByRole('alert')).toContainText('Couldn’t confirm');
   await expect(turnOff).toBeEnabled();
 
   account = { ...DISCONNECTED, status: 'needs_consent' };
   await page.reload();
   await expect(turnOff).toBeEnabled();
-  await expect(setting).toContainText('Connect ChatGPT');
+  await expect(setting.locator('p[role="status"]')).toHaveText(
+    'On. Waiting for a Work Review connection.',
+  );
   refuseWrite = false;
-  await turnOff.click();
-  await expect(turnOn).toBeDisabled();
+  await turnOff.press('Enter');
+  await expect(setting.locator('p[role="status"]')).toHaveText('Off');
+  await expect(turnOn).toBeFocused();
+  await expect(turnOn).toBeEnabled();
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
-  expect(writes).toEqual([{ enabled: true }, { enabled: false }, { enabled: false }]);
+  expect(writes).toEqual([WEEKLY_OPT_IN, { enabled: false }, { enabled: false }]);
   expect(generations).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -250,7 +355,7 @@ test('the open default week shows an automatic update without polling other scop
     await settings;
   }
   await openDefaultWeek();
-  await expect(card).toHaveText(/Generate review/);
+  await expect(card).toHaveText(/Generate with ChatGPT/);
   saved = REVIEW;
   await page.clock.fastForward('05:10');
   await expect(card).toContainText(REVIEW.headline);
@@ -273,10 +378,11 @@ test('the open default week shows an automatic update without polling other scop
   expect(reads).toBe(initialReads);
 });
 
-test('Work Review offers sign-in again after a rejected grant', async ({ page }) => {
+test('Work Review directs the owner to Sources after a rejected grant', async ({ page }) => {
   await openWorld(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
   let rejected = false;
-  const message = 'Sign in to Work Review again to use your ChatGPT plan.';
+  const message = 'Check the Codex sign-in in Sources & repos and try again.';
   await mockReview(
     page,
     () => (rejected ? { ...EMPTY, status: 'failed', message } : EMPTY),
@@ -294,29 +400,45 @@ test('Work Review offers sign-in again after a rejected grant', async ({ page })
         : CONNECTED,
   );
   await page.goto(`${ORIGIN}/work-review?start=2026-10-26&end=2026-11-01&author=all`);
-  await acknowledgePlan(page);
   const account = page.getByRole('region', { name: 'Generate a work review' });
-  await expect(account).toContainText('Using ChatGPT plan');
-  await page.getByRole('button', { name: 'Generate review' }).click();
-  await page
-    .getByRole('dialog', { name: /^Generate review/ })
-    .getByRole('button', { name: 'Generate review' })
-    .click();
-  await expect(page.getByRole('alert')).toHaveText(message);
-  await expect(account.getByRole('button', { name: 'Continue with ChatGPT' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Generate review' })).toHaveCount(0);
-});
+  await expect(account).toContainText('ChatGPT plan · review@example.test · Existing sign-in');
+  const heading = account.getByRole('heading', { name: 'Generate a work review' });
+  const help = account.getByText(/Summarize merged pull requests and local session progress/);
+  const generate = account.getByRole('button', { name: 'Generate with ChatGPT' });
+  const weekly = page
+    .getByRole('region', { name: 'Keep this week up to date' })
+    .getByRole('button', { name: 'Turn on automatic refresh' });
+  await expect(generate).toBeVisible();
+  await expect(weekly).toBeVisible();
+  const desktopHeading = (await heading.boundingBox())!;
+  const desktopGenerate = (await generate.boundingBox())!;
+  expect(desktopGenerate.x).toBeGreaterThanOrEqual(desktopHeading.x + desktopHeading.width);
+  expect(desktopGenerate.y).toBeLessThan(desktopHeading.y + desktopHeading.height);
+  expect(await buttonAppearance(generate)).toEqual(await buttonAppearance(weekly));
 
-async function acknowledgePlan(page: Page) {
-  const welcome = page.getByRole('dialog', { name: 'You’re using your ChatGPT plan' });
-  await expect(welcome).toBeVisible();
-  await expect(welcome.getByRole('link', { name: 'Manage usage' })).toHaveAttribute(
-    'href',
-    'https://chatgpt.com/settings/usage',
+  await page.setViewportSize({ width: 320, height: 700 });
+  const phoneHelp = (await help.boundingBox())!;
+  const phoneGenerate = (await generate.boundingBox())!;
+  const phoneWeekly = (await weekly.boundingBox())!;
+  expect(phoneGenerate.y).toBeGreaterThanOrEqual(phoneHelp.y + phoneHelp.height);
+  expect(
+    Math.abs(phoneGenerate.x + phoneGenerate.width - phoneWeekly.x - phoneWeekly.width),
+  ).toBeLessThanOrEqual(2);
+  const weeklyPhone = await buttonAppearance(weekly);
+  expect(await buttonAppearance(generate)).toEqual(weeklyPhone);
+
+  await generate.click();
+  const consent = page.getByRole('dialog', { name: /^Generate with ChatGPT/ });
+  const confirm = consent.getByRole('button', { name: 'Generate with ChatGPT' });
+  expect(await buttonAppearance(confirm)).toEqual(weeklyPhone);
+  expect(await buttonAppearance(consent.getByRole('button', { name: 'Cancel' }))).toEqual(
+    weeklyPhone,
   );
-  await welcome.getByRole('button', { name: 'Continue to Work Review' }).click();
-  await expect(welcome).toBeHidden();
-}
+  await confirm.click();
+  await expect(page.getByRole('alert')).toHaveText(message);
+  await expect(account.getByRole('link', { name: 'Open Sources & repos' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Generate with ChatGPT' })).toHaveCount(0);
+});
 
 test('keeps keyboard focus when a loading review resolves to an empty scope', async ({ page }) => {
   await openWorld(page);
@@ -324,10 +446,18 @@ test('keeps keyboard focus when a loading review resolves to an empty scope', as
   const wait = new Promise<void>((resolve) => {
     unblock = resolve;
   });
+  let releaseAccount!: () => void;
+  const accountRead = new Promise<void>((resolve) => {
+    releaseAccount = resolve;
+  });
   await mockReview(
     page,
     () => EMPTY,
     () => EMPTY,
+    async () => {
+      await accountRead;
+      return CONNECTED;
+    },
   );
   await page.route(
     (url) => url.pathname === '/api/work-review',
@@ -345,13 +475,19 @@ test('keeps keyboard focus when a loading review resolves to an empty scope', as
   unblock();
   await expect(preview).not.toContainText('Loading the work review');
   await page.keyboard.press('Escape');
-  await expect(card).toBeFocused();
-  await expect(card).toContainText('Generate review');
+  try {
+    await expect(card).toBeFocused();
+    await expect(card).toContainText('Checking Work Review accounts…');
+  } finally {
+    releaseAccount();
+  }
+  await expect(card).toContainText('Generate with ChatGPT');
   await card.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Generate a work review' })).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'Generate with ChatGPT' })).toBeVisible();
+  await expect(page).toHaveURL(ORIGIN + '/');
 });
 
-test('Overview starts an empty review in Delivery and opens the saved review in place @a11y @responsive', async ({
+test('Overview generates the first review in place and opens the saved review @a11y @responsive', async ({
   page,
 }) => {
   await openWorld(page);
@@ -367,17 +503,14 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
     });
   });
 
-  let requested = false;
+  let ready = false;
   const generations = await mockReview(
     page,
     (query) =>
-      requested && query.get('start') === '2026-10-26'
+      ready && query.get('start') === '2026-10-26'
         ? { ...EMPTY, review: REVIEW, versions: [1] }
         : EMPTY,
-    () => {
-      requested = true;
-      return { ...EMPTY, status: 'running' };
-    },
+    () => ({ ...EMPTY, status: 'running' }),
   );
   await page.goto(`${ORIGIN}/?provider=codex&author=all`);
   const customRange = page.getByRole('dialog', { name: 'Custom range' });
@@ -394,43 +527,53 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
 
   const preview = page.getByRole('region', { name: 'Work Review' });
   const card = preview.getByRole('button', { name: /^Work Review/ });
-  await expect(card).toHaveText(/Generate review/);
+  await expect(card).toHaveText(/Generate with ChatGPT/);
   await expect(customRange).toBeHidden();
+  const url = page.url();
   await card.click();
-  await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
-  await acknowledgePlan(page);
-  const generate = page
-    .getByRole('region', { name: 'Generate a work review' })
-    .getByRole('button', { name: 'Generate review' });
-  const disclosure = page.getByRole('dialog', { name: /^Generate review/ });
-  await generate.click();
+  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
+  await expect(page).toHaveURL(url);
+  const generate = modal.getByRole('button', { name: 'Generate with ChatGPT' }).last();
+  const disclosure = modal.getByRole('region', { name: /^Generate with ChatGPT/ });
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await expect(modal.getByRole('link', { name: 'Manage accounts in Sources & repos' })).toHaveCount(
+    0,
+  );
   await expect(disclosure).toContainText('selected session excerpts and pull request metadata');
-  await expect(disclosure).toContainText('for cloud processing');
-  await expect(disclosure).toContainText('ChatGPT plan you connected separately');
+  await expect(disclosure).toContainText('ChatGPT account signed into Codex at send time');
+  await expect(disclosure).toContainText(
+    'global Codex instructions and the path of an empty working folder',
+  );
   await expect(disclosure).toContainText('reviews and evidence links on this machine');
-  await expect(disclosure.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await page.keyboard.press('Escape');
+  const cancel = disclosure.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
   await expect(disclosure).toBeHidden();
   await expect(generate).toBeFocused();
   expect(generations).toHaveLength(0);
 
   await generate.click();
-  await disclosure.getByRole('button', { name: 'Generate review' }).click();
-  await expect(page.getByRole('heading', { name: REVIEW.headline })).toBeVisible();
+  await disclosure.getByRole('button', { name: 'Generate with ChatGPT' }).click();
+  await expect(modal).toContainText('The review will appear here when it’s ready.');
+  await expect(page).toHaveURL(url);
+  ready = true;
+  await expect(modal.getByRole('heading', { name: REVIEW.headline })).toBeVisible();
   expect(generations).toEqual([
     {
-      body: { consent: true },
+      body: CHATGPT_CONSENT,
       scope: { author: 'all', end: '2026-11-01', provider: 'codex', start: '2026-10-26' },
     },
   ]);
-
-  await page.goto(`${ORIGIN}/?start=2026-10-26&end=2026-11-01&provider=codex&author=all`);
-  await card.click();
-  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
   const close = modal.getByRole('button', { name: 'Close', exact: true });
+  await close.click();
+  await expect(card).toContainText(REVIEW.headline);
+  for (const { text } of REVIEW.bullets.slice(0, 2)) await expect(card).toContainText(text);
+  await expect(card).not.toContainText(REVIEW.bullets[2]!.text);
+  await card.click();
   await expect(close).toBeFocused();
   const manage = modal.getByRole('link', { name: 'Manage review' });
   const copy = modal.getByRole('button', { name: 'Copy update' });
+  const regenerate = modal.getByRole('button', { name: 'Regenerate with ChatGPT' }).last();
   const target = new URL((await manage.getAttribute('href'))!, ORIGIN);
   expect(target.pathname).toBe('/delivery');
   expect(Object.fromEntries(target.searchParams)).toEqual({
@@ -441,15 +584,20 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
     section: 'work-review',
   });
   async function expectFooterOrder() {
+    await expect(manage).toBeInViewport();
+    await expect(regenerate).toBeInViewport();
+    await expect(copy).toBeInViewport();
     const left = (await manage.boundingBox())!;
     const right = (await copy.boundingBox())!;
     expect(left.x + left.width).toBeLessThanOrEqual(right.x);
     await manage.focus();
     await page.keyboard.press('Tab');
+    await expect(regenerate).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(copy).toBeFocused();
   }
-  await expectFooterOrder();
   const report = modal.getByRole('article', { name: REVIEW.headline });
+  await expectFooterOrder();
   for (const heading of [
     'Shipped',
     'Team merges',
@@ -459,12 +607,18 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
   ]) {
     await expect(report.getByRole('heading', { name: heading })).toBeVisible();
   }
+  for (const bullet of REVIEW.bullets.slice(0, 2)) {
+    await expect(report.locator('header').getByText(bullet.text, { exact: true })).toBeVisible();
+    await expect(
+      report.getByText(bullet.text, { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+  }
   await expect(report).toContainText(REVIEW.coverage[0]!);
   await page.screenshot({
     path: test.info().outputPath('work-review-modal-desktop.png'),
     animations: 'disabled',
   });
-  await report.locator('header summary').click();
+  await report.locator('header summary').filter({ hasText: SESSION.label }).click();
   await expect(report.locator('header')).toContainText(
     'Local session · kelvin/atlas-api · Oct 30, 2026',
   );
@@ -533,6 +687,9 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
   await page.setViewportSize({ width: 320, height: 700 });
   await expect(modal.getByRole('button', { name: 'Copy update' })).toBeInViewport();
   await expect(close).toBeInViewport();
+  const footerY = (await copy.boundingBox())!.y;
+  await report.getByText(REVIEW.coverage[0]!, { exact: true }).scrollIntoViewIfNeeded();
+  expect((await copy.boundingBox())!.y).toBe(footerY);
   await expectFooterOrder();
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => {
@@ -566,7 +723,6 @@ test('Manage review opens the same filtered section reachable from Delivery navi
     page,
     () => ({ ...EMPTY, review: REVIEW, versions: [1] }),
     () => EMPTY,
-    () => DISCONNECTED,
   );
   const search = '?start=2026-10-26&end=2026-11-01&author=all&provider=codex';
   await page.goto(ORIGIN + '/' + search);
@@ -576,14 +732,44 @@ test('Manage review opens the same filtered section reachable from Delivery navi
   const workReview = sections.getByRole('radio', { name: 'Work Review' });
   const merged = sections.getByRole('radio', { name: 'Merged PRs' });
   await page.getByRole('button', { name: /^Work Review/ }).click();
-  await page.getByRole('link', { name: 'Manage review' }).click();
+  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
+  const modalCopy = modal.getByRole('button', { name: 'Copy update' });
+  const modalRegenerate = modal.getByRole('button', { name: 'Regenerate with ChatGPT' });
+  const modalClose = modal.getByRole('button', { name: 'Close' });
+  await expect(modalRegenerate).toBeVisible();
+  const modalDesktop = await Promise.all(
+    [modalCopy, modalRegenerate, modalClose].map(buttonAppearance),
+  );
+  await page.setViewportSize({ width: 320, height: 700 });
+  const modalPhone = await Promise.all(
+    [modalCopy, modalRegenerate, modalClose].map(buttonAppearance),
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await modal.getByRole('link', { name: 'Manage review' }).click();
   await expect(workReview).toBeChecked();
   const sidebarReview = nav.getByRole('link', { name: 'Work Review', exact: true });
   await expect(sidebarReview).toHaveAttribute('aria-current', 'page');
   await expect(
     page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 }),
   ).toBeVisible();
-  await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
+  const report = page.getByRole('article', { name: REVIEW.headline });
+  await expect(report).toBeVisible();
+  for (const bullet of REVIEW.bullets)
+    await expect(
+      report.getByText(bullet.text, { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+  await expect(report.locator('header').getByText(SHIPPED_PR.label, { exact: true })).toBeVisible();
+  const copy = page.getByRole('button', { name: 'Copy update' });
+  const regenerate = page.getByRole('button', { name: 'Regenerate with ChatGPT' });
+  const weekly = page
+    .getByRole('region', { name: 'Keep this week up to date' })
+    .getByRole('button', { name: 'Turn on automatic refresh' });
+  await expect(weekly).toBeVisible();
+  const weeklyDesktop = await buttonAppearance(weekly);
+  expect(modalDesktop).toEqual([weeklyDesktop, weeklyDesktop, weeklyDesktop]);
+  expect(await buttonAppearance(copy)).toEqual(weeklyDesktop);
+  expect(await buttonAppearance(regenerate)).toEqual(weeklyDesktop);
+  await expectReportActionPlacement(report, regenerate, copy, false);
   const active = new URL(page.url());
   expect(active.pathname).toBe('/delivery');
   expect(Object.fromEntries(active.searchParams)).toEqual({
@@ -597,6 +783,12 @@ test('Manage review opens the same filtered section reachable from Delivery navi
     path: test.info().outputPath('delivery-review-desktop.png'),
     animations: 'disabled',
   });
+  await page.setViewportSize({ width: 320, height: 700 });
+  const weeklyPhone = await buttonAppearance(weekly);
+  expect(modalPhone).toEqual([weeklyPhone, weeklyPhone, weeklyPhone]);
+  expect(await buttonAppearance(copy)).toEqual(weeklyPhone);
+  expect(await buttonAppearance(regenerate)).toEqual(weeklyPhone);
+  await expectReportActionPlacement(report, regenerate, copy, true);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({
     path: test.info().outputPath('delivery-review-phone.png'),
@@ -632,6 +824,71 @@ test('Manage review opens the same filtered section reachable from Delivery navi
   expect(generations).toHaveLength(0);
 });
 
+test('asks the owner to select a provider when two can generate the first review', async ({
+  page,
+}) => {
+  await openWorld(page);
+  const calls = await mockReview(
+    page,
+    () => EMPTY,
+    () => ({ ...EMPTY, status: 'running' }),
+    () => ({
+      ...CONNECTED,
+      providers: [CHATGPT_CONNECTION, { ...CHATGPT_CONNECTION, provider: 'claude' }],
+    }),
+  );
+  await page.goto(ORIGIN);
+  const card = page.getByRole('button', { name: /^Work Review/ });
+  await expect(card).toContainText('Choose a provider for Work Review');
+  await card.click();
+  const dialog = page.getByRole('dialog', { name: 'Weekly work review' });
+  await expect(dialog.getByRole('region', { name: /^Generate with/ })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Generate with ChatGPT' })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Generate with Claude' }).click();
+  const consent = dialog.getByRole('region', { name: /^Generate with Claude/ });
+  await expect(consent).toContainText('Anthropic');
+  expect(calls).toHaveLength(0);
+  await consent.getByRole('button', { name: 'Generate with Claude' }).click();
+  await expect
+    .poll(() => calls.map(({ body }) => body))
+    .toEqual([{ consent: true, provider: 'claude', source: 'sources' }]);
+});
+
+test('regenerates an unchanged open review from the Overview dialog', async ({ page }) => {
+  await openWorld(page);
+  const fresh: WorkReviewVersion = {
+    ...REVIEW,
+    version: 2,
+    headline: 'Import recovery passed again.',
+  };
+  let ready = false;
+  const saved = { ...EMPTY, review: REVIEW, versions: [1], locked: false };
+  const calls = await mockReview(
+    page,
+    () => (ready ? { ...saved, review: fresh, versions: [2, 1] } : saved),
+    () => ({ ...saved, status: 'running' }),
+  );
+  await page.goto(ORIGIN);
+  const card = page.getByRole('button', { name: /^Work Review/ });
+  await card.click();
+  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
+  const regenerate = modal.getByRole('button', { name: 'Regenerate with ChatGPT' }).last();
+  await regenerate.click();
+  const consent = modal.getByRole('region', { name: /^Regenerate with ChatGPT/ });
+  await expect(consent).toContainText('keeps the previous review');
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  expect(calls).toHaveLength(0);
+  await consent.getByRole('button', { name: 'Regenerate with ChatGPT' }).click();
+  await expect(modal).toContainText('Generating the work review');
+  await expect(regenerate).toBeFocused();
+  await expect(modal.getByRole('article', { name: REVIEW.headline })).toBeVisible();
+  expect(calls.map(({ body }) => body)).toEqual([{ ...CHATGPT_CONSENT, regenerateVersion: 1 }]);
+  ready = true;
+  await expect(modal.getByRole('article', { name: fresh.headline })).toBeVisible();
+  await expect(regenerate).toBeFocused();
+  await expect(page).toHaveURL(ORIGIN + '/');
+});
+
 test('a failed historical revision keeps the original and version history stays readable @a11y @responsive', async ({
   page,
 }) => {
@@ -665,7 +922,6 @@ test('a failed historical revision keeps the original and version history stays 
   );
 
   await page.goto(`${ORIGIN}/work-review?start=2026-10-26&end=2026-11-01&author=all`);
-  await acknowledgePlan(page);
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await expect(page.getByText('New evidence is available for this closed period.')).toBeVisible();
   await page.getByRole('article').evaluate((report) => report.scrollIntoView({ block: 'start' }));
@@ -673,8 +929,8 @@ test('a failed historical revision keeps the original and version history stays 
     path: test.info().outputPath('work-review-phone.png'),
     animations: 'disabled',
   });
-  const revision = page.getByRole('button', { name: 'Create revision' });
-  const dialog = page.getByRole('dialog', { name: /^Create revision/ });
+  const revision = page.getByRole('button', { name: 'Regenerate with ChatGPT' });
+  const dialog = page.getByRole('dialog', { name: /^Regenerate with ChatGPT/ });
   await revision.click();
   await expect(dialog).toBeVisible();
   await dialog.evaluate(async (element) => {
@@ -683,107 +939,181 @@ test('a failed historical revision keeps the original and version history stays 
     );
   });
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await dialog.getByRole('button', { name: 'Create revision' }).click();
+  await dialog.getByRole('button', { name: 'Regenerate with ChatGPT' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Codex timed out.' })).toBeVisible();
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await revision.click();
-  await dialog.getByRole('button', { name: 'Create revision' }).click();
+  await dialog.getByRole('button', { name: 'Regenerate with ChatGPT' }).click();
   await expect(page.getByRole('article', { name: second.headline })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Still open' })).toHaveCount(0);
   await page.getByLabel('Review version').selectOption('1');
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await expect(revision).toHaveCount(0);
   expect(generations.map(({ body }) => body)).toEqual([
-    { consent: true, revision: true },
-    { consent: true, revision: true },
+    { ...CHATGPT_CONSENT, regenerateVersion: 1, revision: true },
+    { ...CHATGPT_CONSENT, regenerateVersion: 1, revision: true },
   ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
-test('ChatGPT connection gates generation and preserves previously saved reviews', async ({
+test('returning from Sources offers newly eligible providers and preserves saved reviews', async ({
   page,
 }) => {
   await openWorld(page);
+  let account: WorkReviewAccount = {
+    ...DISCONNECTED,
+    status: 'unavailable',
+    providers: [
+      {
+        ...CHATGPT_CONNECTION,
+        status: 'unavailable',
+        account: null,
+        message: 'Could not check the Codex sign-in.',
+      },
+    ],
+  };
   const generations = await mockReview(
     page,
     () => ({ ...EMPTY, review: REVIEW, versions: [1], changed: true }),
     () => EMPTY,
+    () => account,
   );
-  let account: WorkReviewAccount = {
-    status: 'unavailable',
-    account: null,
-    message: 'Sign-in is unavailable in this installation.',
-  };
-  let automatic = false;
-  await page.route(AUTOMATION_PATH, (route) => {
-    if (route.request().method() === 'POST') {
-      automatic = (route.request().postDataJSON() as { enabled: boolean }).enabled;
-    }
-    return route.fulfill({ json: { enabled: automatic } });
-  });
-  const authUrl = 'https://auth.openai.com/api/accounts/authorize?state=example';
-  let requestedUrl = 'https://auth.openai.com/api/accounts/oauth/token?state=example';
-  await page.route(`${ORIGIN}/api/work-review/account`, (route) =>
-    route.fulfill({ json: account }),
-  );
-  const connections: unknown[] = [];
-  await page.route(`${ORIGIN}/api/work-review/account/connect`, async (route) => {
-    connections.push(route.request().postDataJSON());
-    expect(route.request().method()).toBe('POST');
-    account = { ...DISCONNECTED, status: 'pending' };
-    await route.fulfill({ json: { url: requestedUrl } });
-  });
-  await page.route(`${ORIGIN}/api/work-review/account/disconnect`, async (route) => {
-    expect(route.request().method()).toBe('POST');
-    account = { ...DISCONNECTED, account: CONNECTED.account };
-    automatic = false;
-    await route.fulfill({ json: account });
-  });
-  const connect = page.getByRole('button', { name: 'Continue with ChatGPT' });
   const review = page.getByRole('article', { name: REVIEW.headline });
-  const generate = page.getByRole('button', { name: 'Create revision' });
-  const signIn = page.getByRole('link', { name: 'Open ChatGPT sign-in' });
-  await page.goto(`${ORIGIN}/work-review`);
-  await expect(page.getByText('Sign-in is unavailable in this installation.')).toBeVisible();
+  await page.goto(`${ORIGIN}/delivery?section=work-review`);
   await expect(review).toBeVisible();
-  await expect(connect).toHaveCount(0);
-  await expect(generate).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Regenerate with ChatGPT' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue with ChatGPT' })).toHaveCount(0);
 
+  await expect(page.getByText('Could not check the Codex sign-in.')).toBeVisible();
   account = DISCONNECTED;
-  await page.reload();
-  await expect(connect).toHaveAccessibleDescription(
-    'Finish sign-in in a browser on the Mac running HQ.',
-  );
-  await connect.click();
-  await expect(
-    page
-      .getByRole('alert', { name: '', exact: true })
-      .filter({ hasText: 'couldn’t use the returned sign-in URL' }),
-  ).toBeVisible();
-  await expect(signIn).toHaveCount(0);
-  await page.getByRole('button', { name: 'Cancel sign-in' }).click();
-
-  requestedUrl = authUrl;
-  await connect.click();
-  await expect(signIn).toHaveAttribute('href', authUrl);
-  await expect(generate).toHaveCount(0);
+  const retry = page.getByRole('button', { name: 'Retry account check' });
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await page.getByRole('link', { name: 'Open Sources & repos' }).click();
+  await expect(page).toHaveURL(`${ORIGIN}/sources`);
   account = CONNECTED;
-  await acknowledgePlan(page);
-  await expect(page.getByText('Using ChatGPT plan · review@example.test')).toBeVisible();
-  await expect(generate).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Regenerate with ChatGPT' })).toBeVisible();
+  await expect(
+    page.getByText('ChatGPT plan · review@example.test · Existing sign-in'),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: /Disconnect/ })).toHaveCount(0);
+
+  const claude = {
+    ...CHATGPT_CONNECTION,
+    provider: 'claude',
+    account: 'claude@example.test',
+  } as const;
+  account = { ...CONNECTED, providers: [CHATGPT_CONNECTION, claude] };
   await page.reload();
-  await expect(generate).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'You’re using your ChatGPT plan' })).toHaveCount(0);
-  const turnOn = page.getByRole('button', { name: 'Turn on automatic refresh' });
-  await turnOn.click();
-  await expect(page.getByRole('button', { name: 'Turn off automatic refresh' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Disconnect ChatGPT' }).click();
-  await expect(turnOn).toBeDisabled();
-  await expect(generate).toHaveCount(0);
-  await expect(review).toBeVisible();
-  await page.getByRole('button', { name: 'Use a different ChatGPT account' }).click();
-  await expect(signIn).toBeVisible();
-  expect(connections).toEqual([{}, {}, { newProfile: true }]);
-  expect(generations).toHaveLength(0);
+  await expect(
+    page.getByText('Claude plan · claude@example.test · Existing sign-in'),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Regenerate with ChatGPT' })).toBeVisible();
+  await page.getByRole('button', { name: 'Regenerate with Claude' }).click();
+  const consent = page.getByRole('dialog', { name: /^Regenerate with Claude/ });
+  await expect(consent).toContainText('Anthropic using your Claude plan allowance');
+  await expect(consent).not.toContainText('global Codex instructions');
+  await consent.getByRole('button', { name: 'Regenerate with Claude' }).click();
+  await expect
+    .poll(() => generations.map(({ body }) => body))
+    .toEqual([
+      {
+        consent: true,
+        regenerateVersion: 1,
+        revision: true,
+        provider: 'claude',
+        source: 'sources',
+      },
+    ]);
 });
+
+test('an existing legacy connection uses its own disclosure and can be removed', async ({
+  page,
+}) => {
+  await openWorld(page);
+  let account: WorkReviewAccount = {
+    ...CONNECTED,
+    legacyGrant: true,
+    providers: [{ ...CHATGPT_CONNECTION, source: 'legacy' }],
+  };
+  const generations = await mockReview(
+    page,
+    () => EMPTY,
+    () => EMPTY,
+    () => account,
+  );
+  const revocationMessage = 'Work Review signed out locally. ChatGPT did not confirm revocation.';
+  await page.route(`${ORIGIN}/api/work-review/account/disconnect`, async (route) => {
+    account = CONNECTED;
+    await route.fulfill({ json: { ...CONNECTED, message: revocationMessage } });
+  });
+  await page.goto(`${ORIGIN}/delivery?section=work-review`);
+  const start = page.getByRole('button', { name: 'Generate with ChatGPT' });
+  const consent = page.getByRole('dialog', { name: /^Generate with ChatGPT/ });
+  await start.click();
+  await expect(consent).toContainText('using your connected ChatGPT plan allowance');
+  await expect(consent).not.toContainText('global Codex instructions');
+  await consent.getByRole('button', { name: 'Generate with ChatGPT' }).click();
+  await expect
+    .poll(() => generations.map(({ body }) => body))
+    .toEqual([{ consent: true, provider: 'chatgpt', source: 'legacy' }]);
+  await page.getByRole('button', { name: 'Disconnect old Work Review sign-in' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Disconnect old Work Review sign-in' }),
+  ).toHaveCount(0);
+  await expect(page.getByText(revocationMessage)).toBeVisible();
+  await start.click();
+  await expect(consent).toContainText('global Codex instructions');
+});
+
+for (const review of [null, REVIEW]) {
+  test(`reports a scope without work evidence ${review ? 'with' : 'without'} a prior saved review`, async ({
+    page,
+  }) => {
+    await openWorld(page);
+    let empty = false;
+    const reviewState = () => ({
+      ...EMPTY,
+      review,
+      versions: review ? [review.version] : [],
+      changed: Boolean(review),
+      empty,
+    });
+    await mockReview(page, reviewState, () => {
+      empty = true;
+      return reviewState();
+    });
+    await page.goto(`${ORIGIN}/delivery?section=work-review`);
+    const label = review ? 'Regenerate with ChatGPT' : 'Generate with ChatGPT';
+    const start = page.getByRole('button', { name: label });
+    await start.click();
+    await page
+      .getByRole('dialog', { name: new RegExp(`^${label}`) })
+      .getByRole('button', {
+        name: label,
+      })
+      .click();
+    await expect(
+      page.getByText(
+        review
+          ? 'There’s no usable work evidence for an update. Showing your last saved review.'
+          : 'There’s no work evidence for this period.',
+      ),
+    ).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await expect(page.getByText(/New evidence is available/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Copy update' })).toHaveCount(review ? 1 : 0);
+    if (review) {
+      await expect(page.getByRole('article', { name: review.headline })).toBeVisible();
+      await page.getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.getByRole('button', { name: /^Work Review/ }).click();
+      const preview = page.getByRole('dialog', { name: 'Weekly work review' });
+      await expect(preview.getByRole('article', { name: review.headline })).toBeVisible();
+      await expect(preview).toContainText('There’s no usable work evidence for an update.');
+      await expect(preview.getByRole('button', { name: 'Copy update' })).toBeVisible();
+      await expect(preview.getByRole('button', { name: label })).toHaveCount(0);
+    }
+  });
+}

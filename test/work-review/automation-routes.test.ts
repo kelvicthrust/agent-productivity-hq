@@ -5,7 +5,23 @@ import { call, HOST, memoryDb, NOW, testApp, TZ, WRITE } from '../server/helpers
 
 const path = '/api/work-review/automation';
 
-it('requires a connected owner opt-in and clears it on account changes and reset', async () => {
+it('stores the preference without a configured worker or starting a review', async () => {
+  const db = memoryDb();
+  const { app } = testApp({ db });
+  setMeta(db, 'setup_completed_at', '1');
+  const post = (url: string, body: unknown) =>
+    call(app, url, { method: 'POST', headers: WRITE, body: JSON.stringify(body) });
+
+  try {
+    expect(await (await post(path, { enabled: true })).json()).toEqual({ enabled: true });
+    expect((await post('/api/work-review/generate', { consent: true })).status).toBe(502);
+    expect(await (await post(path, { enabled: false })).json()).toEqual({ enabled: false });
+  } finally {
+    db.close();
+  }
+});
+
+it('saves a waiting opt-in after setup and clears it on account changes and reset', async () => {
   const db = memoryDb();
   let connected = false;
   const status = () => ({
@@ -26,8 +42,8 @@ it('requires a connected owner opt-in and clears it on account changes and reset
     workReview,
     reviewAuth: {
       status,
-      connect: async (newProfile, clear) => {
-        if (newProfile) await clear?.();
+      connect: async (_newProfile, beforeRegister) => {
+        await beforeRegister?.();
         return { url: 'https://auth.openai.com/api/accounts/authorize' };
       },
       disconnect: async (clear) => {
@@ -49,13 +65,22 @@ it('requires a connected owner opt-in and clears it on account changes and reset
     expect(await get()).toEqual({ enabled: false });
     expect((await post(path, { enabled: true })).status).toBe(400);
     setMeta(db, 'setup_completed_at', '1');
-    expect((await post(path, { enabled: true })).status).toBe(502);
+    expect(await (await post(path, { enabled: true })).json()).toEqual({ enabled: true });
+    expect(await get()).toEqual({ enabled: true });
+    expect((await post('/api/work-review/account/connect', {})).ok).toBe(true);
+    expect(await get()).toEqual({ enabled: true });
+    await workReview.tick();
+    expect(await (await post(path, { enabled: false })).json()).toEqual({ enabled: false });
+    expect(await (await post(path, { enabled: true })).json()).toEqual({ enabled: true });
+    expect((await post('/api/work-review/account/connect', { newProfile: true })).ok).toBe(true);
+    expect(await get()).toEqual({ enabled: false });
     connected = true;
     expect((await post(path, { enabled: true }, HOST)).status).toBe(403);
     expect((await post(path, { enabled: 'yes' })).status).toBe(400);
     expect(await get()).toEqual({ enabled: false });
 
     for (const [url, body] of [
+      ['/api/work-review/account/connect', {}],
       ['/api/work-review/account/connect', { newProfile: true }],
       ['/api/work-review/account/disconnect', {}],
       ['/api/setup/reset', { confirmed: true }],

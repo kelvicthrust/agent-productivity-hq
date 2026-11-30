@@ -20,7 +20,7 @@ The [current design brief](../../DESIGN.md#product-follow-up) specifies the foll
 composition. The earlier prototype comparisons below remain evidence for their captured revisions.
 
 - Overview places the Work Review card between the headline metrics and the aligned chart.
-  Its modal keeps the management link on the left and the primary action on the right.
+  The card shows the headline and up to two highlights from the saved review. Its dialog supports first generation and regeneration in place and groups report actions on the right. The same highlights lead the report in Delivery with their citations.
   Management opens the Work Review section in Delivery with the current filter scope. That section
   includes connection, generation, and automatic refresh controls in the web dashboard and both Paseo views. The
   desktop sidebar links directly to that section. On phones, the Delivery tab contains both

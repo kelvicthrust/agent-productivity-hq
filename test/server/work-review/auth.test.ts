@@ -1,10 +1,11 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { Keyring, NetInit } from '../../../src/server/collectors/github/ports.ts';
-import {
-  createWorkReviewAuth,
-  type WorkReviewAuth,
-} from '../../../src/server/integrations/workReviewAuth/index.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { boot } from '../../../src/server/boot.ts';
+import type { Keyring, NetFetch, NetInit } from '../../../src/server/collectors/github/ports.ts';
+import { setMeta } from '../../../src/server/db/queries/meta.ts';
+import { upsertPullRequests } from '../../../src/server/db/queries/prs.ts';
+import * as authorization from '../../../src/server/integrations/workReviewAuth/index.ts';
+import type { WorkReviewAuth } from '../../../src/server/integrations/workReviewAuth/index.ts';
 import { listenForWorkReviewCallback } from '../../../src/server/integrations/workReviewAuth/callback.ts';
 import {
   WORK_REVIEW_JWKS_URL,
@@ -14,7 +15,21 @@ import {
   WORK_REVIEW_TOKEN_URL,
 } from '../../../src/server/lib/net.ts';
 import { createWorkReviewWorker } from '../../../src/server/services/work-review/worker.ts';
-import { NOW } from '../helpers.ts';
+import { createWorkReviewService } from '../../../src/server/services/work-review/service.ts';
+import { WorkReviewState } from '../../../src/shared/contracts/work-review.ts';
+import { gate } from '../../fixtures/scripted-adapters/scripted.ts';
+import {
+  call,
+  HOST,
+  memoryDb,
+  memoryLogger,
+  NOW,
+  tempConfig,
+  testApp,
+  TZ,
+  WRITE,
+} from '../helpers.ts';
+import { addRepo } from '../usage/helpers.ts';
 
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = {
@@ -86,41 +101,43 @@ function fixture(realListener = false) {
       Response.json(token({ access_token: 'rotated-access', refresh_token: 'rotated-refresh' })),
     revoke: async () => new Response(null, { status: 200 }),
   };
-  const open = () => {
-    const auth = createWorkReviewAuth({
+  const listen: typeof listenForWorkReviewCallback = async (handler) => {
+    receive = handler;
+    return {
+      uri: 'http://127.0.0.1:1455/auth/callback',
+      close: async () => {
+        if (receive === handler) receive = null;
+      },
+    };
+  };
+  const net: NetFetch = async (url, init) => {
+    const params = new URLSearchParams(init?.body);
+    calls.push({ url, params, init });
+    if (url === WORK_REVIEW_TOKEN_URL) {
+      if (params.get('grant_type') === 'authorization_code') return script.code();
+      if (params.get('grant_type') === 'refresh_token') return script.refresh();
+    }
+    if (url === WORK_REVIEW_JWKS_URL) return Response.json({ keys: [jwk] });
+    if (url === WORK_REVIEW_REVOKE_URL) return script.revoke();
+    throw new Error('Unexpected endpoint');
+  };
+  const open = (onConnected?: () => void) => {
+    const auth = authorization.createWorkReviewAuth({
       keyring,
       storageId: '/example/agent-productivity-data',
       now: () => clock,
-      ...(realListener
-        ? {}
-        : {
-            listen: async (handler) => {
-              receive = handler;
-              return {
-                uri: 'http://127.0.0.1:1455/auth/callback',
-                close: async () => {
-                  if (receive === handler) receive = null;
-                },
-              };
-            },
-          }),
-      net: async (url, init) => {
-        const params = new URLSearchParams(init?.body);
-        calls.push({ url, params, init });
-        if (url === WORK_REVIEW_TOKEN_URL) {
-          if (params.get('grant_type') === 'authorization_code') return script.code();
-          if (params.get('grant_type') === 'refresh_token') return script.refresh();
-        }
-        if (url === WORK_REVIEW_JWKS_URL) return Response.json({ keys: [jwk] });
-        if (url === WORK_REVIEW_REVOKE_URL) return script.revoke();
-        throw new Error('Unexpected endpoint');
-      },
+      ...(onConnected ? { onConnected } : {}),
+      ...(realListener ? {} : { listen }),
+      net,
     });
     services.push(auth);
     return auth;
   };
   return {
     open,
+    keyring,
+    listen,
+    net,
     signed,
     token,
     calls,
@@ -134,10 +151,10 @@ function fixture(realListener = false) {
     async begin(auth: WorkReviewAuth, newProfile?: boolean, clear?: () => Promise<void>) {
       const result = await auth.connect(newProfile, clear);
       const url = new URL(result.url);
-      nonce = url.searchParams.get('nonce')!;
       return url;
     },
     async callback(authorize: URL, params: Record<string, string> = {}) {
+      nonce = authorize.searchParams.get('nonce')!;
       const query = new URLSearchParams({
         state: authorize.searchParams.get('state')!,
         code: 'synthetic-code',
@@ -152,6 +169,130 @@ function fixture(realListener = false) {
 }
 
 describe('Work Review ChatGPT authorization', () => {
+  it('notifies automatic refresh only after plan-use authorization is saved and visible', async () => {
+    const world = fixture();
+    const connected = vi.fn(() => expect(auth.status().status).toBe('connected'));
+    const auth = world.open(connected);
+    world.script.code = async () => Response.json(world.token({ scope: 'openid offline_access' }));
+    expect((await world.callback(await world.begin(auth))).status).toBe(200);
+    expect(auth.status().status).toBe('needs_consent');
+    expect(connected).not.toHaveBeenCalled();
+
+    world.script.code = async () => Response.json(world.token());
+    const authorize = await world.begin(auth);
+    expect(connected).not.toHaveBeenCalled();
+    expect((await world.callback(authorize)).status).toBe(200);
+    expect(connected).toHaveBeenCalledOnce();
+  });
+
+  it('wakes the booted review worker on the OAuth callback without a scheduled tick', async () => {
+    const world = fixture();
+    const createAuth = authorization.createWorkReviewAuth;
+    const useSyntheticCallback = vi
+      .spyOn(authorization, 'createWorkReviewAuth')
+      .mockImplementation((options) => createAuth({ ...options, listen: world.listen }));
+    const modelNet = vi.fn<NetFetch>(async (url, init) => {
+      if (url === WORK_REVIEW_MODELS_URL)
+        return Response.json({ models: [{ slug: 'gpt-6-luna', visibility: 'list' }] });
+      expect(url).toBe(WORK_REVIEW_RESPONSES_URL);
+      expect(init?.body).toContain('Improve the import retry');
+      const result = {
+        type: 'response.completed',
+        response: {
+          model: 'gpt-6-luna',
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'output_text',
+                  text: JSON.stringify({
+                    headline: 'I fixed an import retry.',
+                    ids: ['0'],
+                    bullets: [],
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      };
+      return new Response('data: ' + JSON.stringify(result) + '\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+    let server: Awaited<ReturnType<typeof boot>> | undefined;
+    try {
+      const instance = await boot(tempConfig(), {
+        now: () => NOW,
+        timezone: TZ,
+        scheduler: false,
+        logger: memoryLogger().logger,
+        listen: async () => ({ close: (done) => done?.() }),
+        workReview: { keyring: world.keyring, authNet: world.net, modelNet },
+      });
+      server = instance;
+      const db = instance.db!;
+      setMeta(db, 'setup_completed_at', '1');
+      setMeta(db, 'github_login', 'me');
+      addRepo(db, 'me/app');
+      upsertPullRequests(db, [
+        {
+          nodeId: 'callback-pr',
+          repoId: 'me/app',
+          number: 1,
+          title: 'Improve the import retry',
+          url: 'https://github.com/me/app/pull/1',
+          authorLogin: 'me',
+          mergedByLogin: 'me',
+          mergedAt: NOW,
+          headRef: null,
+          baseRef: null,
+          mergeCommitSha: null,
+          commits: [],
+          commitsComplete: true,
+        },
+      ]);
+      const post = (path: string, body: object) =>
+        call(instance.app, path, { method: 'POST', headers: WRITE, body: JSON.stringify(body) });
+      const optedIn = await post('/api/work-review/automation', { enabled: true });
+      expect(optedIn.status).toBe(200);
+      const connect = await post('/api/work-review/account/connect', {});
+      expect(connect.status).toBe(200);
+      expect(modelNet).not.toHaveBeenCalled();
+      const { url } = (await connect.json()) as { url: string };
+      expect((await world.callback(new URL(url))).status).toBe(200);
+
+      const account = await call(instance.app, '/api/work-review/account', { headers: HOST });
+      expect(await account.json()).toMatchObject({ status: 'connected' });
+      const automation = await call(instance.app, '/api/work-review/automation', { headers: HOST });
+      expect(await automation.json()).toEqual({
+        enabled: true,
+        provider: 'chatgpt',
+        source: 'legacy',
+        ready: true,
+      });
+      await vi.waitFor(async () => {
+        const report = await call(instance.app, '/api/work-review', { headers: HOST });
+        const state = WorkReviewState.parse(await report.json());
+        expect(
+          state.review,
+          state.message ?? `After ${modelNet.mock.calls.length} model calls`,
+        ).toMatchObject({
+          version: 1,
+          headline: 'I fixed an import retry.',
+          headlineEvidence: [{ kind: 'pr', id: 'callback-pr' }],
+        });
+      });
+      expect(modelNet).toHaveBeenCalledTimes(2);
+    } finally {
+      await server?.shutdown();
+      useSyntheticCallback.mockRestore();
+    }
+  });
+
   it.each(['catalog', 'inference', 'stream'])(
     'allows sign-in again after the %s confirms a rejected grant',
     async (stage) => {
@@ -376,6 +517,95 @@ describe('Work Review ChatGPT authorization', () => {
       expect(world.calls.at(-1)?.params.get('token')).toBe(refreshToken);
     },
   );
+
+  it('returns the local sign-out warning even when the Sources account remains connected', async () => {
+    const world = fixture();
+    const auth = world.open();
+    await world.callback(await world.begin(auth));
+    world.script.revoke = async () => new Response(null, { status: 503 });
+    const db = memoryDb();
+    const workReview = createWorkReviewService({
+      db,
+      timezone: TZ,
+      now: () => NOW,
+      providers: [
+        {
+          provider: 'chatgpt',
+          source: 'sources',
+          read: async () => ({
+            account: { status: 'connected', account: null, message: null },
+            connectionId: 'fixture',
+          }),
+          worker: () => {
+            throw new Error('Disconnect must not generate a review');
+          },
+        },
+      ],
+    });
+    const { app } = testApp({ db, workReview, reviewAuth: auth });
+    try {
+      const response = await call(app, '/api/work-review/account/disconnect', {
+        method: 'POST',
+        headers: WRITE,
+        body: '{}',
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        status: 'disconnected',
+        message: expect.stringContaining('did not confirm revocation'),
+      });
+      const accounts = await call(app, '/api/work-review/account', { headers: HOST });
+      expect(await accounts.json()).toMatchObject({ status: 'connected', legacyGrant: false });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('rejects a concurrent automation opt-in until explicit disconnect finishes revoking access', async () => {
+    const world = fixture();
+    const auth = world.open();
+    await world.callback(await world.begin(auth));
+    const db = memoryDb();
+    const { app } = testApp({ db, reviewAuth: auth });
+    setMeta(db, 'setup_completed_at', '1');
+    const automationPath = '/api/work-review/automation';
+    const disconnectPath = '/api/work-review/account/disconnect';
+    const post = async (path: string, body: object) =>
+      call(app, path, { method: 'POST', headers: WRITE, body: JSON.stringify(body) });
+    const preference = async () => (await call(app, automationPath, { headers: HOST })).json();
+    const revokeStarted = gate();
+    const releaseRevoke = gate();
+    world.script.revoke = async () => {
+      revokeStarted.release();
+      await releaseRevoke.promise;
+      return new Response(null, { status: 200 });
+    };
+
+    let disconnect: Promise<Response> | undefined;
+    try {
+      expect((await post(automationPath, { enabled: true })).status).toBe(200);
+      disconnect = post(disconnectPath, {});
+      await revokeStarted.promise;
+      expect(await preference()).toEqual({ enabled: false });
+      expect((await post(disconnectPath, {})).status).toBe(502);
+      const conflict = await post(automationPath, { enabled: true });
+      expect(conflict.status).toBe(409);
+      expect(await conflict.json()).toMatchObject({
+        error: { code: 'refresh_running', retryable: true },
+      });
+      expect(await preference()).toEqual({ enabled: false });
+
+      releaseRevoke.release();
+      expect((await disconnect).status).toBe(200);
+      expect(await preference()).toEqual({ enabled: false });
+      expect((await post(automationPath, { enabled: true })).status).toBe(200);
+      expect(await preference()).toEqual({ enabled: true });
+    } finally {
+      releaseRevoke.release();
+      await disconnect;
+      db.close();
+    }
+  });
 
   it('serializes refreshing and revokes the replacement after denying access during disconnect', async () => {
     const world = fixture();

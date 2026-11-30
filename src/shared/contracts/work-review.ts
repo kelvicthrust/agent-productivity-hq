@@ -35,21 +35,50 @@ export const WorkReviewState = z.object({
   versions: z.array(z.int().positive()),
   changed: z.boolean(),
   locked: z.boolean(),
+  empty: z.boolean().optional(),
 });
 export type WorkReviewState = z.infer<typeof WorkReviewState>;
 
-export const WorkReviewAutomation = z.strictObject({ enabled: z.boolean() });
+export const WorkReviewProvider = z.enum(['chatgpt', 'claude']);
+export type WorkReviewProvider = z.infer<typeof WorkReviewProvider>;
+export const WorkReviewConnectionSource = z.enum(['sources', 'legacy']);
+export type WorkReviewConnectionSource = z.infer<typeof WorkReviewConnectionSource>;
+
+const WorkReviewSelection = {
+  provider: WorkReviewProvider.optional(),
+  source: WorkReviewConnectionSource.optional(),
+};
+export const WorkReviewAutomationRequest = z.strictObject({
+  enabled: z.boolean(),
+  ...WorkReviewSelection,
+});
+export const WorkReviewAutomation = WorkReviewAutomationRequest.extend({
+  ready: z.boolean().optional(),
+});
 export type WorkReviewAutomation = z.infer<typeof WorkReviewAutomation>;
 
 export const GenerateWorkReview = z.strictObject({
   consent: z.literal(true),
   revision: z.boolean().optional(),
+  regenerateVersion: z.int().positive().optional(),
+  ...WorkReviewSelection,
 });
 
-export const WorkReviewAccount = z.object({
+const WorkReviewAccountStatus = z.object({
   status: z.enum(['unavailable', 'disconnected', 'pending', 'connected', 'needs_consent']),
   account: z.string().nullable(),
   message: z.string().nullable(),
+});
+export const WorkReviewAccount = WorkReviewAccountStatus.extend({
+  legacyGrant: z.boolean().optional(),
+  providers: z
+    .array(
+      WorkReviewAccountStatus.extend({
+        provider: WorkReviewProvider,
+        source: WorkReviewConnectionSource,
+      }),
+    )
+    .optional(),
 });
 export type WorkReviewAccount = z.infer<typeof WorkReviewAccount>;
 export const WorkReviewConnect = z.object({ url: z.url() });

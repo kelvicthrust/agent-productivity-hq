@@ -32,6 +32,7 @@ import {
 import {
   GenerateWorkReview,
   WorkReviewAutomation,
+  WorkReviewAutomationRequest,
   WorkReviewState,
   WorkReviewAccount,
   WorkReviewConnect,
@@ -140,8 +141,8 @@ export const ROUTES: readonly RouteContract[] = [
     method: 'post',
     path: '/api/work-review/automation',
     csrf: true,
-    body: { schema: WorkReviewAutomation, required: true },
-    responses: { '200': WorkReviewAutomation, '400': E, '502': E },
+    body: { schema: WorkReviewAutomationRequest, required: true },
+    responses: { '200': WorkReviewAutomation, '400': E, '409': E },
   },
   get('/api/work-review/account', WorkReviewAccount),
   {

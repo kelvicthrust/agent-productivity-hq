@@ -1,12 +1,17 @@
-import { Button } from '@astryxdesign/core/Button';
 import { useLayoutEffect, useRef, useState } from 'react';
+import {
+  availableReviewConnections,
+  reviewEmptyMessage,
+} from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import { formatRange } from '../../../../shared/domain/periods';
 import { deliveryScopeLabel, usageScopeLabel } from '../../../../shared/domain/scope';
 import { ScopeLine } from '../../../components/ScopeLine';
 import { useBootstrap } from '../../../lib/bootstrap';
 import { useFilters, type Filters } from '../../../lib/filters';
 import { GenerateReview } from './GenerateReview';
+import { ReviewButton } from './ReviewButton';
 import { ReviewAccount } from './ReviewAccount';
+import { ReviewAutomation } from './ReviewAutomation';
 import { CopyReview, ReviewReport } from './ReviewReport';
 import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
 
@@ -45,10 +50,12 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
   const account = useReviewAccount();
   const state = result.data;
   const range = formatRange(filters.start, filters.end);
-  const canGenerate = account.data?.status === 'connected' && !account.isError;
+  const connections = account.isError ? [] : availableReviewConnections(account.data);
   const activation = state?.review === null && version === undefined && !result.isError;
-  const generateButton = useRef<HTMLButtonElement>(null);
+  const noEvidence = version === undefined && state?.status === 'idle' && state.empty;
+  const evidenceChanged = version === undefined && state?.status === 'idle' && state.changed;
   const copyButton = useRef<HTMLButtonElement>(null);
+  const [copyFeedback, setCopyFeedback] = useState<HTMLDivElement | null>(null);
   const [startedScope, setStartedScope] = useState<string>();
   if (state?.status === 'running' && !state.review && startedScope !== scope)
     setStartedScope(scope);
@@ -69,17 +76,6 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
           className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card"
         >
           <div className="flex flex-wrap items-center gap-3 empty:hidden">
-            {version === undefined && state?.review && canGenerate && (
-              <GenerateReview filters={filters} state={state} />
-            )}
-            {state?.review && (
-              <CopyReview
-                key={state.review.version}
-                review={state.review}
-                range={range}
-                actionRef={copyButton}
-              />
-            )}
             {(version !== undefined || (state?.versions.length ?? 0) > 1) && (
               <label className="inline-flex flex-wrap items-center gap-2 text-label font-semibold text-ink">
                 Review version
@@ -106,21 +102,19 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
               </label>
             )}
           </div>
+          <div ref={setCopyFeedback} className="empty:hidden" />
           {state?.status === 'failed' && version === undefined && (
             <p role="alert" className="text-copy text-danger">
               {state.message ?? 'The work review couldn’t be generated. Try again.'}
             </p>
           )}
-          {!canGenerate && state?.status === 'running' && version === undefined && (
+          {state?.review && (noEvidence || evidenceChanged) && (
             <p role="status" className="text-copy text-ink-muted">
-              Generating the work review…
-            </p>
-          )}
-          {state?.review && state.changed && state.status === 'idle' && version === undefined && (
-            <p role="status" className="text-copy text-ink-muted">
-              {state.locked
-                ? 'New evidence is available for this closed period.'
-                : 'New evidence is available for this period.'}
+              {noEvidence
+                ? reviewEmptyMessage(true)
+                : state.locked
+                  ? 'New evidence is available for this closed period.'
+                  : 'New evidence is available for this period.'}
             </p>
           )}
           {result.isPending && (
@@ -135,48 +129,70 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
                   ? 'Couldn’t refresh the work review. Showing the last saved update.'
                   : 'Couldn’t load the work review.'}
               </p>
-              <Button
+              <ReviewButton
                 label="Try again"
-                size="sm"
-                variant="secondary"
+                className="ml-auto"
                 onClick={() => void result.refetch()}
               />
             </div>
           )}
           {state?.review ? (
             <ReviewReport
-              key={state.review.version}
               review={state.review}
               timeZone={timeZone}
               headingLevel={3}
+              actions={
+                <>
+                  {version === undefined && !result.isError && !noEvidence && (
+                    <GenerateReview filters={filters} state={state} connections={connections} />
+                  )}
+                  <CopyReview
+                    key={state.review.version}
+                    review={state.review}
+                    range={range}
+                    actionRef={copyButton}
+                    feedbackContainer={copyFeedback}
+                  />
+                </>
+              }
             />
           ) : null}
         </div>
       )}
-      <ReviewAccount
-        showWelcome={Boolean(state) && !result.isError}
-        activation={
-          activation && state
-            ? {
-                range,
-                action: (
-                  <GenerateReview
-                    key={scope}
-                    filters={filters}
-                    state={state}
-                    actionRef={generateButton}
-                  />
-                ),
-                running: state.status === 'running',
-                error:
-                  state.status === 'failed'
-                    ? (state.message ?? 'The work review couldn’t be generated. Try again.')
-                    : null,
-                focusAction: () => generateButton.current?.focus(),
-              }
-            : undefined
-        }
-      />
+      <section
+        aria-label={activation ? 'Generate a work review' : 'Work Review accounts'}
+        className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card"
+      >
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-[1_1_16rem] space-y-2">
+            <h3 className="font-display text-title-section text-ink">
+              {activation ? 'Generate a work review' : 'Work Review accounts'}
+            </h3>
+            {activation && (
+              <p className="text-copy text-ink-muted">
+                Summarize merged pull requests and local session progress for {range}.
+              </p>
+            )}
+          </div>
+          {activation && state && !noEvidence && (
+            <div className="ml-auto flex w-fit min-w-0 max-w-full flex-wrap justify-end gap-2 empty:hidden">
+              <GenerateReview filters={filters} state={state} connections={connections} />
+            </div>
+          )}
+        </div>
+        <ReviewAccount result={account} />
+        {activation && noEvidence && (
+          <p className="text-copy text-ink-muted" role="status">
+            {reviewEmptyMessage(false)}
+          </p>
+        )}
+        {activation && state?.status === 'failed' && (
+          <p className="text-copy text-danger" role="alert">
+            {state.message ?? 'The work review couldn’t be generated. Try again.'}
+          </p>
+        )}
+      </section>
+      <ReviewAutomation account={account} connections={connections} />
       <p role="status" className="sr-only">
         {firstReviewReady ? 'Work Review ready.' : ''}
       </p>

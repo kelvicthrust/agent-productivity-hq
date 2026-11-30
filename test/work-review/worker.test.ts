@@ -110,7 +110,7 @@ describe('Work Review model output', () => {
     });
   });
 
-  it('withholds team PRs from a personal summary prompt', async () => {
+  it('gives team merges their own evidence category and rejects personal attribution', async () => {
     const runModel = vi.fn(async () =>
       JSON.stringify({ headline: 'I improved the report builder.', ids: ['a'], bullets: [] }),
     );
@@ -125,7 +125,27 @@ describe('Work Review model output', () => {
       },
       signal,
     );
-    expect(JSON.stringify(runModel.mock.calls[0])).not.toContain('Team contribution');
+    expect(JSON.stringify(runModel.mock.calls[0])).toContain('Team contribution');
+
+    const team = [{ id: 'c', kind: 'team' as const, text: 'Team contribution', group: 'report' }];
+    runModel.mockResolvedValueOnce(
+      JSON.stringify({ headline: 'I merged the fix.', ids: ['c'], bullets: [] }),
+    );
+    const period = { startDate: '2026-11-23', endDate: '2026-11-24', items: team };
+    await expect(worker.summarize(period, signal)).rejects.toMatchObject({
+      code: 'invalid_output',
+    });
+    runModel.mockResolvedValueOnce(
+      JSON.stringify({
+        headline: 'The team merged the fix.',
+        ids: ['c'],
+        bullets: [{ kind: 'team', text: 'Other contributors shipped the fix.', ids: ['c'] }],
+      }),
+    );
+    await expect(worker.summarize(period, signal)).resolves.toMatchObject({
+      headline: 'The team merged the fix.',
+      bullets: [{ kind: 'team' }],
+    });
   });
 
   it('keeps oversized or cancelled input out of the worker', async () => {

@@ -10,21 +10,22 @@ This is the experience brief and artifact index for the MVP defined in [PRODUCT.
 
 - **Work Review** is a single compact card on browser Overview. Use the same neutral border,
   corner radius, shadow, padding and section-title typography as the surrounding panels. Show the headline
-  for the selected filters and make the whole card open the detailed review in a dialog. An
-  empty card opens Work Review in Delivery with those filters. The dialog
+  and up to two distinct saved highlights. The whole card opens a dialog where the user can
+  generate an initial review for the selected filters or read an existing one. The dialog
   shows the date range and groups personal delivery, team merges, other progress and recorded
-  open work. Omit empty sections. Expand a claim to see its dated sources. Keep **Copy update**
-  on the right and the tertiary management link on the left, both reachable while scrolling on a phone.
+  open work. Omit empty sections. Expand a claim to see its dated sources. Use the same small outlined button as the weekly refresh control throughout the card and dialog, with a 44px touch target below 720px. Place **Copy update** and regeneration on the right of the dialog footer. In the Delivery card, put those actions beside the report headline. When space is tight, let them wrap beneath the headline and keep their trailing alignment.
+  Keep the management link and actions reachable while scrolling on a phone.
   Closing the dialog returns focus to the card.
   **Manage review** selects **Work Review** within Delivery. Delivery opens on **Merged PRs**
   by default. Show a Work Review shortcut beneath Delivery in the desktop sidebar and offer
   both sections within Delivery at every width.
-  A scope without a saved review leads with its date range, ChatGPT connection, and
-  **Generate review** in one panel. The browser’s first-use plan notice returns focus to
-  that action. Generation progress stays in the panel until the saved review appears.
+  Show the same headline and highlights at the top of the Work Review report, with their evidence.
+  A scope without a saved review leads with its date range and a right-aligned generation action in one panel.
+  Name the connected provider on the button. Offer a choice when two providers qualify, and a
+  **Sources & repos** link when a connection is needed. Generation progress stays in the panel until the saved review appears.
   Manual generation asks for confirmation before sending data to OpenAI. In the management
   section, a separate **Keep this week up to date** setting explains the scope, cadence and
-  ChatGPT allowance before the owner enables recurring generation. Keep a saved review readable
+  ChatGPT allowance before the owner enables recurring generation. Place its status directly below its button. Keep a saved review readable
   if generation fails.
 - **App bar** shows Refresh on the dashboard and an About info icon at every width. About opens a
   dialog with the app version, project and support links, and the creator credit. The Sources &

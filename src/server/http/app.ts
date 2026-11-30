@@ -61,6 +61,7 @@ export interface SetupMachine {
 export interface AppDeps {
   workReview?: WorkReviewService;
   reviewAuth?: WorkReviewAuth | undefined;
+  workReviewUsesSources?: boolean | undefined;
   db: Db;
   logger: Logger;
   /** The refresh runner, with the adapters this process has (none in production until the collectors land). */
@@ -186,7 +187,15 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
   // PR links (M8): a PR's evidence and the owner's decisions about it.
   app.route('/', linksRoutes({ db: deps.db, now: deps.now, timezone: deps.timezone }));
   app.route('/', workReviewRoutes(workReview));
-  app.route('/', workReviewAccountRoutes(deps.db, deps.reviewAuth, workReview.disconnect));
+  app.route(
+    '/',
+    workReviewAccountRoutes(
+      deps.db,
+      deps.reviewAuth,
+      workReview,
+      deps.workReviewUsesSources === true,
+    ),
+  );
   app.route('/', yearRoutes({ db: deps.db, now: deps.now, timezone: deps.timezone }));
   app.route('/', usageRoutes({ db: deps.db, now: deps.now, timezone: deps.timezone }));
   // The review surfaces (M7): one clock and one report timezone for every figure on a page.
@@ -213,6 +222,12 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
       chatgpt: deps.chatgpt,
       claude: deps.claude,
       paseoManaged,
+      disconnectChatgpt: (disconnect) =>
+        workReview.whileChangingAccount(async () => {
+          const stopped = disconnect();
+          await workReview.disconnect('sources');
+          return stopped;
+        }),
     }),
   );
   app.route('/', paseoQuotaRoutes(deps.paseoQuota));
