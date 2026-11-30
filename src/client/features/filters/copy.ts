@@ -69,6 +69,8 @@ export const COPY = {
   allRepos: 'All repos',
   done: 'Done',
   noRepos: 'No tracked repositories yet.',
+  searchRepos: 'Search repositories',
+  noMatchingRepos: 'No matching repositories.',
   loadingRepos: 'Loading repositories…',
   reposFailed: 'The repository list could not be loaded.',
   retry: 'Try again',

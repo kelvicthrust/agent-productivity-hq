@@ -1,9 +1,10 @@
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList';
+import { useState } from 'react';
 import type { Repo } from '../../../shared/contracts/repos';
 import { COPY } from './copy';
 
-// The repo list: tick the repos to look at, or None to look at all of them. A tick applies at once (the URL is the
+// The repo list: tick the repos to look at, or choose All repos. A tick applies at once (the URL is the
 // state), so Done only closes the panel.
 
 export type RepoList =
@@ -36,7 +37,11 @@ function rowsFor(repos: readonly Repo[], selected: readonly string[]) {
 }
 
 export function RepoPanel({ list, selected, onChange, onDone }: Props) {
+  const [search, setSearch] = useState('');
   const rows = list.status === 'success' ? rowsFor(list.repos, selected) : [];
+  const query = search.trim().toLowerCase();
+  const matches = rows.filter((row) => `${row.name} ${row.id}`.toLowerCase().includes(query));
+  const visibleIds = new Set(matches.map((row) => row.id));
   return (
     <div className="flex flex-col gap-3">
       {list.status === 'pending' && (
@@ -62,21 +67,43 @@ export function RepoPanel({ list, selected, onChange, onDone }: Props) {
         <p className="text-copy text-ink-muted">{COPY.noRepos}</p>
       )}
       {rows.length > 0 && (
-        <CheckboxList
-          label={COPY.repoList}
-          value={[...selected]}
-          onChange={onChange}
-          density="compact"
-        >
-          {rows.map((row) => (
-            <CheckboxListItem
-              key={row.id}
-              value={row.id}
-              label={row.note === null ? row.name : `${row.name} ${row.note}`}
-              isDisabled={row.locked}
-            />
-          ))}
-        </CheckboxList>
+        <>
+          <input
+            type="search"
+            aria-label={COPY.searchRepos}
+            placeholder={COPY.searchRepos}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            className="h-11 w-full rounded-sm border border-control-border bg-surface px-3 text-[16px] text-ink placeholder:text-ink-muted min-[720px]:h-[var(--control-h)] min-[720px]:text-copy"
+          />
+          {matches.length === 0 ? (
+            <p role="status" className="text-copy text-ink-muted">
+              {COPY.noMatchingRepos}
+            </p>
+          ) : (
+            <div className="max-h-48 overflow-y-auto overscroll-contain p-1 [overflow-wrap:anywhere]">
+              <CheckboxList
+                label={COPY.repoList}
+                isLabelHidden
+                value={selected.filter((id) => visibleIds.has(id))}
+                onChange={(ids) => {
+                  // Search hides rows, but changing a visible checkbox must keep all hidden selections.
+                  onChange([...selected.filter((id) => !visibleIds.has(id)), ...ids]);
+                }}
+                density="compact"
+              >
+                {matches.map((row) => (
+                  <CheckboxListItem
+                    key={row.id}
+                    value={row.id}
+                    label={<span>{row.note === null ? row.name : `${row.name} ${row.note}`}</span>}
+                    isDisabled={row.locked}
+                  />
+                ))}
+              </CheckboxList>
+            </div>
+          )}
+        </>
       )}
       <p className="text-caption text-ink-muted">{COPY.repoHint}</p>
       <div className="flex justify-end gap-2">

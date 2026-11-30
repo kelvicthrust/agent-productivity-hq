@@ -6,6 +6,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
   type Ref,
 } from 'react';
@@ -260,6 +261,7 @@ export function NativeActions({ children, trailing }: { children: ReactNode; tra
 }
 
 export function NativeButton({
+  ref,
   label,
   accessibilityLabel,
   onPress,
@@ -267,12 +269,14 @@ export function NativeButton({
   expanded,
   primary,
   selected,
+  tabIndex,
   variant = 'outline',
   selectionRole = 'checkbox',
   icon,
   iconOnly,
   style,
 }: {
+  ref?: Ref<View>;
   label: string;
   accessibilityLabel?: string;
   onPress(): void;
@@ -280,6 +284,7 @@ export function NativeButton({
   expanded?: boolean;
   primary?: boolean;
   selected?: boolean;
+  tabIndex?: 0 | -1 | undefined;
   variant?: 'outline' | 'ghost' | 'pill';
   selectionRole?: 'checkbox' | 'radio';
   icon?: string;
@@ -287,21 +292,37 @@ export function NativeButton({
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
-  const { compact } = useDashboardLayout();
+  const { compact, web } = useDashboardLayout();
   const actionColor = primary
     ? colors.accentForeground
     : selected
       ? colors.accent
       : colors.foreground;
+  // Paseo's web host handles Enter on pressables, but only native button elements get Space.
+  const webKeys =
+    web && selected !== undefined
+      ? {
+          onKeyDown: (event: KeyboardEvent) => {
+            if (event.key !== ' ' || disabled) return;
+            event.preventDefault();
+            if (!event.repeat) onPress();
+          },
+        }
+      : {};
   return (
     <Pressable
+      ref={ref}
       accessibilityRole={selected === undefined ? 'button' : selectionRole}
       accessibilityLabel={accessibilityLabel ?? (iconOnly ? label : undefined)}
       accessibilityState={{
+        checked: selected,
         disabled: Boolean(disabled),
         expanded,
       }}
       aria-checked={selected}
+      aria-expanded={expanded}
+      tabIndex={tabIndex}
+      {...webKeys}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [

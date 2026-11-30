@@ -57,11 +57,11 @@ function Group({
 }) {
   return (
     <div
-      className={
+      className={`min-w-0 ${
         stacked
           ? 'flex flex-col items-start gap-1.5'
           : 'flex flex-col items-start gap-1.5 min-[720px]:flex-row min-[720px]:items-center min-[720px]:gap-2'
-      }
+      }`}
     >
       <span id={id} className="whitespace-nowrap text-caption text-ink-muted">
         {label}
@@ -118,7 +118,7 @@ function InlinePanel({ label, children }: { label: string; children: ReactNode }
     <div
       role="group"
       aria-label={label}
-      className="w-full rounded-md border border-border bg-canvas p-3"
+      className="col-span-full w-full rounded-md border border-border bg-canvas p-3"
     >
       {children}
     </div>
@@ -126,8 +126,7 @@ function InlinePanel({ label, children }: { label: string; children: ReactNode }
 }
 
 /**
- * A button that opens a panel: a popover on a wide screen, an in-place disclosure inside the sheet. A `segment` is a button inside
- * the period track, so in the sheet it is only the button: its panel is drawn by the caller, below the whole track.
+ * A button that opens a panel: a popover on a wide screen, an in-place disclosure inside the sheet. The caller draws inline panels where they fit in the layout.
  */
 function Disclosure({
   inline,
@@ -146,10 +145,10 @@ function Disclosure({
   dialogLabel: string;
   triggerRef: RefObject<HTMLButtonElement | null>;
   trigger: { content: ReactNode; label: string; pressed?: boolean; describedBy?: string };
-  /** Drawn as the last segment of the period track; in the sheet its panel is the caller's, under the track. */
+  /** Drawn as the last segment of the period track. */
   segment?: boolean;
   width?: number;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const button = (extra: { onClick?: () => void; expanded?: boolean }) => (
     <Button
@@ -160,21 +159,13 @@ function Disclosure({
       aria-pressed={trigger.pressed}
       aria-describedby={trigger.describedBy}
       aria-expanded={extra.expanded}
-      className={segment ? SEGMENT_TRIGGER : PILL_TRIGGER}
+      className={segment ? SEGMENT_TRIGGER : `${PILL_TRIGGER} max-w-full`}
       onClick={extra.onClick}
     >
       {trigger.content}
     </Button>
   );
-  if (inline && segment) return button({ onClick: () => onOpenChange(!open), expanded: open });
-  if (inline) {
-    return (
-      <div className="flex w-full flex-col items-start gap-2">
-        {button({ onClick: () => onOpenChange(!open), expanded: open })}
-        {open && <InlinePanel label={dialogLabel}>{children}</InlinePanel>}
-      </div>
-    );
-  }
+  if (inline) return button({ onClick: () => onOpenChange(!open), expanded: open });
   // Popover wires the trigger's own press, aria-expanded and aria-haspopup, so the button gets none of its own.
   return (
     <Popover
@@ -218,37 +209,6 @@ function SecondaryGroups({
           />
         </Group>
       )}
-      {has('repos') && (
-        <Group id={`${ids}-repos`} label={GROUPS.repos.label} scope={GROUPS.repos.scope} stacked>
-          <Disclosure
-            inline
-            open={reposOpen}
-            onOpenChange={setReposOpen}
-            dialogLabel={COPY.repoDialog}
-            triggerRef={reposTrigger}
-            trigger={{
-              label: repoLabel,
-              describedBy: `${ids}-repos`,
-              content: (
-                <span className="flex items-center gap-1.5">
-                  {repoLabel}
-                  <FilterIcon name="chevronDown" className="text-ink-muted" />
-                </span>
-              ),
-            }}
-          >
-            <RepoPanel
-              list={repoList}
-              selected={filters.repos}
-              onChange={(repos) => apply({ repos })}
-              onDone={() => {
-                setReposOpen(false);
-                reposTrigger.current?.focus();
-              }}
-            />
-          </Disclosure>
-        </Group>
-      )}
       {has('provider') && (
         <Group label={GROUPS.provider.label} scope={GROUPS.provider.scope} stacked>
           <Segmented
@@ -268,6 +228,42 @@ function SecondaryGroups({
             onChange={(author) => apply({ author })}
           />
         </Group>
+      )}
+      {has('repos') && (
+        <Group id={`${ids}-repos`} label={GROUPS.repos.label} scope={GROUPS.repos.scope} stacked>
+          <Disclosure
+            inline
+            open={reposOpen}
+            onOpenChange={setReposOpen}
+            dialogLabel={COPY.repoDialog}
+            triggerRef={reposTrigger}
+            trigger={{
+              label: repoLabel,
+              describedBy: `${ids}-repos`,
+              content: (
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 truncate" title={repoLabel}>
+                    {repoLabel}
+                  </span>
+                  <FilterIcon name="chevronDown" className="shrink-0 text-ink-muted" />
+                </span>
+              ),
+            }}
+          />
+        </Group>
+      )}
+      {has('repos') && reposOpen && (
+        <InlinePanel label={COPY.repoDialog}>
+          <RepoPanel
+            list={repoList}
+            selected={filters.repos}
+            onChange={(repos) => apply({ repos })}
+            onDone={() => {
+              setReposOpen(false);
+              reposTrigger.current?.focus();
+            }}
+          />
+        </InlinePanel>
       )}
     </>
   );
@@ -341,6 +337,7 @@ export function FilterControls({
         onOpenChange={setCustomOpen}
         dialogLabel={COPY.customDialog}
         triggerRef={customTrigger}
+        width={360}
         segment
         trigger={{
           label: customActive ? PERIOD_LABEL[period] : COPY.custom,
@@ -383,7 +380,7 @@ export function FilterControls({
               onOpenChange={setFiltersOpen}
               dialogLabel={COPY.filters}
               triggerRef={filtersTrigger}
-              width={360}
+              width={560}
               trigger={{
                 label: filtersName,
                 content: (
@@ -395,7 +392,7 @@ export function FilterControls({
                 ),
               }}
             >
-              <div className="flex flex-col gap-4 p-1">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-4 p-1">
                 <SecondaryGroups
                   groups={groups}
                   filters={filters}

@@ -5,6 +5,7 @@ import {
   useEffect,
   useImperativeHandle,
   type CSSProperties,
+  type KeyboardEventHandler,
   type ReactNode,
   type Ref,
 } from 'react';
@@ -12,7 +13,11 @@ import { createPortal } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { NativeRequest } from '../client/native-api.ts';
 import { NativeDelivery } from '../client/native-delivery.tsx';
-import { ReportingProvider } from '../client/native-reporting.tsx';
+import {
+  ReportingFilters,
+  ReportingProvider,
+  useReportFilters,
+} from '../client/native-reporting.tsx';
 import { NativeRepos } from '../client/native-repos.tsx';
 import { NativePage } from '../client/native-ui.tsx';
 import { NativeUsage } from '../client/native-usage.tsx';
@@ -24,12 +29,14 @@ vi.mock('@getpaseo/plugin/client/ui', () => ({ Icon: () => null }));
 vi.mock('react-native', () => {
   const Container = ({
     children,
+    onKeyDown,
     ref,
     role,
     style,
     testID,
   }: {
     children: ReactNode;
+    onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
     ref?: Ref<{ measureInWindow(callback: (...bounds: number[]) => void): void; scrollTo(): void }>;
     role?: string;
     style?: CSSProperties;
@@ -40,7 +47,12 @@ vi.mock('react-native', () => {
       scrollTo: () => {},
     }));
     return (
-      <div data-testid={testID} role={role} style={Array.isArray(style) ? undefined : style}>
+      <div
+        data-testid={testID}
+        onKeyDown={onKeyDown}
+        role={role}
+        style={Array.isArray(style) ? undefined : style}
+      >
         {children}
       </div>
     );
@@ -81,28 +93,40 @@ vi.mock('react-native', () => {
       accessibilityLabel,
       accessibilityRole,
       accessibilityState,
+      'aria-checked': ariaChecked,
       'aria-expanded': ariaExpanded,
       'aria-selected': ariaSelected,
       children,
       disabled,
+      onKeyDown,
       onPress,
+      ref,
+      tabIndex,
     }: {
       accessibilityLabel?: string;
       accessibilityRole?: string;
-      accessibilityState?: { expanded?: boolean; selected?: boolean };
+      accessibilityState?: { checked?: boolean; expanded?: boolean; selected?: boolean };
+      'aria-checked'?: boolean;
       'aria-expanded'?: boolean;
       'aria-selected'?: boolean;
       children: ReactNode;
       disabled?: boolean;
+      onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
       onPress(): void;
+      ref?: Ref<HTMLButtonElement>;
+      tabIndex?: number;
     }) => (
       <button
+        ref={ref}
         aria-label={accessibilityLabel}
-        aria-expanded={ariaExpanded ?? accessibilityState?.expanded}
+        aria-checked={ariaChecked ?? accessibilityState?.checked}
+        aria-expanded={ariaExpanded}
         aria-selected={ariaSelected ?? accessibilityState?.selected}
         disabled={disabled}
         onClick={onPress}
+        onKeyDown={onKeyDown}
         role={accessibilityRole}
+        tabIndex={tabIndex}
       >
         {children}
       </button>
@@ -193,6 +217,80 @@ function reporting(children: ReactNode, request: ReturnType<typeof vi.fn>) {
   );
   return navigate;
 }
+
+function FilterDates() {
+  const { start, end } = useReportFilters();
+  return (
+    <output>
+      {start} to {end}
+    </output>
+  );
+}
+
+it('picks custom dates in the calendar and applies only a valid draft', () => {
+  reporting(
+    <>
+      <ReportingFilters page="overview" />
+      <FilterDates />
+    </>,
+    vi.fn(),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+  fireEvent.click(screen.getByRole('button', { name: 'To, Nov 5, 2026' }));
+  const selectedDay = screen.getByRole('radio', { name: 'Nov 5, 2026' });
+  const previousDay = screen.getByRole('radio', { name: 'Nov 4, 2026' });
+  expect(selectedDay.getAttribute('tabindex')).toBe('0');
+  expect(previousDay.getAttribute('tabindex')).toBe('-1');
+  selectedDay.focus();
+  fireEvent.keyDown(selectedDay, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(previousDay);
+  expect(previousDay.getAttribute('tabindex')).toBe('0');
+  fireEvent.keyDown(previousDay, { key: ' ' });
+  expect(screen.getByRole('button', { name: 'To, Nov 4, 2026' })).toBe(document.activeElement);
+  fireEvent.click(screen.getByRole('button', { name: 'To, Nov 4, 2026' }));
+  expect(screen.getByRole<HTMLButtonElement>('radio', { name: 'Nov 6, 2026' }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next month' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('radio', { name: 'Nov 1, 2026' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(screen.getByText('The start date must be on or before the end date.')).toBeTruthy();
+  expect(screen.getByRole('status').textContent).toBe('2026-11-02 to 2026-11-08');
+
+  fireEvent.click(screen.getByRole('button', { name: 'From, Nov 2, 2026' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Oct 31, 2026' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(screen.getByRole('status').textContent).toBe('2026-10-31 to 2026-11-01');
+  expect(screen.getByRole('button', { name: 'Custom range' }).getAttribute('aria-expanded')).toBe(
+    'false',
+  );
+});
+
+it('keeps repo selections when searching for other repos in the filter dropdown', async () => {
+  const active = Array.from({ length: 24 }, (_, index) => ({
+    id: `kelvin/repo-${index}`,
+    displayName: `kelvin/repo-${index}`,
+    accessState: 'ok',
+  }));
+  const request = vi.fn(async () => ({ active }));
+  reporting(<ReportingFilters page="overview" />, request);
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'All repos' }));
+  const search = await screen.findByRole('textbox', { name: 'Search repositories' });
+  fireEvent.change(search, { target: { value: 'repo-23' } });
+  fireEvent.keyDown(screen.getByRole('checkbox', { name: 'kelvin/repo-23' }), { key: ' ' });
+  fireEvent.change(search, { target: { value: 'repo-17' } });
+  expect(screen.queryByRole('checkbox', { name: 'kelvin/repo-23' })).toBeNull();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'kelvin/repo-17' }));
+  expect(screen.getByRole('button', { name: '2 repos' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+  expect(screen.queryByRole('textbox', { name: 'Search repositories' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '2 repos' }));
+  expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'All repos' }));
+  expect(screen.queryByRole('checkbox', { checked: true })).toBeNull();
+});
 
 it('keeps Undo available when a confirmed suggestion leaves the filtered Delivery list', async () => {
   let applied = false;

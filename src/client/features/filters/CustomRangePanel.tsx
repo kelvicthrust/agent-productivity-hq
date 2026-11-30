@@ -11,7 +11,7 @@ import {
 import { COPY, lookbackHint, QUICK_RANGES, rangeProblem } from './copy';
 import { FilterIcon } from './icons';
 
-// Quick ranges plus hand-typed dates. The inputs are native date inputs: the phone gets the system picker, a keyboard
+// Quick ranges plus native date inputs: the phone gets the system picker, a keyboard
 // user can type, and the inputs are 16px below 720px so iOS does not zoom the page on focus (design-to-code).
 const DATE_INPUT =
   'h-11 min-w-0 rounded-sm border border-control-border bg-surface px-3 text-[16px] text-ink min-[720px]:h-[var(--control-h)] min-[720px]:text-copy aria-invalid:border-danger aria-invalid:shadow-[inset_0_0_0_1px_var(--color-danger)]';
@@ -27,9 +27,9 @@ interface Props {
 
 export function CustomRangePanel({ ctx, filters, period, onPreset, onApply, onCancel }: Props) {
   const ids = useId();
-  // Starts from what is showing; a week or month that runs past today is capped at today, the latest a custom date can be.
+  // Reports can extend past today, but the date picker stops at today.
   const [draft, setDraft] = useState({
-    start: filters.start,
+    start: filters.start < ctx.today ? filters.start : ctx.today,
     end: filters.end < ctx.today ? filters.end : ctx.today,
   });
   const [problem, setProblem] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export function CustomRangePanel({ ctx, filters, period, onPreset, onApply, onCa
   }
 
   const field = (key: 'start' | 'end', label: string) => (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-1 basis-32 flex-col gap-1.5">
       <label htmlFor={`${ids}-${key}`} className="text-label font-semibold">
         {label}
       </label>
@@ -85,7 +85,7 @@ export function CustomRangePanel({ ctx, filters, period, onPreset, onApply, onCa
         ))}
       </div>
       <h2 className="text-label font-semibold">{COPY.customDates}</h2>
-      <div className="flex flex-wrap items-start gap-2">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         {field('start', COPY.from)}
         {field('end', COPY.to)}
       </div>

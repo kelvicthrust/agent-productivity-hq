@@ -648,6 +648,8 @@ test.describe('on a desktop', () => {
       const from = dialog.getByLabel('From');
       const to = dialog.getByLabel('To');
       // The picker itself is held to the lookback.
+      await expect(from).toHaveAttribute('type', 'date');
+      await expect(to).toHaveAttribute('type', 'date');
       await expect(from).toHaveAttribute('min', lookbackStart);
       await expect(to).toHaveAttribute('max', today);
 
@@ -724,10 +726,19 @@ test.describe('on a desktop', () => {
       await expect(page).toHaveURL(`${ORIGIN}/?repos=kelvin/atlas-api`);
       await expect(panel.getByRole('button', { name: 'kelvin/atlas-api' })).toBeVisible();
       await expect(filtersButton(page)).toHaveText('Filters · 1');
+      const repoSearch = list.getByRole('searchbox', { name: 'Search repositories' });
+      await repoSearch.fill('does not exist');
+      await expect(
+        list.getByRole('status').filter({ hasText: 'No matching repositories.' }),
+      ).toBeVisible();
+      await repoSearch.fill('SHARED');
+      await expect(list.getByRole('checkbox')).toHaveCount(1);
       await list.getByRole('checkbox', { name: 'open-tools/shared-schemas' }).click();
       await expect(list.getByRole('checkbox', { name: 'open-tools/shared-schemas' })).toBeChecked();
       await expect(page).toHaveURL(`${ORIGIN}/?repos=kelvin/atlas-api,open-tools/shared-schemas`);
       await expect(panel.getByRole('button', { name: '2 repos' })).toBeVisible();
+      await repoSearch.clear();
+      await expect(list.getByRole('checkbox', { name: 'kelvin/atlas-api' })).toBeChecked();
       await list.getByRole('checkbox', { name: 'kelvin/atlas-api' }).click();
       await expect(list.getByRole('checkbox', { name: 'kelvin/atlas-api' })).not.toBeChecked();
       await expect(panel.getByRole('button', { name: 'open-tools/shared-schemas' })).toBeVisible();
