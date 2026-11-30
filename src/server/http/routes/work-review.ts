@@ -40,6 +40,7 @@ export function workReviewRoutes(service: WorkReviewService) {
       body.data.revision === true,
       body.data.provider,
       body.data.source,
+      body.data.regenerateVersion,
     );
     return c.json(state, state.status === 'running' ? 202 : 200);
   });

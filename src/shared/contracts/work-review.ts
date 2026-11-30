@@ -60,6 +60,7 @@ export type WorkReviewAutomation = z.infer<typeof WorkReviewAutomation>;
 export const GenerateWorkReview = z.strictObject({
   consent: z.literal(true),
   revision: z.boolean().optional(),
+  regenerateVersion: z.int().positive().optional(),
   ...WorkReviewSelection,
 });
 

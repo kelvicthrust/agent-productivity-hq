@@ -182,6 +182,13 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   const setting = page.getByRole('region', { name: 'Keep this week up to date' });
   const turnOn = setting.getByRole('button', { name: 'Turn on automatic refresh' });
   const turnOff = setting.getByRole('button', { name: 'Turn off automatic refresh' });
+  const settingStatus = setting.locator('p[role="status"]');
+  async function expectStatusBelow(control: typeof turnOn) {
+    const button = (await control.boundingBox())!;
+    const status = (await settingStatus.boundingBox())!;
+    expect(status.y).toBeGreaterThanOrEqual(button.y + button.height);
+    expect(Math.abs(status.x + status.width - button.x - button.width)).toBeLessThanOrEqual(1);
+  }
   await expect(setting.getByRole('alert')).toContainText('Couldn’t read');
   refuseRead = false;
   await setting.getByRole('button', { name: 'Try again' }).click();
@@ -203,6 +210,7 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   await expect(setting).toContainText('My PRs');
   await expect(setting).toContainText('all repos');
   await expect(setting).toContainText('both agent providers');
+  await expectStatusBelow(turnOn);
   await setting.screenshot({ path: test.info().outputPath('weekly-automation-off-desktop.png') });
   expect(writes).toEqual([]);
 
@@ -222,6 +230,7 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   await expect(turnOff).toBeEnabled();
   await expect(setting.locator('p[role="status"]')).toHaveText('On');
   await page.setViewportSize({ width: 320, height: 700 });
+  await expectStatusBelow(turnOff);
   await setting.screenshot({ path: test.info().outputPath('weekly-automation-on-phone.png') });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -378,10 +387,11 @@ test('keeps keyboard focus when a loading review resolves to an empty scope', as
   }
   await expect(card).toContainText('Generate with ChatGPT');
   await card.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Generate a work review' })).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'Generate with ChatGPT' })).toBeVisible();
+  await expect(page).toHaveURL(ORIGIN + '/');
 });
 
-test('Overview starts an empty review in Delivery and opens the saved review in place @a11y @responsive', async ({
+test('Overview generates the first review in place and opens the saved review @a11y @responsive', async ({
   page,
 }) => {
   await openWorld(page);
@@ -397,17 +407,14 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
     });
   });
 
-  let requested = false;
+  let ready = false;
   const generations = await mockReview(
     page,
     (query) =>
-      requested && query.get('start') === '2026-10-26'
+      ready && query.get('start') === '2026-10-26'
         ? { ...EMPTY, review: REVIEW, versions: [1] }
         : EMPTY,
-    () => {
-      requested = true;
-      return { ...EMPTY, status: 'running' };
-    },
+    () => ({ ...EMPTY, status: 'running' }),
   );
   await page.goto(`${ORIGIN}/?provider=codex&author=all`);
   const customRange = page.getByRole('dialog', { name: 'Custom range' });
@@ -426,42 +433,51 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
   const card = preview.getByRole('button', { name: /^Work Review/ });
   await expect(card).toHaveText(/Generate with ChatGPT/);
   await expect(customRange).toBeHidden();
+  const url = page.url();
   await card.click();
-  await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
-  const generate = page
-    .getByRole('region', { name: 'Generate a work review' })
-    .getByRole('button', { name: 'Generate with ChatGPT' });
-  const disclosure = page.getByRole('dialog', { name: /^Generate with ChatGPT/ });
-  await generate.click();
+  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
+  await expect(page).toHaveURL(url);
+  const generate = modal.getByRole('button', { name: 'Generate with ChatGPT' }).last();
+  const disclosure = modal.getByRole('region', { name: /^Generate with ChatGPT/ });
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await expect(modal.getByRole('link', { name: 'Manage accounts in Sources & repos' })).toHaveCount(
+    0,
+  );
   await expect(disclosure).toContainText('selected session excerpts and pull request metadata');
   await expect(disclosure).toContainText('ChatGPT account signed into Codex at send time');
   await expect(disclosure).toContainText(
     'global Codex instructions and the path of an empty working folder',
   );
   await expect(disclosure).toContainText('reviews and evidence links on this machine');
-  await expect(disclosure.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await page.keyboard.press('Escape');
+  const cancel = disclosure.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
   await expect(disclosure).toBeHidden();
   await expect(generate).toBeFocused();
   expect(generations).toHaveLength(0);
 
   await generate.click();
   await disclosure.getByRole('button', { name: 'Generate with ChatGPT' }).click();
-  await expect(page.getByRole('heading', { name: REVIEW.headline })).toBeVisible();
+  await expect(modal).toContainText('The review will appear here when it’s ready.');
+  await expect(page).toHaveURL(url);
+  ready = true;
+  await expect(modal.getByRole('heading', { name: REVIEW.headline })).toBeVisible();
   expect(generations).toEqual([
     {
       body: CHATGPT_CONSENT,
       scope: { author: 'all', end: '2026-11-01', provider: 'codex', start: '2026-10-26' },
     },
   ]);
-
-  await page.goto(`${ORIGIN}/?start=2026-10-26&end=2026-11-01&provider=codex&author=all`);
-  await card.click();
-  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
   const close = modal.getByRole('button', { name: 'Close', exact: true });
+  await close.click();
+  await expect(card).toContainText(REVIEW.headline);
+  for (const { text } of REVIEW.bullets.slice(0, 2)) await expect(card).toContainText(text);
+  await expect(card).not.toContainText(REVIEW.bullets[2]!.text);
+  await card.click();
   await expect(close).toBeFocused();
   const manage = modal.getByRole('link', { name: 'Manage review' });
   const copy = modal.getByRole('button', { name: 'Copy update' });
+  const regenerate = modal.getByRole('button', { name: 'Regenerate with ChatGPT' }).last();
   const target = new URL((await manage.getAttribute('href'))!, ORIGIN);
   expect(target.pathname).toBe('/delivery');
   expect(Object.fromEntries(target.searchParams)).toEqual({
@@ -474,8 +490,12 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
   async function expectFooterOrder() {
     const left = (await manage.boundingBox())!;
     const right = (await copy.boundingBox())!;
+    const regen = (await regenerate.boundingBox())!;
     expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+    expect(regen.height).toBe(right.height);
     await manage.focus();
+    await page.keyboard.press('Tab');
+    await expect(regenerate).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(copy).toBeFocused();
   }
@@ -490,12 +510,18 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
   ]) {
     await expect(report.getByRole('heading', { name: heading })).toBeVisible();
   }
+  for (const bullet of REVIEW.bullets.slice(0, 2)) {
+    await expect(report.locator('header').getByText(bullet.text, { exact: true })).toBeVisible();
+    await expect(
+      report.getByText(bullet.text, { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+  }
   await expect(report).toContainText(REVIEW.coverage[0]!);
   await page.screenshot({
     path: test.info().outputPath('work-review-modal-desktop.png'),
     animations: 'disabled',
   });
-  await report.locator('header summary').click();
+  await report.locator('header summary').filter({ hasText: SESSION.label }).click();
   await expect(report.locator('header')).toContainText(
     'Local session · kelvin/atlas-api · Oct 30, 2026',
   );
@@ -597,7 +623,6 @@ test('Manage review opens the same filtered section reachable from Delivery navi
     page,
     () => ({ ...EMPTY, review: REVIEW, versions: [1] }),
     () => EMPTY,
-    () => DISCONNECTED,
   );
   const search = '?start=2026-10-26&end=2026-11-01&author=all&provider=codex';
   await page.goto(ORIGIN + '/' + search);
@@ -614,7 +639,20 @@ test('Manage review opens the same filtered section reachable from Delivery navi
   await expect(
     page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 }),
   ).toBeVisible();
-  await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
+  const report = page.getByRole('article', { name: REVIEW.headline });
+  await expect(report).toBeVisible();
+  for (const bullet of REVIEW.bullets)
+    await expect(
+      report.getByText(bullet.text, { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+  await expect(report.locator('header').getByText(SHIPPED_PR.label, { exact: true })).toBeVisible();
+  const copy = page.getByRole('button', { name: 'Copy update' });
+  const regenerate = page.getByRole('button', { name: 'Regenerate with ChatGPT' });
+  await expect(regenerate).toBeVisible();
+  const copyBox = (await copy.boundingBox())!;
+  const regenerateBox = (await regenerate.boundingBox())!;
+  expect(copyBox.x).toBeGreaterThan(regenerateBox.x);
+  expect(regenerateBox.height).toBe(copyBox.height);
   const active = new URL(page.url());
   expect(active.pathname).toBe('/delivery');
   expect(Object.fromEntries(active.searchParams)).toEqual({
@@ -663,6 +701,69 @@ test('Manage review opens the same filtered section reachable from Delivery navi
   expect(generations).toHaveLength(0);
 });
 
+test('asks the owner to select a provider when two can generate the first review', async ({
+  page,
+}) => {
+  await openWorld(page);
+  const calls = await mockReview(
+    page,
+    () => EMPTY,
+    () => ({ ...EMPTY, status: 'running' }),
+    () => ({
+      ...CONNECTED,
+      providers: [CHATGPT_CONNECTION, { ...CHATGPT_CONNECTION, provider: 'claude' }],
+    }),
+  );
+  await page.goto(ORIGIN);
+  const card = page.getByRole('button', { name: /^Work Review/ });
+  await expect(card).toContainText('Choose a provider for Work Review');
+  await card.click();
+  const dialog = page.getByRole('dialog', { name: 'Weekly work review' });
+  await expect(dialog.getByRole('region', { name: /^Generate with/ })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Generate with ChatGPT' })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Generate with Claude' }).click();
+  const consent = dialog.getByRole('region', { name: /^Generate with Claude/ });
+  await expect(consent).toContainText('Anthropic');
+  expect(calls).toHaveLength(0);
+  await consent.getByRole('button', { name: 'Generate with Claude' }).click();
+  await expect
+    .poll(() => calls.map(({ body }) => body))
+    .toEqual([{ consent: true, provider: 'claude', source: 'sources' }]);
+});
+
+test('regenerates an unchanged open review from the Overview dialog', async ({ page }) => {
+  await openWorld(page);
+  const fresh: WorkReviewVersion = {
+    ...REVIEW,
+    version: 2,
+    headline: 'Import recovery passed again.',
+  };
+  let ready = false;
+  const saved = { ...EMPTY, review: REVIEW, versions: [1], locked: false };
+  const calls = await mockReview(
+    page,
+    () => (ready ? { ...saved, review: fresh, versions: [2, 1] } : saved),
+    () => ({ ...saved, status: 'running' }),
+  );
+  await page.goto(ORIGIN);
+  const card = page.getByRole('button', { name: /^Work Review/ });
+  await card.click();
+  const modal = page.getByRole('dialog', { name: 'Weekly work review' });
+  const regenerate = modal.getByRole('button', { name: 'Regenerate with ChatGPT' }).last();
+  await regenerate.click();
+  const consent = modal.getByRole('region', { name: /^Regenerate with ChatGPT/ });
+  await expect(consent).toContainText('keeps the previous review');
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  expect(calls).toHaveLength(0);
+  await consent.getByRole('button', { name: 'Regenerate with ChatGPT' }).click();
+  await expect(modal).toContainText('Generating the work review');
+  await expect(modal.getByRole('article', { name: REVIEW.headline })).toBeVisible();
+  expect(calls.map(({ body }) => body)).toEqual([{ ...CHATGPT_CONSENT, regenerateVersion: 1 }]);
+  ready = true;
+  await expect(modal.getByRole('article', { name: fresh.headline })).toBeVisible();
+  await expect(page).toHaveURL(ORIGIN + '/');
+});
+
 test('a failed historical revision keeps the original and version history stays readable @a11y @responsive', async ({
   page,
 }) => {
@@ -703,8 +804,8 @@ test('a failed historical revision keeps the original and version history stays 
     path: test.info().outputPath('work-review-phone.png'),
     animations: 'disabled',
   });
-  const revision = page.getByRole('button', { name: 'Revise with ChatGPT' });
-  const dialog = page.getByRole('dialog', { name: /^Revise with ChatGPT/ });
+  const revision = page.getByRole('button', { name: 'Regenerate with ChatGPT' });
+  const dialog = page.getByRole('dialog', { name: /^Regenerate with ChatGPT/ });
   await revision.click();
   await expect(dialog).toBeVisible();
   await dialog.evaluate(async (element) => {
@@ -713,19 +814,19 @@ test('a failed historical revision keeps the original and version history stays 
     );
   });
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await dialog.getByRole('button', { name: 'Revise with ChatGPT' }).click();
+  await dialog.getByRole('button', { name: 'Regenerate with ChatGPT' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Codex timed out.' })).toBeVisible();
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await revision.click();
-  await dialog.getByRole('button', { name: 'Revise with ChatGPT' }).click();
+  await dialog.getByRole('button', { name: 'Regenerate with ChatGPT' }).click();
   await expect(page.getByRole('article', { name: second.headline })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Still open' })).toHaveCount(0);
   await page.getByLabel('Review version').selectOption('1');
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await expect(revision).toHaveCount(0);
   expect(generations.map(({ body }) => body)).toEqual([
-    { ...CHATGPT_CONSENT, revision: true },
-    { ...CHATGPT_CONSENT, revision: true },
+    { ...CHATGPT_CONSENT, regenerateVersion: 1, revision: true },
+    { ...CHATGPT_CONSENT, regenerateVersion: 1, revision: true },
   ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -756,7 +857,7 @@ test('returning from Sources offers newly eligible providers and preserves saved
   const review = page.getByRole('article', { name: REVIEW.headline });
   await page.goto(`${ORIGIN}/delivery?section=work-review`);
   await expect(review).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Revise with ChatGPT' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Regenerate with ChatGPT' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Continue with ChatGPT' })).toHaveCount(0);
 
   await expect(page.getByText('Could not check the Codex sign-in.')).toBeVisible();
@@ -768,7 +869,7 @@ test('returning from Sources offers newly eligible providers and preserves saved
   await expect(page).toHaveURL(`${ORIGIN}/sources`);
   account = CONNECTED;
   await page.goBack();
-  await expect(page.getByRole('button', { name: 'Revise with ChatGPT' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Regenerate with ChatGPT' })).toBeVisible();
   await expect(
     page.getByText('ChatGPT plan · review@example.test · Existing sign-in'),
   ).toBeVisible();
@@ -784,15 +885,23 @@ test('returning from Sources offers newly eligible providers and preserves saved
   await expect(
     page.getByText('Claude plan · claude@example.test · Existing sign-in'),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Revise with ChatGPT' })).toBeVisible();
-  await page.getByRole('button', { name: 'Revise with Claude' }).click();
-  const consent = page.getByRole('dialog', { name: /^Revise with Claude/ });
+  await expect(page.getByRole('button', { name: 'Regenerate with ChatGPT' })).toBeVisible();
+  await page.getByRole('button', { name: 'Regenerate with Claude' }).click();
+  const consent = page.getByRole('dialog', { name: /^Regenerate with Claude/ });
   await expect(consent).toContainText('Anthropic using your Claude plan allowance');
   await expect(consent).not.toContainText('global Codex instructions');
-  await consent.getByRole('button', { name: 'Revise with Claude' }).click();
+  await consent.getByRole('button', { name: 'Regenerate with Claude' }).click();
   await expect
     .poll(() => generations.map(({ body }) => body))
-    .toEqual([{ consent: true, revision: true, provider: 'claude', source: 'sources' }]);
+    .toEqual([
+      {
+        consent: true,
+        regenerateVersion: 1,
+        revision: true,
+        provider: 'claude',
+        source: 'sources',
+      },
+    ]);
 });
 
 test('an existing legacy connection uses its own disclosure and can be removed', async ({
@@ -852,7 +961,7 @@ for (const review of [null, REVIEW]) {
       return reviewState();
     });
     await page.goto(`${ORIGIN}/delivery?section=work-review`);
-    const label = review ? 'Revise with ChatGPT' : 'Generate with ChatGPT';
+    const label = review ? 'Regenerate with ChatGPT' : 'Generate with ChatGPT';
     const start = page.getByRole('button', { name: label });
     await start.click();
     await page
@@ -871,6 +980,15 @@ for (const review of [null, REVIEW]) {
     await expect(start).toHaveCount(0);
     await expect(page.getByText(/New evidence is available/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Copy update' })).toHaveCount(review ? 1 : 0);
-    if (review) await expect(page.getByRole('article', { name: review.headline })).toBeVisible();
+    if (review) {
+      await expect(page.getByRole('article', { name: review.headline })).toBeVisible();
+      await page.getByRole('link', { name: 'Overview', exact: true }).click();
+      await page.getByRole('button', { name: /^Work Review/ }).click();
+      const preview = page.getByRole('dialog', { name: 'Weekly work review' });
+      await expect(preview.getByRole('article', { name: review.headline })).toBeVisible();
+      await expect(preview).toContainText('There’s no usable work evidence for an update.');
+      await expect(preview.getByRole('button', { name: 'Copy update' })).toBeVisible();
+      await expect(preview.getByRole('button', { name: label })).toHaveCount(0);
+    }
   });
 }

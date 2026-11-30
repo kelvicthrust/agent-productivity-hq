@@ -33,6 +33,7 @@ export interface ReportInputs {
   workReviewGenerate: OverviewFilters & {
     consent: true;
     revision?: boolean;
+    regenerateVersion?: number;
     generationProvider?: WorkReviewProvider;
     source?: WorkReviewConnectionSource;
   };

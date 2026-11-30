@@ -244,8 +244,19 @@ export function NativeRow({ children }: { children: ReactNode }) {
   );
 }
 
-export function NativeActions({ children }: { children: ReactNode }) {
-  return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{children}</View>;
+export function NativeActions({ children, trailing }: { children: ReactNode; trailing?: boolean }) {
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        justifyContent: trailing ? 'flex-end' : 'flex-start',
+      }}
+    >
+      {children}
+    </View>
+  );
 }
 
 export function NativeButton({

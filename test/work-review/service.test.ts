@@ -326,6 +326,91 @@ it('uses the provider to write a team-only review and skips an empty scope', asy
 });
 
 describe('manual review cache', () => {
+  it('regenerates the requested current version once and preserves the weekly cadence', async () => {
+    const { db, service, add, worker, advance } = fixture();
+    const { app } = testApp({ db, workReview: service });
+    const regenerate = (version: number) =>
+      call(app, '/api/work-review/generate', {
+        method: 'POST',
+        headers: WRITE,
+        body: JSON.stringify({ consent: true, regenerateVersion: version }),
+      });
+    const summaryStarted = gate();
+    const finishSummary = gate();
+    try {
+      add(2, 'me', NOW);
+      await service.setAutomation(true);
+      await service.tick();
+      const original = service.read({}).review;
+      expect(original?.version).toBe(1);
+      expect(service.generate({}, false)).toMatchObject({ status: 'idle', review: original });
+      expect(worker.summarize).toHaveBeenCalledOnce();
+
+      worker.summarize.mockImplementationOnce(async ({ items }) => {
+        summaryStarted.release();
+        await finishSummary.promise;
+        return { headline: 'I described the repair again.', ids: [items[0]!.id], bullets: [] };
+      });
+      expect((await regenerate(1)).status).toBe(202);
+      await summaryStarted.promise;
+      expect((await regenerate(1)).status).toBe(202);
+      expect((await regenerate(2)).status).toBe(400);
+      expect(worker.summarize).toHaveBeenCalledTimes(2);
+      finishSummary.release();
+      await service.idle();
+
+      expect(service.read({})).toMatchObject({
+        status: 'idle',
+        review: { version: 2, headline: 'I described the repair again.' },
+        versions: [2, 1],
+        changed: false,
+      });
+      expect(service.read({}, 1).review).toEqual(original);
+      const retry = await regenerate(1);
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({ review: { version: 2 }, versions: [2, 1] });
+
+      add(3, 'me', NOW);
+      await service.tick();
+      expect(worker.summarize).toHaveBeenCalledTimes(2);
+      advance(6 * HOUR);
+      await service.tick();
+      expect(service.read({}).versions).toEqual([3, 2, 1]);
+      expect(worker.summarize).toHaveBeenCalledTimes(3);
+    } finally {
+      finishSummary.release();
+      await service.close();
+      db.close();
+    }
+  });
+
+  it('requires explicit revision for regenerating unchanged evidence in a closed period', async () => {
+    const { db, service, filters, worker } = fixture();
+    const { app } = testApp({ db, workReview: service });
+    const path = '/api/work-review/generate?' + new URLSearchParams(filters);
+    const regenerate = (revision: boolean) =>
+      call(app, path, {
+        method: 'POST',
+        headers: WRITE,
+        body: JSON.stringify({ consent: true, revision, regenerateVersion: 1 }),
+      });
+
+    try {
+      service.generate(filters, false);
+      await service.idle();
+      expect(service.read(filters)).toMatchObject({ locked: true, changed: false, versions: [1] });
+      expect((await regenerate(false)).status).toBe(400);
+      expect(worker.summarize).toHaveBeenCalledOnce();
+      expect((await regenerate(true)).status).toBe(202);
+      await service.idle();
+      expect(service.read(filters).versions).toEqual([2, 1]);
+      expect(worker.summarize).toHaveBeenCalledTimes(2);
+    } finally {
+      await service.close();
+      db.close();
+    }
+  });
+
   it('reads without a model, coalesces requests, and preserves locked versions after late evidence', async () => {
     const { service, add, filters, worker } = fixture();
     expect(service.read(filters).review).toBeNull();

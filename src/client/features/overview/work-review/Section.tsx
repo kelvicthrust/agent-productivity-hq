@@ -55,6 +55,7 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
   const noEvidence = version === undefined && state?.status === 'idle' && state.empty;
   const evidenceChanged = version === undefined && state?.status === 'idle' && state.changed;
   const copyButton = useRef<HTMLButtonElement>(null);
+  const [copyFeedback, setCopyFeedback] = useState<HTMLDivElement | null>(null);
   const [startedScope, setStartedScope] = useState<string>();
   if (state?.status === 'running' && !state.review && startedScope !== scope)
     setStartedScope(scope);
@@ -74,18 +75,7 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
           key={scope}
           className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4 shadow-card"
         >
-          <div className="flex flex-wrap items-center gap-3 empty:hidden">
-            {version === undefined && state?.review && !result.isError && !noEvidence && (
-              <GenerateReview filters={filters} state={state} connections={connections} />
-            )}
-            {state?.review && (
-              <CopyReview
-                key={state.review.version}
-                review={state.review}
-                range={range}
-                actionRef={copyButton}
-              />
-            )}
+          <div className="flex flex-wrap items-start gap-3 empty:hidden">
             {(version !== undefined || (state?.versions.length ?? 0) > 1) && (
               <label className="inline-flex flex-wrap items-center gap-2 text-label font-semibold text-ink">
                 Review version
@@ -111,7 +101,23 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
                 </select>
               </label>
             )}
+            {state?.review && (
+              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+                {version === undefined && !result.isError && !noEvidence && (
+                  <GenerateReview filters={filters} state={state} connections={connections} />
+                )}
+                <CopyReview
+                  key={state.review.version}
+                  review={state.review}
+                  range={range}
+                  variant="primary"
+                  actionRef={copyButton}
+                  feedbackContainer={copyFeedback}
+                />
+              </div>
+            )}
           </div>
+          <div ref={setCopyFeedback} className="empty:hidden" />
           {state?.status === 'failed' && version === undefined && (
             <p role="alert" className="text-copy text-danger">
               {state.message ?? 'The work review couldn’t be generated. Try again.'}
@@ -176,7 +182,9 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
                 {reviewEmptyMessage(false)}
               </p>
             ) : (
-              <GenerateReview filters={filters} state={state} connections={connections} />
+              <div className="flex flex-wrap justify-end gap-2 empty:hidden">
+                <GenerateReview filters={filters} state={state} connections={connections} />
+              </div>
             )}
             {state.status === 'failed' && (
               <p className="text-copy text-danger" role="alert">

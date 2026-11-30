@@ -815,7 +815,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
   /api/work-review/generate:
     post:
-      description: Owner explicitly requests generation for these filters. Updating a changed, closed period requires revision true.
+      description: Owner explicitly requests generation for these filters. Supplying regenerateVersion for the latest saved version creates another version even when evidence is unchanged. Retrying a previous saved version returns the current state without starting generation. Creating a new version in a closed period that already has a saved review requires revision true.
       parameters:
         - { $ref: "#/components/parameters/start" }
         - { $ref: "#/components/parameters/end" }
@@ -824,7 +824,7 @@ paths:
         - { $ref: "#/components/parameters/provider" }
         - { $ref: "#/components/parameters/author" }
         - { name: X-Agent-Productivity-Request, in: header, required: true, schema: {type: string, const: "1"} }
-      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [consent], properties: {consent: {const: true}, revision: {type: boolean}, provider: {type: string, enum: [chatgpt, claude]}, source: {type: string, enum: [sources, legacy]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [consent], properties: {consent: {const: true}, revision: {type: boolean}, regenerateVersion: {type: integer, exclusiveMinimum: 0}, provider: {type: string, enum: [chatgpt, claude]}, source: {type: string, enum: [sources, legacy]}}}}}}
       responses:
         "200": {description: Cached review or empty scope, content: { application/json: {schema: {$ref: "#/components/schemas/WorkReviewState"}}}}
         "202": {description: Generating, content: { application/json: {schema: {$ref: "#/components/schemas/WorkReviewState"}}}}

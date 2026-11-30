@@ -371,7 +371,18 @@ it('uses the Sources-owned Codex account for weekly and manual reviews without r
         WorkReviewState.parse(await (await get('/api/work-review')).json()).review?.version,
       ).toBe(2);
     });
+    expect(
+      (await post(generatePath, { consent: true, ...choice, regenerateVersion: 2 })).status,
+    ).toBe(202);
+    await vi.waitFor(async () => {
+      expect(WorkReviewState.parse(await (await get('/api/work-review')).json())).toMatchObject({
+        review: { version: 3 },
+        versions: [3, 2, 1],
+        changed: false,
+      });
+    });
     expect(worker).toHaveBeenLastCalledWith('fixture-second-account');
+    expect(summarize).toHaveBeenCalledTimes(3);
     expect(await (await get(automationPath)).json()).toMatchObject({ ready: false });
     expect((await post('/api/accounts/chatgpt/disconnect', {})).status).toBe(200);
     status.mockClear();

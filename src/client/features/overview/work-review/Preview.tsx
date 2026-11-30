@@ -1,9 +1,11 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { useId, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import {
   availableReviewConnections,
+  reviewEmptyMessage,
+  reviewHighlights,
   reviewStartLabel,
 } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import type { WorkReviewState } from '../../../../shared/contracts/work-review';
@@ -17,11 +19,10 @@ import {
   type Filters,
   type Period,
 } from '../../../lib/filters';
+import { GenerateReview } from './GenerateReview';
+import { REVIEW_LINK, ReviewAccount } from './ReviewAccount';
 import { CopyReview, ReviewReport } from './ReviewReport';
 import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
-
-export const REVIEW_LINK =
-  'inline-flex w-fit items-center gap-1.5 rounded-sm text-label font-semibold text-action underline underline-offset-2 max-[719px]:min-h-11';
 
 const CARD =
   'flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-surface p-4 text-left text-ink no-underline shadow-card hover:bg-sunken focus-visible:rounded-md focus-visible:bg-sunken';
@@ -48,7 +49,13 @@ export function WorkReviewPreview({
   );
 }
 
-function CardContent({ children }: { children: ReactNode }) {
+function CardContent({
+  children,
+  highlights,
+}: {
+  children: ReactNode;
+  highlights: ReturnType<typeof reviewHighlights>;
+}) {
   return (
     <>
       <span className="min-w-0">
@@ -56,6 +63,16 @@ function CardContent({ children }: { children: ReactNode }) {
         <span className="mt-0.5 line-clamp-2 text-copy text-ink-muted [overflow-wrap:anywhere]">
           {children}
         </span>
+        {highlights.length > 0 && (
+          <span className="mt-1.5 flex flex-col gap-1">
+            {highlights.map((highlight) => (
+              <span key={highlight.text} className="flex min-w-0 gap-2 text-copy text-ink-muted">
+                <span aria-hidden="true">•</span>
+                <span className="line-clamp-2 [overflow-wrap:anywhere]">{highlight.text}</span>
+              </span>
+            ))}
+          </span>
+        )}
       </span>
       <span className="shrink-0 text-action">
         <Icon name="chevronRight" size={19} />
@@ -84,19 +101,25 @@ function PreviewContent({
   period: Period;
 }) {
   const result = useWorkReview(filters);
-  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<HTMLDivElement | null>(null);
+  const [inlineConsent, setInlineConsent] = useState<HTMLDivElement | null>(null);
   const id = useId();
   const state = result.data;
   const review = state?.review;
   const range = formatRange(filters.start, filters.end);
-  const readyToStart = state?.status === 'idle' && !review && !result.isError && !open;
-  const account = useReviewAccount(readyToStart && !state?.empty);
-  const startLabel = reviewStartLabel(
-    account.isError ? [] : availableReviewConnections(account.data),
-    account.isPending,
-  );
+  const noEvidence = state?.status === 'idle' && state.empty;
+  const readyToStart = state?.status === 'idle' && !review && !result.isError && !noEvidence;
+  const account = useReviewAccount(readyToStart || open);
+  const connections = account.isError ? [] : availableReviewConnections(account.data);
+  const needsAccount =
+    state &&
+    state.status !== 'running' &&
+    !result.isError &&
+    !noEvidence &&
+    connections.length === 0;
+  const startLabel = reviewStartLabel(connections, account.isPending);
+  const highlights = review ? reviewHighlights(review) : [];
   const title = PERIOD_TITLE[period] ?? 'Work review';
   const summary =
     review?.headline ??
@@ -106,7 +129,7 @@ function PreviewContent({
         ? 'The work review couldn’t be loaded or generated.'
         : result.isPending
           ? 'Loading the work review…'
-          : state?.empty
+          : noEvidence
             ? 'No work evidence for this period.'
             : `${startLabel} · ${range}`);
 
@@ -115,18 +138,14 @@ function PreviewContent({
       <button
         type="button"
         className={CARD}
-        aria-haspopup={readyToStart ? undefined : 'dialog'}
-        aria-controls={readyToStart ? undefined : id}
+        aria-haspopup="dialog"
+        aria-controls={id}
         onClick={(event) => {
-          if (readyToStart) {
-            void navigate(href);
-            return;
-          }
           event.currentTarget.focus({ preventScroll: true });
           setOpen(true);
         }}
       >
-        <CardContent>{summary}</CardContent>
+        <CardContent highlights={highlights}>{summary}</CardContent>
       </button>
       <Dialog
         id={id}
@@ -160,6 +179,7 @@ function PreviewContent({
               />
             </header>
             <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3.5 min-[551px]:px-[22px]">
+              <div ref={setInlineConsent} className="mb-3 empty:hidden" />
               {result.isError ? (
                 <div className="mb-3 flex flex-wrap items-center gap-3">
                   <p role="alert" className="text-copy text-danger">
@@ -180,31 +200,59 @@ function PreviewContent({
                   {state.message ?? 'The work review couldn’t be generated. Try again.'}
                 </p>
               ) : null}
-              {review ? (
+              {noEvidence && (
+                <p role="status" className="mb-3 text-copy text-ink-muted">
+                  {reviewEmptyMessage(Boolean(review))}
+                </p>
+              )}
+              {!review && !result.isError && (
+                <div className="space-y-2">
+                  <p className="text-caption text-ink-muted [overflow-wrap:anywhere]">
+                    PRs · {deliveryScopeLabel(filters)}. Sessions · {usageScopeLabel(filters)}.
+                  </p>
+                  {result.isPending && (
+                    <p role="status" className="text-copy text-ink-muted">
+                      {summary}
+                    </p>
+                  )}
+                </div>
+              )}
+              {needsAccount && (
+                <div className={review ? 'mb-3' : 'mt-2'}>
+                  <ReviewAccount result={account} readOnly />
+                </div>
+              )}
+              {review && (
                 <ReviewReport
                   review={review}
                   timeZone={timeZone}
                   presentation="dialog"
                   headingLevel={3}
                 />
-              ) : !result.isError ? (
-                <div className="space-y-2">
-                  <p className="text-caption text-ink-muted [overflow-wrap:anywhere]">
-                    PRs · {deliveryScopeLabel(filters)}. Sessions · {usageScopeLabel(filters)}.
-                  </p>
-                  {state?.status !== 'failed' && (
-                    <p role="status" className="text-copy text-ink-muted">
-                      {summary}
-                    </p>
-                  )}
-                </div>
-              ) : null}
+              )}
             </div>
             <div
               ref={setCopyFeedback}
               className="max-h-[28dvh] shrink-0 overflow-y-auto px-4 py-2 empty:hidden min-[551px]:px-[22px]"
             />
-            <ReviewFooter state={state} range={range} href={href} copyFeedback={copyFeedback} />
+            <ReviewFooter
+              state={state}
+              range={range}
+              href={href}
+              copyFeedback={copyFeedback}
+              action={
+                state &&
+                !result.isError &&
+                !noEvidence && (
+                  <GenerateReview
+                    filters={filters}
+                    state={state}
+                    connections={connections}
+                    inlineConsent={inlineConsent}
+                  />
+                )
+              }
+            />
           </>
         )}
       </Dialog>
@@ -217,29 +265,34 @@ function ReviewFooter({
   range,
   href,
   copyFeedback,
+  action,
 }: {
   state: WorkReviewState | undefined;
   range: string;
   href: string;
   copyFeedback: HTMLDivElement | null;
+  action: ReactNode;
 }) {
   const review = state?.review;
   const [sawGeneration, setSawGeneration] = useState(false);
   if (!sawGeneration && !review && state?.status === 'running') setSawGeneration(true);
   return (
-    <footer className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-border px-4 py-3 min-[551px]:px-[22px] min-[551px]:py-[15px] [&>button]:justify-self-end [&>p]:col-span-full">
-      <Link to={href} className={`${REVIEW_LINK} max-w-full [overflow-wrap:anywhere]`}>
+    <footer className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-4 py-3 min-[551px]:px-[22px] min-[551px]:py-[15px]">
+      <Link to={href} className={`${REVIEW_LINK} mr-auto max-w-full [overflow-wrap:anywhere]`}>
         Manage review
       </Link>
-      {review ? (
-        <CopyReview
-          key={review.version}
-          review={review}
-          range={range}
-          variant="primary"
-          feedbackContainer={copyFeedback}
-        />
-      ) : null}
+      <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+        {action}
+        {review && (
+          <CopyReview
+            key={review.version}
+            review={review}
+            range={range}
+            variant="primary"
+            feedbackContainer={copyFeedback}
+          />
+        )}
+      </div>
       <p role="status" className="sr-only">
         {sawGeneration && review ? 'Work review ready.' : ''}
       </p>

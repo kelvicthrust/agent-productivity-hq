@@ -413,18 +413,27 @@ export function createWorkReviewService({
   function generate(
     raw: RawFilters,
     revision: boolean,
+    regenerateVersion?: number,
     selectedWorker = accountStatus && accountStatus() !== 'connected' ? undefined : worker,
     source: WorkReviewConnectionSource = 'legacy',
   ) {
     const { scope, key } = selection(raw);
     if (closed || !readSetupState(db).complete)
       throw new ApiError('invalid_input', 'Finish setup before generating a work review.');
-    if (active?.key === key) return state(scope, key);
+    if (regenerateVersion === undefined && active?.key === key) return state(scope, key);
     const evidence = collectWorkReviewEvidence(db, scope, now());
     const current = state(scope, key, undefined, evidence);
-    if (current.review && !current.changed) return current;
+    if (regenerateVersion !== undefined) {
+      if (!current.versions.includes(regenerateVersion))
+        throw new ApiError('invalid_input', 'Select an existing review version to regenerate.');
+      // A newer version satisfies a retry without another model run.
+      if (current.versions[0] !== regenerateVersion) return current;
+    } else if (current.review && !current.changed) {
+      return current;
+    }
     if (current.review && current.locked && !revision)
       throw new ApiError('invalid_input', 'Create a revision to update this saved review.');
+    if (active?.key === key) return current;
     if (active)
       throw new ApiError(
         'refresh_running',
@@ -454,8 +463,9 @@ export function createWorkReviewService({
     revision: boolean,
     provider: WorkReviewProvider = 'chatgpt',
     source: WorkReviewConnectionSource = 'legacy',
+    regenerateVersion?: number,
   ) {
-    if (!providers) return generate(raw, revision);
+    if (!providers) return generate(raw, revision, regenerateVersion);
     const port = providerPort(provider, source);
     const at = accountRevision;
     const connectionId = (await port?.read())?.connectionId;
@@ -464,6 +474,7 @@ export function createWorkReviewService({
     return generate(
       raw,
       revision,
+      regenerateVersion,
       port && connectionId ? port.worker(connectionId) : undefined,
       source,
     );

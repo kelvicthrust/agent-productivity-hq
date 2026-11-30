@@ -1,4 +1,8 @@
-import type { WorkReviewAccount, WorkReviewProvider } from './report-contracts.ts';
+import type {
+  WorkReviewAccount,
+  WorkReviewProvider,
+  WorkReviewVersion,
+} from './report-contracts.ts';
 
 export type ReviewConnection = NonNullable<WorkReviewAccount['providers']>[number];
 export type ReviewSelection = Pick<ReviewConnection, 'provider' | 'source'>;
@@ -38,14 +42,26 @@ export function reviewStartLabel(connections: readonly ReviewConnection[], check
   return 'Set up Work Review';
 }
 
-export function reviewGenerationLabel(
-  connection: ReviewConnection,
-  hasReport: boolean,
-  revision: boolean,
-) {
+export function reviewGenerationLabel(connection: ReviewConnection, hasReport: boolean) {
   const name = reviewProviderName(connection.provider);
-  if (!hasReport) return `Generate with ${name}`;
-  return revision ? `Revise with ${name}` : `Update with ${name}`;
+  return hasReport ? `Regenerate with ${name}` : `Generate with ${name}`;
+}
+
+export function reviewHighlights(review: WorkReviewVersion) {
+  const normalize = (text: string) =>
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/[.!?]+$/, '');
+  const seen = new Set([normalize(review.headline)]);
+  return review.bullets
+    .filter(({ text }) => {
+      const key = normalize(text);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 2);
 }
 
 export function reviewEmptyMessage(hasReport: boolean) {

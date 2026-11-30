@@ -178,12 +178,28 @@ test('Open full dashboard enters a fresh browser without the owner code @a11y @r
 
     await page.reload();
     await expect(page.getByRole('heading', { name: /^Overview:/ })).toBeVisible();
+    await page.route(`${origin}/api/work-review/account`, (route) =>
+      route.fulfill({
+        json: {
+          status: 'unavailable',
+          account: null,
+          message: null,
+          legacyGrant: true,
+          providers: [],
+        },
+      }),
+    );
     const summary = page.getByRole('button', { name: /Work Review.*Shipped the dashboard/ });
     await expect(summary).toBeVisible();
     await summary.click();
     const review = page.getByRole('dialog', { name: /Weekly work review/i });
     await expect(review.getByText('Shipped the dashboard improvements.')).toBeVisible();
     await expect(review.getByRole('button', { name: 'Copy update' })).toBeVisible();
+    await expect(review.getByRole('link', { name: 'Open Sources & repos' })).toBeVisible();
+    await expect(review.getByRole('button', { name: 'Retry account check' })).toBeEnabled();
+    await expect(
+      review.getByRole('button', { name: 'Disconnect old Work Review sign-in' }),
+    ).toHaveCount(0);
     await expect(review).toHaveCSS('opacity', '1');
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await review.getByRole('link', { name: 'Manage review' }).click();
@@ -193,7 +209,10 @@ test('Open full dashboard enters a fresh browser without the owner code @a11y @r
     await expect(page.getByText('Started the dashboard improvements.')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Open owner Work Review' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Unlock Agent HQ' })).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Work Review accounts' })).toBeVisible();
+    const accounts = page.getByRole('region', { name: 'Work Review accounts' });
+    await expect(
+      accounts.getByRole('button', { name: 'Disconnect old Work Review sign-in' }),
+    ).toBeVisible();
     await expect(page.getByRole('region', { name: 'Keep this week up to date' })).toBeVisible();
     await page.getByRole('link', { name: 'Sources & repos', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Sources & repos', exact: true })).toBeVisible();
@@ -283,17 +302,31 @@ test('generates the first review in Paseo using an existing Sources sign-in @a11
     await expect(page).toHaveURL(`${origin}/paseo/sources`);
     status = 'connected';
     await page.goBack();
-    const generate = activation.getByRole('button', { name: 'Generate with ChatGPT' });
     await expect(activation).toContainText('ChatGPT plan · Existing sign-in');
-    await generate.scrollIntoViewIfNeeded();
-    await expect(generate).toBeInViewport();
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+    const overview = `${origin}/paseo`;
+    await expect(page).toHaveURL(overview);
+    const card = page.getByRole('button', { name: /^Work Review/ });
+    await card.click();
+    const review = page.getByRole('dialog', { name: 'Weekly work review' });
+    const generate = review.getByRole('button', { name: 'Generate with ChatGPT' }).last();
+    const disclosure = review.getByRole('region', { name: /^Generate with ChatGPT/ });
+    await expect(
+      disclosure.getByRole('button', { name: 'Generate with ChatGPT' }),
+    ).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       390,
     );
+    await review.evaluate(async (element) => {
+      await Promise.allSettled(
+        element.getAnimations({ subtree: true }).map((animation) => animation.finished),
+      );
+    });
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-
-    await generate.click();
-    const disclosure = page.getByRole('dialog', { name: /^Generate with ChatGPT/ });
+    await review.screenshot({
+      path: test.info().outputPath('work-review-first-consent-phone.png'),
+      animations: 'disabled',
+    });
     await expect(disclosure).toContainText('selected session excerpts and pull request metadata');
     await expect(disclosure).toContainText(
       'global Codex instructions and the path of an empty working folder',
@@ -302,12 +335,13 @@ test('generates the first review in Paseo using an existing Sources sign-in @a11
     expect(generations).toEqual([]);
     await generate.click();
     await disclosure.getByRole('button', { name: 'Generate with ChatGPT' }).click();
-    await expect(activation).toContainText('The review will appear here when it’s ready.');
+    await expect(review).toContainText('The review will appear here when it’s ready.');
     expect(generations).toEqual([{ consent: true, provider: 'chatgpt', source: 'sources' }]);
     ready = true;
-    await expect(page.getByRole('heading', { name: saved.headline })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Copy update' })).toBeVisible();
-    await expect(page.getByText('Work Review ready.', { exact: true })).toBeAttached();
+    await expect(review.getByRole('heading', { name: saved.headline })).toBeVisible();
+    await expect(review.getByRole('button', { name: 'Copy update' })).toBeVisible();
+    await expect(page).toHaveURL(overview);
+    await review.getByRole('link', { name: 'Manage review' }).click();
     await expect(turnOn).toBeEnabled();
     expect(writes).toEqual([optIn, { enabled: false }]);
     await turnOn.click();

@@ -67,7 +67,7 @@ export function useGenerateWorkReview(filters: Filters) {
   const key = reviewKey(filters);
   return useMutation({
     mutationFn: (input: z.input<typeof GenerateWorkReview>) =>
-      apiSend('POST', `${PATH}/generate`, WorkReviewState, input, {
+      apiSend('POST', `${PATH}/generate`, WorkReviewState, GenerateWorkReview.parse(input), {
         query: overviewQuery(filters),
       }),
     onSuccess: async (state) => {

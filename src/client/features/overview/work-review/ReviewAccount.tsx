@@ -6,16 +6,24 @@ import {
   reviewProviderName,
 } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import { ApiRequestError } from '../../../lib/api';
-import { REVIEW_LINK } from './Preview';
 import { useDisconnectReviewAccount, useReviewAccount } from './data';
+
+export const REVIEW_LINK =
+  'inline-flex w-fit items-center gap-1.5 rounded-sm text-label font-semibold text-action underline underline-offset-2 max-[719px]:min-h-11';
 
 const TOUCH = 'max-[719px]:min-h-11';
 
-export function ReviewAccount({ result }: { result: ReturnType<typeof useReviewAccount> }) {
+export function ReviewAccount({
+  result,
+  readOnly = false,
+}: {
+  result: ReturnType<typeof useReviewAccount>;
+  readOnly?: boolean;
+}) {
   const disconnect = useDisconnectReviewAccount();
   const connections = result.isError ? [] : availableReviewConnections(result.data);
   const providers = result.data?.providers ?? [];
-  const legacy = !result.isError && result.data?.legacyGrant;
+  const legacy = !readOnly && !result.isError && result.data?.legacyGrant;
   const retryAccount =
     result.isError || (connections.length === 0 && reviewAccountUnavailable(result.data));
   const sourceMessage = providers.find((candidate) => candidate.source === 'sources')?.message;

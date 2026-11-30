@@ -77,7 +77,7 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 ## Connect Work Review
 
-Open **Delivery → Work Review**, choose the dates you want to cover and select
+Select the **Work Review** card in **Overview** or open **Delivery → Work Review**. Choose the dates you want to cover and select
 **Generate with ChatGPT**. HQ uses the eligible ChatGPT sign-in from **Sources & repos**.
 If a connection is needed, follow the Sources link in the review.
 The Claude plan connection reports usage and does not currently generate reviews.

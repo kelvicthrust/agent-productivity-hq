@@ -1,6 +1,7 @@
 import { Modal } from '@getpaseo/plugin/client/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { View } from 'react-native';
 import type { WorkReviewState } from '../shared/report-contracts.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
 import { filtersQuery } from '../shared/reporting-filters.ts';
@@ -123,9 +124,17 @@ export function useNativeReviewSettings() {
 
 export type NativeReviewSettingsState = ReturnType<typeof useNativeReviewSettings>;
 
-export function NativeReviewConnection({ settings }: { settings: NativeReviewSettingsState }) {
-  const { navigate } = useDashboard();
-  const { account, connections, disconnectBusy, disconnectMessage, disconnectProblem } = settings;
+export function NativeReviewAccountGuide({
+  account,
+  connections,
+  openSources,
+  actions,
+}: {
+  account: ReturnType<typeof useNativeReviewAccount>;
+  connections: readonly ReviewConnection[];
+  openSources(): void;
+  actions?: ReactNode;
+}) {
   const retryAccount =
     account.isError || (connections.length === 0 && reviewAccountUnavailable(account.data));
   const sourceMessage = account.data?.providers?.find(
@@ -163,17 +172,36 @@ export function NativeReviewConnection({ settings }: { settings: NativeReviewSet
             label={
               connections.length ? 'Manage accounts in Sources & repos' : 'Open Sources & repos'
             }
-            onPress={() => navigate('sources')}
+            onPress={openSources}
           />
         )}
-        {!account.isError && account.data?.legacyGrant && (
-          <NativeButton
-            label={disconnectBusy ? 'Disconnecting…' : 'Disconnect old Work Review sign-in'}
-            disabled={disconnectBusy}
-            onPress={settings.disconnect}
-          />
-        )}
+        {actions}
       </NativeActions>
+    </>
+  );
+}
+
+export function NativeReviewConnection({ settings }: { settings: NativeReviewSettingsState }) {
+  const { navigate } = useDashboard();
+  const { account, connections, disconnectBusy, disconnectMessage, disconnectProblem } = settings;
+
+  return (
+    <>
+      <NativeReviewAccountGuide
+        account={account}
+        connections={connections}
+        openSources={() => navigate('sources')}
+        actions={
+          !account.isError &&
+          account.data?.legacyGrant && (
+            <NativeButton
+              label={disconnectBusy ? 'Disconnecting…' : 'Disconnect old Work Review sign-in'}
+              disabled={disconnectBusy}
+              onPress={settings.disconnect}
+            />
+          )
+        }
+      />
       {disconnectMessage && <NativeText announce>{disconnectMessage}</NativeText>}
       <NativeProblem message={disconnectProblem} />
     </>
@@ -214,14 +242,7 @@ export function NativeReviewAutomation({ settings }: { settings: NativeReviewSet
         once every 6 hours. The review covers My PRs, all repos and both agent providers. This
         continues each week until you turn it off.
       </NativeText>
-      <NativeText announce>{status}</NativeText>
-      {enabled && (
-        <NativeButton
-          label="Turn off automatic refresh"
-          disabled={weeklyBusy}
-          onPress={() => settings.toggleAutomation(false)}
-        />
-      )}
+
       {enabled && currentSelection && (
         <NativeText tone="foregroundMuted">{reviewDataDisclosure(currentSelection)}</NativeText>
       )}
@@ -230,131 +251,195 @@ export function NativeReviewAutomation({ settings }: { settings: NativeReviewSet
           To use a different connection, turn off automatic refresh and then turn it on again.
         </NativeText>
       )}
-      {canEnable &&
-        (connections.length ? connections : [undefined]).map((connection) => (
-          <NativeRow key={connection?.provider ?? 'waiting'}>
-            <NativeText tone="foregroundMuted">
-              {connection
-                ? null
-                : 'HQ waits for an eligible Sources connection before sending data. '}
-              {reviewDataDisclosure(connection ?? waitingReviewConnection)}
-            </NativeText>
-            <NativeButton
-              label={
-                connections.length > 1 && connection
-                  ? `Turn on with ${reviewProviderName(connection.provider)}`
-                  : 'Turn on automatic refresh'
-              }
-              disabled={weeklyBusy || disconnectBusy}
-              onPress={() => settings.toggleAutomation(true, connection)}
-            />
-          </NativeRow>
-        ))}
-      {automation.isError && (
-        <NativeButton
-          label="Retry automatic refresh check"
-          onPress={() => void automation.refetch()}
-        />
-      )}
+      <View style={{ gap: 4 }}>
+        {canEnable &&
+          (connections.length ? connections : [undefined]).map((connection) => (
+            <NativeRow key={connection?.provider ?? 'waiting'}>
+              <NativeText tone="foregroundMuted">
+                {connection
+                  ? null
+                  : 'HQ waits for an eligible Sources connection before sending data. '}
+                {reviewDataDisclosure(connection ?? waitingReviewConnection)}
+              </NativeText>
+              <NativeButton
+                label={
+                  connections.length > 1 && connection
+                    ? `Turn on with ${reviewProviderName(connection.provider)}`
+                    : 'Turn on automatic refresh'
+                }
+                disabled={weeklyBusy || disconnectBusy}
+                onPress={() => settings.toggleAutomation(true, connection)}
+              />
+            </NativeRow>
+          ))}
+        {enabled && (
+          <NativeButton
+            label="Turn off automatic refresh"
+            disabled={weeklyBusy}
+            onPress={() => settings.toggleAutomation(false)}
+          />
+        )}
+        {automation.isError && (
+          <NativeButton
+            label="Retry automatic refresh check"
+            onPress={() => void automation.refetch()}
+          />
+        )}
+        <NativeText announce>{status}</NativeText>
+      </View>
       <NativeProblem message={settings.weeklyProblem} />
     </NativeCard>
   );
 }
 
+type PendingReview = {
+  connection: ReviewConnection;
+  regenerateVersion?: number;
+  revision: boolean;
+};
+
 export function NativeGenerateReview({
   state,
   connections,
   onRequest,
+  copyAction,
+  inlineConsent,
+  initialConnection,
 }: {
   state: WorkReviewState;
   connections: ReviewConnection[];
   onRequest(): Promise<unknown>;
+  copyAction?: ReactNode;
+  inlineConsent?: boolean;
+  initialConnection?: ReviewConnection;
 }) {
-  const { filters, request } = useDashboard();
+  const { filters, hostId, request } = useDashboard();
+  const client = useQueryClient();
   const colors = useColors();
   const layout = useDashboardLayout();
   const action = useNativeAction();
-  const [selected, setSelected] = useState<ReviewConnection>();
+  const displayedVersion = state.review?.version;
   const busy = action.busy || state.status === 'running';
-  const revision = state.locked && state.review !== null;
-  const canGenerate = state.review === null || state.changed || state.status === 'failed';
   const { start, end, repos, provider, author } = filtersQuery(filters);
-  const selectedConnection = connections.find(
-    (candidate) =>
-      candidate.provider === selected?.provider &&
-      candidate.source === selected.source &&
-      candidate.account === selected.account,
+
+  function confirmation(connection: ReviewConnection): PendingReview {
+    return {
+      connection,
+      ...(displayedVersion === undefined ? {} : { regenerateVersion: displayedVersion }),
+      revision: state.locked === true && displayedVersion !== undefined,
+    };
+  }
+
+  const [selected, setSelected] = useState<PendingReview | null>();
+  const choice =
+    selected === undefined && initialConnection && !busy && !state.empty
+      ? confirmation(initialConnection)
+      : selected;
+  const connectionAvailable =
+    choice &&
+    connections.some(
+      (candidate) =>
+        candidate.provider === choice.connection.provider &&
+        candidate.source === choice.connection.source &&
+        candidate.account === choice.connection.account,
+    );
+  const pending = connectionAvailable ? choice : undefined;
+  const showProviderActions = !busy && !state.empty && !(inlineConsent && pending);
+
+  function confirm(selection: PendingReview) {
+    void action.run(async () => {
+      setSelected(null);
+      try {
+        await request('workReviewGenerate', {
+          start,
+          end,
+          ...(repos ? { repos } : {}),
+          provider,
+          author,
+          generationProvider: selection.connection.provider,
+          source: selection.connection.source,
+          consent: true,
+          ...(selection.revision ? { revision: true } : {}),
+          ...(selection.regenerateVersion === undefined
+            ? {}
+            : {
+                regenerateVersion: selection.regenerateVersion,
+              }),
+        });
+      } catch (error) {
+        void client.invalidateQueries({ queryKey: nativeReviewAccountKey(hostId), exact: true });
+        throw error;
+      } finally {
+        await onRequest();
+      }
+    });
+  }
+
+  const consentLabel =
+    pending && reviewGenerationLabel(pending.connection, pending.regenerateVersion !== undefined);
+  const consentTitle = consentLabel && `${consentLabel} for ${formatRange(start, end)}?`;
+  const consent = pending && consentLabel && (
+    <>
+      <NativeText>
+        {reviewDataDisclosure(pending.connection)} HQ saves generated session notes, reviews and
+        evidence links on this machine.
+        {pending.regenerateVersion !== undefined &&
+          ' Regenerating saves a new version and keeps the previous review.'}
+      </NativeText>
+      <NativeActions trailing>
+        <NativeButton label="Cancel" onPress={() => setSelected(null)} />
+        <NativeButton
+          label={consentLabel}
+          disabled={busy || state.empty}
+          onPress={() => confirm(pending)}
+          primary
+        />
+      </NativeActions>
+    </>
   );
-  const label = (connection: ReviewConnection) =>
-    reviewGenerationLabel(connection, Boolean(state.review), revision);
+
   return (
     <>
-      {busy ? (
+      {(copyAction || (showProviderActions && connections.length > 0)) && (
+        <NativeActions trailing>
+          {showProviderActions &&
+            connections.map((connection) => (
+              <NativeButton
+                key={connection.provider}
+                label={reviewGenerationLabel(connection, displayedVersion !== undefined)}
+                onPress={() => setSelected(confirmation(connection))}
+                primary={displayedVersion === undefined}
+              />
+            ))}
+          {copyAction}
+        </NativeActions>
+      )}
+      {busy && (
         <NativeText announce>
           {state.review
             ? 'Generating the work review…'
             : 'The review will appear here when it’s ready.'}
         </NativeText>
-      ) : canGenerate && connections.length > 0 ? (
-        <NativeActions>
-          {connections.map((connection) => (
-            <NativeButton
-              key={connection.provider}
-              label={label(connection)}
-              onPress={() => setSelected(connection)}
-              primary
-            />
-          ))}
-        </NativeActions>
-      ) : null}
-      <NativeProblem message={action.problem} />
-      {selectedConnection && (
-        <Modal
-          open
-          onOpenChange={(open) => !open && setSelected(undefined)}
-          title={`${label(selectedConnection)} for ${formatRange(start, end)}?`}
-        >
-          <Modal.Content
-            style={{ backgroundColor: colors.surface1 }}
-            contentContainerStyle={{ gap: 12 }}
-          >
-            <NativeAppearance colors={colors} layout={layout}>
-              <NativeText>
-                {reviewDataDisclosure(selectedConnection)} HQ saves generated session notes, reviews
-                and evidence links on this machine.
-              </NativeText>
-              <NativeActions>
-                <NativeButton label="Cancel" onPress={() => setSelected(undefined)} />
-                <NativeButton
-                  label={label(selectedConnection)}
-                  disabled={busy}
-                  onPress={() =>
-                    void action.run(async () => {
-                      setSelected(undefined);
-                      try {
-                        await request('workReviewGenerate', {
-                          start,
-                          end,
-                          ...(repos ? { repos } : {}),
-                          provider,
-                          author,
-                          generationProvider: selectedConnection.provider,
-                          source: selectedConnection.source,
-                          consent: true,
-                          ...(revision ? { revision } : {}),
-                        });
-                      } finally {
-                        await onRequest();
-                      }
-                    })
-                  }
-                  primary
-                />
-              </NativeActions>
-            </NativeAppearance>
-          </Modal.Content>
-        </Modal>
       )}
+      <NativeProblem message={action.problem} />
+      {consentTitle &&
+        (inlineConsent ? (
+          <>
+            <NativeText heading>{consentTitle}</NativeText>
+            {consent}
+          </>
+        ) : (
+          <Modal open onOpenChange={(open) => !open && setSelected(null)} title={consentTitle}>
+            <Modal.Content
+              style={{ backgroundColor: colors.surface1 }}
+              contentContainerStyle={{ gap: 12 }}
+            >
+              <NativeAppearance colors={colors} layout={layout}>
+                {consent}
+              </NativeAppearance>
+            </Modal.Content>
+          </Modal>
+        ))}
     </>
   );
 }

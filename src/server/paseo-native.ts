@@ -214,13 +214,13 @@ const nativeRoutes = {
       WorkReviewAutomation,
     ),
   workReviewGenerate: (value: unknown) => {
-    const { consent, revision, generationProvider, source, ...query } = overview
+    const { consent, revision, regenerateVersion, generationProvider, source, ...query } = overview
       .extend(GenerateWorkReview.omit({ provider: true }).shape)
       .extend({ generationProvider: WorkReviewProvider.optional() })
       .parse(value);
     return post(
       withQuery('/api/work-review/generate', query),
-      { consent, revision, provider: generationProvider, source },
+      { consent, revision, regenerateVersion, provider: generationProvider, source },
       WorkReviewState,
     );
   },

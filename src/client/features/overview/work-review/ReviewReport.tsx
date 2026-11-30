@@ -1,6 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
+import { reviewHighlights } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import type { WorkReviewVersion } from '../../../../shared/contracts/work-review';
 import { formatStarted } from '../../../lib/format';
 import { EvidenceList } from './Evidence';
@@ -99,6 +100,7 @@ export function ReviewReport({
 }) {
   const heading = useId();
   const inDialog = presentation === 'dialog';
+  const highlights = reviewHighlights(review);
   const Headline = headingLevel === 3 ? 'h3' : 'h2';
   const SectionHeading = headingLevel === 3 ? 'h4' : 'h3';
   return (
@@ -122,9 +124,24 @@ export function ReviewReport({
           {review.headline}
         </Headline>
         <EvidenceList evidence={review.headlineEvidence} />
+        {highlights.length > 0 && (
+          <ul className="mt-3 list-disc space-y-3 ps-5 text-copy text-ink">
+            {highlights.map((bullet) => (
+              <li key={bullet.text}>
+                <SectionHeading className="text-label font-semibold text-ink-muted">
+                  {SECTIONS.find(([kind]) => kind === bullet.kind)?.[1]}
+                </SectionHeading>
+                <p>{bullet.text}</p>
+                <EvidenceList evidence={bullet.evidence} />
+              </li>
+            ))}
+          </ul>
+        )}
       </header>
       {SECTIONS.map(([kind, title]) => {
-        const bullets = review.bullets.filter((bullet) => bullet.kind === kind);
+        const bullets = review.bullets.filter(
+          (bullet) => bullet.kind === kind && !highlights.includes(bullet),
+        );
         if (bullets.length === 0) return null;
         return (
           <section key={kind} className={inDialog ? undefined : 'border-t border-border pt-3'}>
