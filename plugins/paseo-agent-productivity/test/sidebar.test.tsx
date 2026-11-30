@@ -68,10 +68,25 @@ vi.mock('@getpaseo/plugin/client/ui', () => ({
   ExternalLink: ({ href, children }: { href: string; children: ReactNode }) => (
     <a href={href}>{children}</a>
   ),
-  Icon: () => null,
+  Icon: ({ name, icon }: { name?: string; icon?: unknown }) => (
+    <span aria-hidden="true" data-icon={name ?? (icon ? 'custom' : undefined)} />
+  ),
+  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Modal: Object.assign(
-    ({ title, children }: { title: string; children: ReactNode }) => (
+    ({
+      title,
+      icon,
+      onOpenChange,
+      children,
+    }: {
+      title: string;
+      icon?: ReactNode;
+      onOpenChange: (open: boolean) => void;
+      children: ReactNode;
+    }) => (
       <div role="dialog" aria-label={title}>
+        {icon}
+        <button onClick={() => onOpenChange(false)}>Close</button>
         {children}
       </div>
     ),
@@ -1679,6 +1694,8 @@ it('retries a failed account check and removes only an existing legacy Work Revi
 });
 
 it('puts the full dashboard and About actions beside Refresh', async () => {
+  const openExternal = vi.fn().mockResolvedValue(undefined);
+  externalBrowser.open = openExternal;
   native.mockResolvedValueOnce(ok({ setupComplete: true, version: '9.8.7' }));
   renderLauncher(vi.fn());
   fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
@@ -1686,8 +1703,22 @@ it('puts the full dashboard and About actions beside Refresh', async () => {
   const launchButton = screen.getByRole('button', { name: 'Open full dashboard' });
   expect(refresh.nextElementSibling).toBe(launchButton);
   fireEvent.click(screen.getByRole('button', { name: 'About Agent Productivity HQ' }));
-  expect(screen.getByRole('dialog', { name: 'About Agent Productivity HQ' })).toBeTruthy();
-  expect(screen.getByText('App version')).toBeTruthy();
-  expect(screen.getByText('9.8.7')).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'Release notes' })).toBeTruthy();
+  const about = screen.getByRole('dialog', { name: 'About Agent Productivity HQ' });
+  expect(within(about).getByText('App version')).toBeTruthy();
+  expect(within(about).getByText('9.8.7')).toBeTruthy();
+  expect(about.querySelector('[data-icon="custom"]')).toBeTruthy();
+  const aboutLinks = within(about).getAllByRole('link');
+  expect(aboutLinks.map((link) => link.textContent)).toEqual([
+    'GitHub repository',
+    'Release notes',
+    'Setup and troubleshooting',
+    'kelvicthrust',
+  ]);
+  fireEvent.click(within(about).getByRole('link', { name: 'Release notes' }));
+  expect(openExternal).toHaveBeenCalledWith(
+    'https://github.com/kelvicthrust/agent-productivity-hq/releases',
+  );
+  expect(about.querySelectorAll('[data-icon="ExternalLink"]')).toHaveLength(3);
+  fireEvent.click(within(about).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog', { name: 'About Agent Productivity HQ' })).toBeNull();
 });

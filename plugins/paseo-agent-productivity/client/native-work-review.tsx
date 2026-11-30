@@ -1,7 +1,7 @@
-import { copyText, Icon, Modal } from '@getpaseo/plugin/client/ui';
+import { copyText, Icon, Modal, ScrollView } from '@getpaseo/plugin/client/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Pressable, Text, View, type ScrollView as NativeScrollView } from 'react-native';
 import type { WorkReviewEvidence, WorkReviewVersion } from '../shared/report-contracts.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
 import { filtersQuery, periodOf, type Filters } from '../shared/reporting-filters.ts';
@@ -36,6 +36,7 @@ import {
 import {
   NativeGenerateReview,
   NativeReviewAccountGuide,
+  NativeReviewActionRow,
   NativeReviewAutomation,
   NativeReviewConnection,
   nativeReviewAccountKey,
@@ -82,7 +83,10 @@ function useReview(version?: number) {
     refetchInterval: ({ state }) =>
       version === undefined && state.data?.status === 'running'
         ? 1_500
-        : followWeekly && automation.data?.enabled && state.data
+        : followWeekly &&
+            !automation.isError &&
+            automation.data?.enabled &&
+            state.data?.locked === false
           ? state.data.status === 'idle' && !state.data.review
             ? 15_000
             : 5 * 60_000
@@ -129,34 +133,6 @@ function EvidenceRow({ item, context }: { item: WorkReviewEvidence; context: Evi
         </NativeRow>
       )}
     </View>
-  );
-}
-
-function ReviewActionRow({
-  children,
-  buttons,
-  feedback,
-}: {
-  children: ReactNode;
-  buttons: ReactNode;
-  feedback: ReactNode;
-}) {
-  return (
-    <>
-      {buttons ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}>
-          <View style={{ flexBasis: 220, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-            {children}
-          </View>
-          <View style={{ marginStart: 'auto', maxWidth: '100%' }}>
-            <NativeActions trailing>{buttons}</NativeActions>
-          </View>
-        </View>
-      ) : (
-        children
-      )}
-      {feedback}
-    </>
   );
 }
 
@@ -227,9 +203,11 @@ function ReviewReport({
   );
 }
 
-function CopyReview({ review, range }: { review: WorkReviewVersion; range: string }) {
-  const [copy, setCopy] = useState<'ready' | 'done' | 'failed'>('ready');
-  const text = [
+type CopyOutcome = 'done' | 'failed';
+type CopyResult = { outcome: CopyOutcome; text: string };
+
+function copyReviewText(review: WorkReviewVersion, range: string) {
+  return [
     `Work Review · ${range}`,
     review.headline,
     ...sections.flatMap(([kind, title]) => {
@@ -239,30 +217,52 @@ function CopyReview({ review, range }: { review: WorkReviewVersion; range: strin
         : [];
     }),
   ].join('\n\n');
+}
+
+function CopyFeedback({ outcome, text }: CopyResult) {
+  return outcome === 'done' ? (
+    <NativeText announce>Copied to clipboard.</NativeText>
+  ) : (
+    <View style={{ gap: 4 }}>
+      <NativeText announce>
+        Clipboard access is unavailable. Select the update to copy it.
+      </NativeText>
+      <Text selectable style={{ color: colors.text }}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
+function CopyReview({
+  review,
+  range,
+  onFeedback,
+}: {
+  review: WorkReviewVersion;
+  range: string;
+  onFeedback?(result: CopyResult): void;
+}) {
+  const [outcome, setOutcome] = useState<CopyOutcome>();
+  const text = copyReviewText(review, range);
+  function reportOutcome(outcome: CopyOutcome) {
+    if (onFeedback) onFeedback({ outcome, text });
+    else setOutcome(outcome);
+  }
 
   async function copyUpdate() {
     try {
       await copyText(text);
-      setCopy('done');
+      reportOutcome('done');
     } catch {
-      setCopy('failed');
+      reportOutcome('failed');
     }
   }
 
   return (
     <View style={{ gap: 4 }}>
       <NativeButton label="Copy update" onPress={() => void copyUpdate()} />
-      {copy === 'done' && <NativeText announce>Copied to clipboard.</NativeText>}
-      {copy === 'failed' && (
-        <View style={{ gap: 4 }}>
-          <NativeText announce>
-            Clipboard access is unavailable. Select the update to copy it.
-          </NativeText>
-          <Text selectable style={{ color: colors.text }}>
-            {text}
-          </Text>
-        </View>
-      )}
+      {!onFeedback && outcome && <CopyFeedback outcome={outcome} text={text} />}
     </View>
   );
 }
@@ -275,6 +275,7 @@ function ReviewContent({
   showEmpty = true,
   showRunning = true,
   renderHeadline,
+  beforeReport,
 }: {
   result: ReturnType<typeof useReview>;
   context: EvidenceContext;
@@ -283,20 +284,32 @@ function ReviewContent({
   showEmpty?: boolean;
   showRunning?: boolean;
   renderHeadline?(headline: ReactNode): ReactNode;
+  beforeReport?: ReactNode;
 }) {
   const state = result.data;
   return (
     <>
-      {(!state || result.isError) && (
-        <ReportLoading
-          label="work review"
-          error={result.error}
-          retry={() => void result.refetch()}
+      {result.isError ? (
+        <View style={{ gap: 8 }}>
+          <NativeProblem
+            message={
+              state?.review
+                ? 'Couldn’t refresh the work review. Showing the last saved update.'
+                : 'Couldn’t load the work review.'
+            }
+          />
+          <NativeButton label="Try again" onPress={() => void result.refetch()} />
+        </View>
+      ) : !state ? (
+        <NativeText tone="foregroundMuted" announce>
+          Loading the work review…
+        </NativeText>
+      ) : latest && state.status === 'failed' ? (
+        <NativeProblem
+          message={state.message ?? 'The work review couldn’t be generated. Try again.'}
         />
-      )}
-      {latest && state?.status === 'failed' && (
-        <NativeProblem message={state.message ?? 'The work review couldn’t be generated.'} />
-      )}
+      ) : null}
+      {beforeReport}
       {state?.review ? (
         <ReviewReport
           key={state.review.version}
@@ -321,15 +334,16 @@ export function NativeWorkReviewPreview() {
 
 function ReviewPreviewScope() {
   const context = useDashboard();
-  const { filters, bootstrap, navigate } = context;
+  const { filters, bootstrap } = context;
   const result = useReview();
   const [open, setOpen] = useState(false);
-  const theme = useColors();
-  const layout = useDashboardLayout();
+  const opener = useRef<View>(null);
+  const { web } = useDashboardLayout();
   const state = result.data;
   const review = state?.review;
-  const readyToStart = state?.status === 'idle' && !review && !result.isError;
-  const account = useNativeReviewAccount((readyToStart && !state.empty) || open);
+  const noEvidence = state?.status === 'idle' && state.empty;
+  const readyToStart = state?.status === 'idle' && !review && !result.isError && !noEvidence;
+  const account = useNativeReviewAccount(readyToStart || open);
   const connections = account.isError ? [] : availableReviewConnections(account.data);
   const startLabel = reviewStartLabel(connections, account.isPending);
   const range = formatRange(filters.start, filters.end);
@@ -344,27 +358,29 @@ function ReviewPreviewScope() {
           : 'Work review';
   const summary =
     review?.headline ??
-    (result.isError || state?.status === 'failed'
-      ? 'The work review couldn’t be loaded or generated.'
-      : result.isPending
-        ? 'Loading the work review…'
-        : state?.status === 'running'
-          ? 'Generating the work review…'
-          : state?.empty
+    (state?.status === 'running'
+      ? 'Generating the work review…'
+      : result.isError || state?.status === 'failed'
+        ? 'The work review couldn’t be loaded or generated.'
+        : result.isPending
+          ? 'Loading the work review…'
+          : noEvidence
             ? 'No work evidence for this period.'
             : `${startLabel} · ${range}`);
   const highlights = review ? reviewHighlights(review) : [];
-  const copyAction = review && <CopyReview key={review.version} review={review} range={range} />;
-  const canManageInPlace = state && !result.isError && !state.empty;
 
   return (
     <>
       <Pressable
+        ref={opener}
         accessibilityRole="button"
         accessibilityLabel={['Work Review', summary, ...highlights.map(({ text }) => text)].join(
           ', ',
         )}
-        onPress={() => setOpen(true)}
+        onPress={() => {
+          if (web) opener.current?.focus();
+          setOpen(true);
+        }}
         style={({ pressed }) => ({
           ...cardShadow,
           backgroundColor: pressed ? colors['surface-sunken'] : colors.surface,
@@ -393,66 +409,206 @@ function ReviewPreviewScope() {
         <Icon name="ChevronRight" size={19} color={colors.action} />
       </Pressable>
       {open && (
-        <Modal title={title} open onOpenChange={setOpen}>
-          <Modal.Content
-            style={{ backgroundColor: theme.surface1 }}
-            contentContainerStyle={{ gap: 12 }}
-          >
-            <NativeAppearance colors={theme} layout={layout}>
-              <NativeText tone="foregroundMuted">{range}</NativeText>
-              {state?.status === 'idle' && state.empty && (
-                <NativeText announce tone="foregroundMuted">
-                  {reviewEmptyMessage(Boolean(review))}
-                </NativeText>
-              )}
-              <ReviewContent
-                result={result}
-                context={context}
-                showEmpty={!canManageInPlace && !state?.empty}
-                showRunning={!canManageInPlace}
-              />
-              {canManageInPlace && !review && (
-                <NativeText tone="foregroundMuted">
-                  PRs · {deliveryScope(filters)}
-                  {'\n'}Sessions · {usageScope(filters)}
-                </NativeText>
-              )}
-              {canManageInPlace && state.status !== 'running' && connections.length === 0 && (
-                <NativeReviewAccountGuide
-                  account={account}
-                  connections={connections}
-                  openSources={() => {
-                    setOpen(false);
-                    navigate('sources');
-                  }}
-                />
-              )}
-              <NativeButton
-                label="Manage review"
-                onPress={() => {
-                  setOpen(false);
-                  navigate('work-review');
-                }}
-              />
-              {canManageInPlace ? (
-                <NativeGenerateReview
-                  state={state}
-                  connections={connections}
-                  onRequest={() => result.refetch()}
-                  copyAction={copyAction}
-                  inlineConsent
-                  initialConnection={
-                    readyToStart && connections.length === 1 ? connections[0] : undefined
-                  }
-                />
-              ) : copyAction ? (
-                <NativeActions trailing>{copyAction}</NativeActions>
-              ) : null}
-            </NativeAppearance>
-          </Modal.Content>
-        </Modal>
+        <ReviewPreviewModal
+          result={result}
+          account={account}
+          context={context}
+          title={title}
+          range={range}
+          close={() => setOpen(false)}
+        />
       )}
     </>
+  );
+}
+
+function ReviewPreviewModal({
+  result,
+  account,
+  context,
+  title,
+  range,
+  close,
+}: {
+  result: ReturnType<typeof useReview>;
+  account: ReturnType<typeof useNativeReviewAccount>;
+  context: ReturnType<typeof useDashboard>;
+  title: string;
+  range: string;
+  close(): void;
+}) {
+  const theme = useColors();
+  const layout = useDashboardLayout();
+  const { filters, navigate } = context;
+  const state = result.data;
+  const review = state?.review;
+  const noEvidence = state?.status === 'idle' && state.empty;
+  const canGenerate = state && !result.isError && !noEvidence;
+  const connections = account.isError ? [] : availableReviewConnections(account.data);
+  const needsAccount = canGenerate && state.status !== 'running' && connections.length === 0;
+  const [copyFeedback, setCopyFeedback] = useState<CopyResult & { version: number }>();
+  const [sawGeneration, setSawGeneration] = useState(false);
+  if (!sawGeneration && !review && state?.status === 'running') setSawGeneration(true);
+
+  const copyAction = review && (
+    <CopyReview
+      key={review.version}
+      review={review}
+      range={range}
+      onFeedback={(result) => setCopyFeedback({ version: review.version, ...result })}
+    />
+  );
+
+  function renderModal(buttons: ReactNode, feedback?: ReactNode, consent?: ReactNode) {
+    return (
+      <>
+        <ReviewPreviewBody
+          consent={consent}
+          feedback={copyFeedback?.version === review?.version ? copyFeedback : undefined}
+        >
+          <NativeText tone="foregroundMuted">{range}</NativeText>
+          <ReviewContent
+            result={result}
+            context={context}
+            showEmpty={false}
+            showRunning={!canGenerate}
+            beforeReport={
+              <>
+                {noEvidence && (
+                  <NativeText announce tone="foregroundMuted">
+                    {reviewEmptyMessage(Boolean(review))}
+                  </NativeText>
+                )}
+                {!review && !result.isError && (
+                  <NativeText tone="foregroundMuted">
+                    PRs · {deliveryScope(filters)}
+                    {'\n'}Sessions · {usageScope(filters)}
+                  </NativeText>
+                )}
+                {needsAccount && (
+                  <NativeReviewAccountGuide
+                    account={account}
+                    connections={connections}
+                    openSources={() => {
+                      close();
+                      navigate('sources');
+                    }}
+                  />
+                )}
+              </>
+            }
+          />
+        </ReviewPreviewBody>
+        <View
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: theme.border,
+            flexShrink: 0,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            gap: 4,
+          }}
+        >
+          <View
+            style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}
+          >
+            <NativeButton
+              label="Manage review"
+              onPress={() => {
+                close();
+                navigate('work-review');
+              }}
+            />
+            {buttons && (
+              <View style={{ maxWidth: '100%', marginStart: 'auto' }}>
+                <NativeActions trailing>{buttons}</NativeActions>
+              </View>
+            )}
+          </View>
+          {feedback}
+          {sawGeneration && review && (
+            <NativeText announce style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>
+              Work review ready.
+            </NativeText>
+          )}
+        </View>
+      </>
+    );
+  }
+
+  return (
+    <Modal title={title} open onOpenChange={(open) => !open && close()}>
+      <Modal.Content
+        scrollable={false}
+        style={{ backgroundColor: theme.surface1 }}
+        contentContainerStyle={{ flex: 1, minHeight: 0, gap: 0, padding: 0 }}
+      >
+        <NativeAppearance colors={theme} layout={layout}>
+          {state ? (
+            <NativeGenerateReview
+              state={state}
+              connections={connections}
+              enabled={Boolean(canGenerate)}
+              onRequest={() => result.refetch()}
+              copyAction={copyAction}
+              renderActions={renderModal}
+              inlineConsent
+              initialConnection={
+                state.status === 'idle' && !review && connections.length === 1
+                  ? connections[0]
+                  : undefined
+              }
+            />
+          ) : (
+            renderModal(copyAction)
+          )}
+        </NativeAppearance>
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+function ReviewPreviewBody({
+  children,
+  consent,
+  feedback,
+}: {
+  children: ReactNode;
+  consent: ReactNode;
+  feedback?: CopyResult;
+}) {
+  const theme = useColors();
+  const scroll = useRef<NativeScrollView>(null);
+  const showConsent = Boolean(consent);
+  useEffect(() => {
+    if (showConsent || feedback) scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [showConsent, feedback]);
+
+  return (
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <ScrollView
+        ref={scroll}
+        style={{ flex: 1, minHeight: 0 }}
+        contentContainerStyle={{ gap: 12, padding: 16 }}
+      >
+        {consent && (
+          <View
+            style={{
+              gap: 8,
+              padding: 12,
+              borderWidth: 1,
+              borderRadius: 8,
+              borderColor: theme.border,
+              backgroundColor: theme.surface2,
+            }}
+          >
+            {consent}
+          </View>
+        )}
+        {feedback && <CopyFeedback {...feedback} />}
+        {children}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -478,8 +634,8 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
   const range = formatRange(filters.start, filters.end);
   const noEvidence = version === undefined && status === 'idle' && empty;
   const copyAction = review && <CopyReview key={review.version} review={review} range={range} />;
-  const generation =
-    version === undefined && !result.isError && !noEvidence ? result.data : undefined;
+  const latestState = version === undefined ? result.data : undefined;
+  const canGenerate = latestState && !result.isError && !noEvidence;
   const scope = (
     <NativeText tone="foregroundMuted">
       PRs · {deliveryScope(filters)}
@@ -493,9 +649,9 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
         {review ? (
           scope
         ) : (
-          <ReviewActionRow buttons={buttons} feedback={feedback}>
+          <NativeReviewActionRow buttons={buttons} feedback={feedback}>
             {scope}
-          </ReviewActionRow>
+          </NativeReviewActionRow>
         )}
         {firstReview && <NativeReviewConnection settings={settings} />}
         {noEvidence && (
@@ -516,11 +672,11 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
           timezone={bootstrap.timezone}
           latest={version === undefined}
           showEmpty={!firstReview}
-          showRunning={!generation}
+          showRunning={!canGenerate}
           renderHeadline={(headline) => (
-            <ReviewActionRow buttons={buttons} feedback={feedback}>
+            <NativeReviewActionRow buttons={buttons} feedback={feedback}>
               {headline}
-            </ReviewActionRow>
+            </NativeReviewActionRow>
           )}
         />
       </>
@@ -550,10 +706,11 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
             onChange={(value) => setVersion(value === 'latest' ? undefined : Number(value))}
           />
         )}
-        {generation ? (
+        {latestState ? (
           <NativeGenerateReview
-            state={generation}
+            state={latestState}
             connections={settings.connections}
+            enabled={Boolean(canGenerate)}
             onRequest={() => result.refetch()}
             copyAction={copyAction}
             renderActions={renderReview}
