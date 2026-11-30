@@ -176,6 +176,15 @@ test('Open full dashboard enters a fresh browser without the owner code @a11y @r
     await expect(page).toHaveURL(`${origin}/paseo/`);
     expect(await page.context().cookies()).toEqual([]);
 
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    const filters = page.getByRole('dialog', { name: 'Filters' });
+    await filters.getByRole('button', { name: 'Custom' }).click();
+    const custom = filters.getByRole('group', { name: 'Custom range' });
+    await expect(custom.getByLabel('From', { exact: true })).toHaveAttribute('type', 'date');
+    await expect(custom.getByLabel('To', { exact: true })).toHaveAttribute('type', 'date');
+    await filters.getByRole('button', { name: 'Cancel' }).click();
+    await filters.getByRole('button', { name: 'Show results' }).click();
+
     await page.reload();
     await expect(page.getByRole('heading', { name: /^Overview:/ })).toBeVisible();
     await page.route(`${origin}/api/work-review/account`, (route) =>
