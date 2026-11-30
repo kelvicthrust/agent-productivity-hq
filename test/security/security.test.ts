@@ -638,6 +638,7 @@ check('Child process injection', () => {
     'src/server/collectors/chatgpt/live.ts',
     'src/server/collectors/github/live.ts',
     'src/server/http/owner-browser.ts',
+    'src/server/integrations/workReviewCodex/process.ts',
   ]);
   for (const file of users) {
     const text = code(file);

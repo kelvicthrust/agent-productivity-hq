@@ -68,7 +68,11 @@ import { createWorkReviewAuth, type WorkReviewAuth } from './integrations/workRe
 import type { Keyring, NetFetch } from './collectors/github/ports.ts';
 import { createWorkReviewService, type WorkReviewService } from './services/work-review/service.ts';
 import { workReviewKeyring } from './services/work-review/keyring.ts';
-import { createWorkReviewWorker } from './services/work-review/worker.ts';
+import {
+  legacyReviewProvider,
+  sourcesReviewProvider,
+  type WorkReviewCodexPort,
+} from './services/work-review/providers.ts';
 import { createResetService } from './services/reset.ts';
 import { runRetention } from './services/retention.ts';
 import { delayUntilLocalTime, startScheduler, type Scheduler } from './services/scheduler.ts';
@@ -177,6 +181,7 @@ export interface ClaudeBoot {
 
 export interface BootDeps {
   workReview?: { keyring: Keyring; authNet: NetFetch; modelNet: NetFetch };
+  workReviewCodex?: WorkReviewCodexPort;
   /** The synthetic preview holds ownership while seeding, then hands it to boot. */
   directoryLease?: InstanceLease;
   /** Clock in epoch ms; default Date.now. The seeded preview and tests pass a fixed one. */
@@ -689,24 +694,33 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
             net: reviewPorts.authNet,
             storageId: config.dataDir,
             now,
+            onConnected: () => requestAutomaticReview(),
           })
         : undefined;
       const account = reviewAuth;
+      const nativeReview = deps.workReviewCodex;
+      const reviewProviders = [
+        ...(nativeReview
+          ? [
+              sourcesReviewProvider(
+                nativeReview,
+                () =>
+                  !closing &&
+                  !reset.running() &&
+                  readSetupState(dbForTasks).complete &&
+                  !readChatgptConnection(dbForTasks).disconnected,
+              ),
+            ]
+          : []),
+        ...(account && reviewPorts ? [legacyReviewProvider(account, reviewPorts.modelNet)] : []),
+      ];
       const review = createWorkReviewService({
         db,
         timezone,
         now,
         local: deps.local,
-        accountStatus: account ? () => account.status().status : undefined,
         onAutomationEnabled: () => requestAutomaticReview(),
-        worker:
-          account && reviewPorts
-            ? createWorkReviewWorker({
-                net: reviewPorts.modelNet,
-                accessToken: (signal) => account.accessToken(signal),
-                invalidateAccessToken: (token) => account.invalidateAccessToken(token),
-              })
-            : undefined,
+        providers: reviewProviders,
       });
       workReview = review;
       const reset = createResetService({
@@ -730,6 +744,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         },
         clearRuntime: async () => {
           await workReview?.cancel();
+          nativeReview?.invalidateStatus?.();
           await reviewAuth?.reset();
           await hq?.stop();
           hookStore.clear();
@@ -758,12 +773,18 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       };
       /** A ChatGPT sign-in finished here: read the account now. One that is going now is followed by one more. */
       requestChatgptRead = (): void => {
-        if (closing || reset.running() || paseoQuota) return;
-        const request = { trigger: 'manual', sources: ['chatgpt_account'] } as const;
-        if (activeRunner.start(request).started) return;
-        void activeRunner.idle().then(() => {
-          if (!closing && !reset.running()) activeRunner.start(request);
-        });
+        if (closing || reset.running()) return;
+        if (!paseoQuota) {
+          const request = { trigger: 'manual', sources: ['chatgpt_account'] } as const;
+          if (!activeRunner.start(request).started)
+            void activeRunner.idle().then(() => {
+              if (!closing && !reset.running()) activeRunner.start(request);
+            });
+        }
+        if (nativeReview) {
+          nativeReview.invalidateStatus?.();
+          requestAutomaticReview();
+        }
       };
       scheduler =
         deps.scheduler === false
@@ -800,7 +821,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
                         },
                       },
                     ]),
-                ...(account
+                ...(reviewProviders.length > 0
                   ? [
                       {
                         name: 'work_review',
@@ -818,13 +839,14 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         firstRun = () => {
           if (waitsForSetup()) return;
           if (deps.local && adapters.length > 0) activeRunner.start({ trigger: 'scheduler' });
-          if (account) requestAutomaticReview();
+          if (reviewProviders.length > 0) requestAutomaticReview();
         };
       }
 
       appDeps = {
         workReview,
         reviewAuth,
+        workReviewUsesSources: nativeReview !== undefined,
         db,
         logger,
         port: config.port,

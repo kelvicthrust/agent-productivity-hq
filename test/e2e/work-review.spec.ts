@@ -84,12 +84,25 @@ const EMPTY: WorkReviewState = {
   locked: true,
 };
 
-const CONNECTED: WorkReviewAccount = {
+const CHATGPT_CONNECTION = {
+  provider: 'chatgpt',
+  source: 'sources',
   status: 'connected',
   account: 'review@example.test',
   message: null,
+} as const;
+const CONNECTED: WorkReviewAccount = {
+  ...CHATGPT_CONNECTION,
+  providers: [CHATGPT_CONNECTION],
 };
-const DISCONNECTED: WorkReviewAccount = { status: 'disconnected', account: null, message: null };
+const DISCONNECTED: WorkReviewAccount = {
+  status: 'disconnected',
+  account: null,
+  message: null,
+  providers: [],
+};
+const WEEKLY_OPT_IN = { enabled: true, provider: 'chatgpt', source: 'sources' };
+const CHATGPT_CONSENT = { consent: true, provider: 'chatgpt', source: 'sources' };
 const AUTOMATION_PATH = `${ORIGIN}/api/work-review/automation`;
 
 type Generation = { body: unknown; scope: Record<string, string> };
@@ -98,7 +111,7 @@ async function mockReview(
   page: Page,
   read: (query: URLSearchParams) => WorkReviewState,
   generate: () => WorkReviewState,
-  account = () => CONNECTED,
+  account: () => WorkReviewAccount | Promise<WorkReviewAccount> = () => CONNECTED,
 ) {
   const generations: Generation[] = [];
   await page.route(`${ORIGIN}/api/work-review**`, async (route) => {
@@ -107,7 +120,7 @@ async function mockReview(
     if (request.method() === 'GET' && pathname === '/api/work-review') {
       await route.fulfill({ json: read(searchParams) });
     } else if (request.method() === 'GET' && pathname === '/api/work-review/account') {
-      await route.fulfill({ json: account() });
+      await route.fulfill({ json: await account() });
     } else if (request.method() === 'GET' && pathname === '/api/work-review/automation') {
       await route.fulfill({ json: { enabled: false } });
     } else if (request.method() === 'POST' && pathname === '/api/work-review/generate') {
@@ -134,6 +147,10 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   let enabled = false;
   let refuseRead = true;
   let refuseWrite = false;
+  let releaseRead!: () => void;
+  const followUpRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
   const writes: unknown[] = [];
   const generations = await mockReview(
     page,
@@ -144,6 +161,7 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   await page.route(AUTOMATION_PATH, async (route) => {
     const request = route.request();
     if (request.method() === 'GET') {
+      if (enabled) await followUpRead;
       await route.fulfill(refuseRead ? { status: 500, json: {} } : { json: { enabled } });
     } else {
       expect(request.method()).toBe('POST');
@@ -167,13 +185,7 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
   await expect(setting.getByRole('alert')).toContainText('Couldn’t read');
   refuseRead = false;
   await setting.getByRole('button', { name: 'Try again' }).click();
-  await expect(turnOn).toBeDisabled();
-  await expect(setting).toContainText('Connect ChatGPT');
-  expect(writes).toEqual([]);
-
-  account = CONNECTED;
-  await page.reload();
-  await acknowledgePlan(page);
+  await expect(setting.locator('p[role="status"]')).toHaveText('Off');
   await expect(
     page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 }),
   ).toBeVisible();
@@ -182,20 +194,33 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
     /selected session excerpts and pull request metadata/,
   );
   await expect(setting).toContainText('OpenAI');
-  await expect(setting).toContainText('allowance');
+  await expect(setting).toContainText('ChatGPT account signed into Codex at send time');
+  await expect(setting).toContainText(
+    'global Codex instructions and the path of an empty working folder',
+  );
   await expect(setting).toContainText('every 6 hours');
   await expect(setting).toContainText('continues each week until you turn it off');
   await expect(setting).toContainText('My PRs');
   await expect(setting).toContainText('all repos');
-  await expect(setting).toContainText('both providers');
+  await expect(setting).toContainText('both agent providers');
   await setting.screenshot({ path: test.info().outputPath('weekly-automation-off-desktop.png') });
   expect(writes).toEqual([]);
 
-  await turnOn.press('Enter');
-  await expect(turnOff).toBeEnabled();
-  expect(writes).toEqual([{ enabled: true }]);
+  try {
+    await turnOn.press('Enter');
+    await expect(turnOff).toBeEnabled();
+    await expect(setting.locator('p[role="status"]')).toHaveText(
+      'On. Waiting for a Work Review connection.',
+    );
+  } finally {
+    releaseRead();
+  }
+  expect(writes).toEqual([WEEKLY_OPT_IN]);
+
+  account = CONNECTED;
   await page.reload();
   await expect(turnOff).toBeEnabled();
+  await expect(setting.locator('p[role="status"]')).toHaveText('On');
   await page.setViewportSize({ width: 320, height: 700 });
   await setting.screenshot({ path: test.info().outputPath('weekly-automation-on-phone.png') });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
@@ -203,18 +228,22 @@ test('weekly automation needs separate consent and can be turned off @a11y @resp
 
   refuseWrite = true;
   await turnOff.click();
-  await expect(setting.getByRole('alert')).toContainText('Couldn’t turn off');
+  await expect(setting.getByRole('alert')).toContainText('Couldn’t confirm');
   await expect(turnOff).toBeEnabled();
 
   account = { ...DISCONNECTED, status: 'needs_consent' };
   await page.reload();
   await expect(turnOff).toBeEnabled();
-  await expect(setting).toContainText('Connect ChatGPT');
+  await expect(setting.locator('p[role="status"]')).toHaveText(
+    'On. Waiting for a Work Review connection.',
+  );
   refuseWrite = false;
-  await turnOff.click();
-  await expect(turnOn).toBeDisabled();
+  await turnOff.press('Enter');
+  await expect(setting.locator('p[role="status"]')).toHaveText('Off');
+  await expect(turnOn).toBeFocused();
+  await expect(turnOn).toBeEnabled();
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
-  expect(writes).toEqual([{ enabled: true }, { enabled: false }, { enabled: false }]);
+  expect(writes).toEqual([WEEKLY_OPT_IN, { enabled: false }, { enabled: false }]);
   expect(generations).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -250,7 +279,7 @@ test('the open default week shows an automatic update without polling other scop
     await settings;
   }
   await openDefaultWeek();
-  await expect(card).toHaveText(/Generate review/);
+  await expect(card).toHaveText(/Generate with ChatGPT/);
   saved = REVIEW;
   await page.clock.fastForward('05:10');
   await expect(card).toContainText(REVIEW.headline);
@@ -273,10 +302,10 @@ test('the open default week shows an automatic update without polling other scop
   expect(reads).toBe(initialReads);
 });
 
-test('Work Review offers sign-in again after a rejected grant', async ({ page }) => {
+test('Work Review directs the owner to Sources after a rejected grant', async ({ page }) => {
   await openWorld(page);
   let rejected = false;
-  const message = 'Sign in to Work Review again to use your ChatGPT plan.';
+  const message = 'Check the Codex sign-in in Sources & repos and try again.';
   await mockReview(
     page,
     () => (rejected ? { ...EMPTY, status: 'failed', message } : EMPTY),
@@ -294,29 +323,17 @@ test('Work Review offers sign-in again after a rejected grant', async ({ page })
         : CONNECTED,
   );
   await page.goto(`${ORIGIN}/work-review?start=2026-10-26&end=2026-11-01&author=all`);
-  await acknowledgePlan(page);
   const account = page.getByRole('region', { name: 'Generate a work review' });
-  await expect(account).toContainText('Using ChatGPT plan');
-  await page.getByRole('button', { name: 'Generate review' }).click();
+  await expect(account).toContainText('ChatGPT plan · review@example.test · Existing sign-in');
+  await page.getByRole('button', { name: 'Generate with ChatGPT' }).click();
   await page
-    .getByRole('dialog', { name: /^Generate review/ })
-    .getByRole('button', { name: 'Generate review' })
+    .getByRole('dialog', { name: /^Generate with ChatGPT/ })
+    .getByRole('button', { name: 'Generate with ChatGPT' })
     .click();
   await expect(page.getByRole('alert')).toHaveText(message);
-  await expect(account.getByRole('button', { name: 'Continue with ChatGPT' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Generate review' })).toHaveCount(0);
+  await expect(account.getByRole('link', { name: 'Open Sources & repos' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Generate with ChatGPT' })).toHaveCount(0);
 });
-
-async function acknowledgePlan(page: Page) {
-  const welcome = page.getByRole('dialog', { name: 'You’re using your ChatGPT plan' });
-  await expect(welcome).toBeVisible();
-  await expect(welcome.getByRole('link', { name: 'Manage usage' })).toHaveAttribute(
-    'href',
-    'https://chatgpt.com/settings/usage',
-  );
-  await welcome.getByRole('button', { name: 'Continue to Work Review' }).click();
-  await expect(welcome).toBeHidden();
-}
 
 test('keeps keyboard focus when a loading review resolves to an empty scope', async ({ page }) => {
   await openWorld(page);
@@ -324,10 +341,18 @@ test('keeps keyboard focus when a loading review resolves to an empty scope', as
   const wait = new Promise<void>((resolve) => {
     unblock = resolve;
   });
+  let releaseAccount!: () => void;
+  const accountRead = new Promise<void>((resolve) => {
+    releaseAccount = resolve;
+  });
   await mockReview(
     page,
     () => EMPTY,
     () => EMPTY,
+    async () => {
+      await accountRead;
+      return CONNECTED;
+    },
   );
   await page.route(
     (url) => url.pathname === '/api/work-review',
@@ -345,8 +370,13 @@ test('keeps keyboard focus when a loading review resolves to an empty scope', as
   unblock();
   await expect(preview).not.toContainText('Loading the work review');
   await page.keyboard.press('Escape');
-  await expect(card).toBeFocused();
-  await expect(card).toContainText('Generate review');
+  try {
+    await expect(card).toBeFocused();
+    await expect(card).toContainText('Checking Work Review accounts…');
+  } finally {
+    releaseAccount();
+  }
+  await expect(card).toContainText('Generate with ChatGPT');
   await card.press('Enter');
   await expect(page.getByRole('heading', { name: 'Generate a work review' })).toBeVisible();
 });
@@ -394,19 +424,20 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
 
   const preview = page.getByRole('region', { name: 'Work Review' });
   const card = preview.getByRole('button', { name: /^Work Review/ });
-  await expect(card).toHaveText(/Generate review/);
+  await expect(card).toHaveText(/Generate with ChatGPT/);
   await expect(customRange).toBeHidden();
   await card.click();
   await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
-  await acknowledgePlan(page);
   const generate = page
     .getByRole('region', { name: 'Generate a work review' })
-    .getByRole('button', { name: 'Generate review' });
-  const disclosure = page.getByRole('dialog', { name: /^Generate review/ });
+    .getByRole('button', { name: 'Generate with ChatGPT' });
+  const disclosure = page.getByRole('dialog', { name: /^Generate with ChatGPT/ });
   await generate.click();
   await expect(disclosure).toContainText('selected session excerpts and pull request metadata');
-  await expect(disclosure).toContainText('for cloud processing');
-  await expect(disclosure).toContainText('ChatGPT plan you connected separately');
+  await expect(disclosure).toContainText('ChatGPT account signed into Codex at send time');
+  await expect(disclosure).toContainText(
+    'global Codex instructions and the path of an empty working folder',
+  );
   await expect(disclosure).toContainText('reviews and evidence links on this machine');
   await expect(disclosure.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.keyboard.press('Escape');
@@ -415,11 +446,11 @@ test('Overview starts an empty review in Delivery and opens the saved review in 
   expect(generations).toHaveLength(0);
 
   await generate.click();
-  await disclosure.getByRole('button', { name: 'Generate review' }).click();
+  await disclosure.getByRole('button', { name: 'Generate with ChatGPT' }).click();
   await expect(page.getByRole('heading', { name: REVIEW.headline })).toBeVisible();
   expect(generations).toEqual([
     {
-      body: { consent: true },
+      body: CHATGPT_CONSENT,
       scope: { author: 'all', end: '2026-11-01', provider: 'codex', start: '2026-10-26' },
     },
   ]);
@@ -665,7 +696,6 @@ test('a failed historical revision keeps the original and version history stays 
   );
 
   await page.goto(`${ORIGIN}/work-review?start=2026-10-26&end=2026-11-01&author=all`);
-  await acknowledgePlan(page);
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await expect(page.getByText('New evidence is available for this closed period.')).toBeVisible();
   await page.getByRole('article').evaluate((report) => report.scrollIntoView({ block: 'start' }));
@@ -673,8 +703,8 @@ test('a failed historical revision keeps the original and version history stays 
     path: test.info().outputPath('work-review-phone.png'),
     animations: 'disabled',
   });
-  const revision = page.getByRole('button', { name: 'Create revision' });
-  const dialog = page.getByRole('dialog', { name: /^Create revision/ });
+  const revision = page.getByRole('button', { name: 'Revise with ChatGPT' });
+  const dialog = page.getByRole('dialog', { name: /^Revise with ChatGPT/ });
   await revision.click();
   await expect(dialog).toBeVisible();
   await dialog.evaluate(async (element) => {
@@ -683,107 +713,164 @@ test('a failed historical revision keeps the original and version history stays 
     );
   });
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  await dialog.getByRole('button', { name: 'Create revision' }).click();
+  await dialog.getByRole('button', { name: 'Revise with ChatGPT' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Codex timed out.' })).toBeVisible();
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await revision.click();
-  await dialog.getByRole('button', { name: 'Create revision' }).click();
+  await dialog.getByRole('button', { name: 'Revise with ChatGPT' }).click();
   await expect(page.getByRole('article', { name: second.headline })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Still open' })).toHaveCount(0);
   await page.getByLabel('Review version').selectOption('1');
   await expect(page.getByRole('article', { name: REVIEW.headline })).toBeVisible();
   await expect(revision).toHaveCount(0);
   expect(generations.map(({ body }) => body)).toEqual([
-    { consent: true, revision: true },
-    { consent: true, revision: true },
+    { ...CHATGPT_CONSENT, revision: true },
+    { ...CHATGPT_CONSENT, revision: true },
   ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
-test('ChatGPT connection gates generation and preserves previously saved reviews', async ({
+test('returning from Sources offers newly eligible providers and preserves saved reviews', async ({
   page,
 }) => {
   await openWorld(page);
+  let account: WorkReviewAccount = {
+    ...DISCONNECTED,
+    status: 'unavailable',
+    providers: [
+      {
+        ...CHATGPT_CONNECTION,
+        status: 'unavailable',
+        account: null,
+        message: 'Could not check the Codex sign-in.',
+      },
+    ],
+  };
   const generations = await mockReview(
     page,
     () => ({ ...EMPTY, review: REVIEW, versions: [1], changed: true }),
     () => EMPTY,
+    () => account,
   );
-  let account: WorkReviewAccount = {
-    status: 'unavailable',
-    account: null,
-    message: 'Sign-in is unavailable in this installation.',
-  };
-  let automatic = false;
-  await page.route(AUTOMATION_PATH, (route) => {
-    if (route.request().method() === 'POST') {
-      automatic = (route.request().postDataJSON() as { enabled: boolean }).enabled;
-    }
-    return route.fulfill({ json: { enabled: automatic } });
-  });
-  const authUrl = 'https://auth.openai.com/api/accounts/authorize?state=example';
-  let requestedUrl = 'https://auth.openai.com/api/accounts/oauth/token?state=example';
-  await page.route(`${ORIGIN}/api/work-review/account`, (route) =>
-    route.fulfill({ json: account }),
-  );
-  const connections: unknown[] = [];
-  await page.route(`${ORIGIN}/api/work-review/account/connect`, async (route) => {
-    connections.push(route.request().postDataJSON());
-    expect(route.request().method()).toBe('POST');
-    account = { ...DISCONNECTED, status: 'pending' };
-    await route.fulfill({ json: { url: requestedUrl } });
-  });
-  await page.route(`${ORIGIN}/api/work-review/account/disconnect`, async (route) => {
-    expect(route.request().method()).toBe('POST');
-    account = { ...DISCONNECTED, account: CONNECTED.account };
-    automatic = false;
-    await route.fulfill({ json: account });
-  });
-  const connect = page.getByRole('button', { name: 'Continue with ChatGPT' });
   const review = page.getByRole('article', { name: REVIEW.headline });
-  const generate = page.getByRole('button', { name: 'Create revision' });
-  const signIn = page.getByRole('link', { name: 'Open ChatGPT sign-in' });
-  await page.goto(`${ORIGIN}/work-review`);
-  await expect(page.getByText('Sign-in is unavailable in this installation.')).toBeVisible();
+  await page.goto(`${ORIGIN}/delivery?section=work-review`);
   await expect(review).toBeVisible();
-  await expect(connect).toHaveCount(0);
-  await expect(generate).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Revise with ChatGPT' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue with ChatGPT' })).toHaveCount(0);
 
+  await expect(page.getByText('Could not check the Codex sign-in.')).toBeVisible();
   account = DISCONNECTED;
-  await page.reload();
-  await expect(connect).toHaveAccessibleDescription(
-    'Finish sign-in in a browser on the Mac running HQ.',
-  );
-  await connect.click();
-  await expect(
-    page
-      .getByRole('alert', { name: '', exact: true })
-      .filter({ hasText: 'couldn’t use the returned sign-in URL' }),
-  ).toBeVisible();
-  await expect(signIn).toHaveCount(0);
-  await page.getByRole('button', { name: 'Cancel sign-in' }).click();
-
-  requestedUrl = authUrl;
-  await connect.click();
-  await expect(signIn).toHaveAttribute('href', authUrl);
-  await expect(generate).toHaveCount(0);
+  const retry = page.getByRole('button', { name: 'Retry account check' });
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await page.getByRole('link', { name: 'Open Sources & repos' }).click();
+  await expect(page).toHaveURL(`${ORIGIN}/sources`);
   account = CONNECTED;
-  await acknowledgePlan(page);
-  await expect(page.getByText('Using ChatGPT plan · review@example.test')).toBeVisible();
-  await expect(generate).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Revise with ChatGPT' })).toBeVisible();
+  await expect(
+    page.getByText('ChatGPT plan · review@example.test · Existing sign-in'),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: /Disconnect/ })).toHaveCount(0);
+
+  const claude = {
+    ...CHATGPT_CONNECTION,
+    provider: 'claude',
+    account: 'claude@example.test',
+  } as const;
+  account = { ...CONNECTED, providers: [CHATGPT_CONNECTION, claude] };
   await page.reload();
-  await expect(generate).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'You’re using your ChatGPT plan' })).toHaveCount(0);
-  const turnOn = page.getByRole('button', { name: 'Turn on automatic refresh' });
-  await turnOn.click();
-  await expect(page.getByRole('button', { name: 'Turn off automatic refresh' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Disconnect ChatGPT' }).click();
-  await expect(turnOn).toBeDisabled();
-  await expect(generate).toHaveCount(0);
-  await expect(review).toBeVisible();
-  await page.getByRole('button', { name: 'Use a different ChatGPT account' }).click();
-  await expect(signIn).toBeVisible();
-  expect(connections).toEqual([{}, {}, { newProfile: true }]);
-  expect(generations).toHaveLength(0);
+  await expect(
+    page.getByText('Claude plan · claude@example.test · Existing sign-in'),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Revise with ChatGPT' })).toBeVisible();
+  await page.getByRole('button', { name: 'Revise with Claude' }).click();
+  const consent = page.getByRole('dialog', { name: /^Revise with Claude/ });
+  await expect(consent).toContainText('Anthropic using your Claude plan allowance');
+  await expect(consent).not.toContainText('global Codex instructions');
+  await consent.getByRole('button', { name: 'Revise with Claude' }).click();
+  await expect
+    .poll(() => generations.map(({ body }) => body))
+    .toEqual([{ consent: true, revision: true, provider: 'claude', source: 'sources' }]);
 });
+
+test('an existing legacy connection uses its own disclosure and can be removed', async ({
+  page,
+}) => {
+  await openWorld(page);
+  let account: WorkReviewAccount = {
+    ...CONNECTED,
+    legacyGrant: true,
+    providers: [{ ...CHATGPT_CONNECTION, source: 'legacy' }],
+  };
+  const generations = await mockReview(
+    page,
+    () => EMPTY,
+    () => EMPTY,
+    () => account,
+  );
+  const revocationMessage = 'Work Review signed out locally. ChatGPT did not confirm revocation.';
+  await page.route(`${ORIGIN}/api/work-review/account/disconnect`, async (route) => {
+    account = CONNECTED;
+    await route.fulfill({ json: { ...CONNECTED, message: revocationMessage } });
+  });
+  await page.goto(`${ORIGIN}/delivery?section=work-review`);
+  const start = page.getByRole('button', { name: 'Generate with ChatGPT' });
+  const consent = page.getByRole('dialog', { name: /^Generate with ChatGPT/ });
+  await start.click();
+  await expect(consent).toContainText('using your connected ChatGPT plan allowance');
+  await expect(consent).not.toContainText('global Codex instructions');
+  await consent.getByRole('button', { name: 'Generate with ChatGPT' }).click();
+  await expect
+    .poll(() => generations.map(({ body }) => body))
+    .toEqual([{ consent: true, provider: 'chatgpt', source: 'legacy' }]);
+  await page.getByRole('button', { name: 'Disconnect old Work Review sign-in' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Disconnect old Work Review sign-in' }),
+  ).toHaveCount(0);
+  await expect(page.getByText(revocationMessage)).toBeVisible();
+  await start.click();
+  await expect(consent).toContainText('global Codex instructions');
+});
+
+for (const review of [null, REVIEW]) {
+  test(`reports a scope without work evidence ${review ? 'with' : 'without'} a prior saved review`, async ({
+    page,
+  }) => {
+    await openWorld(page);
+    let empty = false;
+    const reviewState = () => ({
+      ...EMPTY,
+      review,
+      versions: review ? [review.version] : [],
+      changed: Boolean(review),
+      empty,
+    });
+    await mockReview(page, reviewState, () => {
+      empty = true;
+      return reviewState();
+    });
+    await page.goto(`${ORIGIN}/delivery?section=work-review`);
+    const label = review ? 'Revise with ChatGPT' : 'Generate with ChatGPT';
+    const start = page.getByRole('button', { name: label });
+    await start.click();
+    await page
+      .getByRole('dialog', { name: new RegExp(`^${label}`) })
+      .getByRole('button', {
+        name: label,
+      })
+      .click();
+    await expect(
+      page.getByText(
+        review
+          ? 'There’s no usable work evidence for an update. Showing your last saved review.'
+          : 'There’s no work evidence for this period.',
+      ),
+    ).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await expect(page.getByText(/New evidence is available/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Copy update' })).toHaveCount(review ? 1 : 0);
+    if (review) await expect(page.getByRole('article', { name: review.headline })).toBeVisible();
+  });
+}

@@ -45,11 +45,12 @@ describe('Claude plan usage and ChatGPT: what the code may not do', () => {
     ).toEqual([]);
   });
 
-  it('starts a program from one ChatGPT file only, and the Claude hook starts one only to run the owner’s own status line', () => {
+  it('limits program launches to the account, review and Claude status-line adapters', () => {
     const spawns = where(/\bspawn\(/);
     expect(spawns).toEqual([
       'src/server/collectors/chatgpt/live.ts',
       'src/server/integrations/claudeCapture/assets/claude-statusline.mjs',
+      'src/server/integrations/workReviewCodex/process.ts',
     ]);
   });
 

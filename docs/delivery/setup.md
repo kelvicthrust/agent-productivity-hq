@@ -77,25 +77,24 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 ## Connect Work Review
 
-After setup, open **Delivery → Work Review → Continue with ChatGPT**. Complete
-sign-in in a browser on the Mac running HQ. The first sign-in registers this installation
-with OpenAI and keeps its connection in macOS Keychain. You can disconnect or choose a
-different account from Work Review.
+Open **Delivery → Work Review**, choose the dates you want to cover and select
+**Generate with ChatGPT**. HQ uses the eligible ChatGPT sign-in from **Sources & repos**.
+If a connection is needed, follow the Sources link in the review.
+The Claude plan connection reports usage and does not currently generate reviews.
 
-In Paseo, use the Work Review card on **HQ** or **Overview** to read and copy saved reports.
-An empty card or **Manage review** opens **Delivery → Work Review**. Connect ChatGPT, generate a report,
-configure automatic refresh, and browse saved versions on that page in the native plugin
-or the browser dashboard opened from Paseo.
+Confirm the evidence and allowance on the page. When the Mac’s Codex writes the review,
+OpenAI receives the selected evidence, your global Codex instructions and the path of
+an empty working folder. HQ runs Codex with tools disabled. The provider-written
+review appears on the same page with its evidence links. You can read it again from
+**Overview** or **HQ** without using more allowance. Saved versions remain available
+if a later generation fails.
 
-After HQ confirms the connection, choose **Generate review** in the same panel. Confirm
-the selected date range and what HQ sends to OpenAI. The saved review appears on that page.
-Opening a saved review uses no plan allowance. If GPT-6 Luna is unavailable to the
-connected account, HQ shows the reason and keeps your last successful review.
-
-Under **Keep this week up to date**, choose **Turn on automatic refresh** to allow recurring
-use of your ChatGPT plan. HQ checks for an eligible update immediately and continues to check
-while it runs. Turn it off in the same section to stop background generation.
-Disconnecting Work Review also turns it off.
+Under **Keep this week up to date**, enable automatic refresh to authorize future
+reviews of the current week for My PRs across all repositories and both agent
+sources. HQ checks as soon as the connection and preference are ready. While HQ
+runs, it can regenerate when evidence changes, at most once every six hours. You
+can turn it off in the same section. Both the native Paseo plugin and its browser
+dashboard offer these actions.
 
 ## Open Agent HQ from Paseo Desktop
 

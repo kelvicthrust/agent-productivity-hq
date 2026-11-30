@@ -85,9 +85,9 @@ In the browser, open **About Agent Productivity HQ** from the app bar to check y
 
 ### Generate a work update
 
-In **Overview**, choose your date range and select the **Work Review** card to read the full update. Use **Manage review** to open the same period in **Delivery → Work Review**. Connect ChatGPT, generate an update, or turn on automatic weekly refresh there. The same controls are available in both Paseo dashboards, and the card is also on **HQ**. [Work Review setup](docs/delivery/setup.md#connect-work-review)
+In **Overview**, choose your date range and select the **Work Review** card to read the full update. Use **Manage review** to open the same period in **Delivery → Work Review**. Generate an update with your existing ChatGPT connection, or turn on automatic weekly refresh there. The same controls are available in both Paseo dashboards, and the card is also on **HQ**. [Work Review setup](docs/delivery/setup.md#connect-work-review)
 
-Choose **Generate update** and confirm to send selected session excerpts and PR metadata to OpenAI. Check the evidence on a bullet, or use **Copy update** for a team update. Opening saved reviews uses no model allowance. If new evidence arrives after a period closes, **Create revision** saves a new version.
+Choose **Generate with ChatGPT** and review what will be sent. When HQ uses the Mac’s signed-in Codex, OpenAI receives selected session excerpts and PR metadata along with your global Codex instructions and the path of an empty working folder. Check the evidence on a bullet, or use **Copy update** for a team update. Opening saved reviews uses no model allowance. If new evidence arrives after a period closes, **Revise with ChatGPT** saves a new version.
 
 To refresh the current week automatically, turn on **Keep this week up to date** in **Delivery → Work Review**. This stays on across weeks until you turn it off or disconnect Work Review. While HQ runs, it can send changed evidence to OpenAI using your ChatGPT allowance at most once every six hours. This covers **My PRs**, all repositories, and both agent providers.
 

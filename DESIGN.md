@@ -19,9 +19,9 @@ This is the experience brief and artifact index for the MVP defined in [PRODUCT.
   **Manage review** selects **Work Review** within Delivery. Delivery opens on **Merged PRs**
   by default. Show a Work Review shortcut beneath Delivery in the desktop sidebar and offer
   both sections within Delivery at every width.
-  A scope without a saved review leads with its date range, ChatGPT connection, and
-  **Generate review** in one panel. The browser’s first-use plan notice returns focus to
-  that action. Generation progress stays in the panel until the saved review appears.
+  A scope without a saved review leads with its date range and generation action in one panel.
+  Name the connected provider on the button. Offer a choice when two providers qualify, and a
+  **Sources & repos** link when a connection is needed. Generation progress stays in the panel until the saved review appears.
   Manual generation asks for confirmation before sending data to OpenAI. In the management
   section, a separate **Keep this week up to date** setting explains the scope, cadence and
   ChatGPT allowance before the owner enables recurring generation. Keep a saved review readable

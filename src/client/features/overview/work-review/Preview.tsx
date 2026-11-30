@@ -2,6 +2,10 @@ import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
+import {
+  availableReviewConnections,
+  reviewStartLabel,
+} from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import type { WorkReviewState } from '../../../../shared/contracts/work-review';
 import { formatRange } from '../../../../shared/domain/periods';
 import { deliveryScopeLabel, usageScopeLabel } from '../../../../shared/domain/scope';
@@ -88,11 +92,11 @@ function PreviewContent({
   const review = state?.review;
   const range = formatRange(filters.start, filters.end);
   const readyToStart = state?.status === 'idle' && !review && !result.isError && !open;
-  const account = useReviewAccount(false, readyToStart);
-  const startLabel =
-    account.data?.status === 'connected' && !account.isError
-      ? 'Generate review'
-      : 'Set up Work Review';
+  const account = useReviewAccount(readyToStart && !state?.empty);
+  const startLabel = reviewStartLabel(
+    account.isError ? [] : availableReviewConnections(account.data),
+    account.isPending,
+  );
   const title = PERIOD_TITLE[period] ?? 'Work review';
   const summary =
     review?.headline ??
@@ -102,7 +106,9 @@ function PreviewContent({
         ? 'The work review couldn’t be loaded or generated.'
         : result.isPending
           ? 'Loading the work review…'
-          : `${startLabel} · ${range}`);
+          : state?.empty
+            ? 'No work evidence for this period.'
+            : `${startLabel} · ${range}`);
 
   return (
     <>

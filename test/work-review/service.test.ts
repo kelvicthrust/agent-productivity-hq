@@ -140,7 +140,7 @@ describe('automatic current-week review', () => {
     db.close();
   });
 
-  it('locally replaces the report when its last evidence is removed', async () => {
+  it('keeps the saved report and uses no allowance when its last evidence is removed', async () => {
     const { db, service, worker, add, advance } = fixture();
     add(2, 'me', NOW);
     await service.setAutomation(true);
@@ -150,8 +150,9 @@ describe('automatic current-week review', () => {
     advance(6 * HOUR);
     await service.tick();
     expect(service.read({})).toMatchObject({
-      versions: [2, 1],
-      review: { headlineEvidence: [], bullets: [] },
+      versions: [1],
+      review: original,
+      empty: true,
     });
     expect(service.read({}, 1).review).toEqual(original);
     expect(worker.summarize).toHaveBeenCalledOnce();
@@ -296,6 +297,32 @@ describe('automatic current-week review', () => {
       db.close();
     }
   });
+});
+
+it('uses the provider to write a team-only review and skips an empty scope', async () => {
+  const { db, service, add, worker } = fixture();
+  try {
+    expect(service.generate({}, false)).toMatchObject({
+      status: 'idle',
+      empty: true,
+      review: null,
+    });
+    await service.idle();
+    expect(worker.summarize).not.toHaveBeenCalled();
+    expect(service.read({}).versions).toEqual([]);
+
+    add(2, 'teammate', NOW);
+    expect(service.generate({ author: 'all' }, false).status).toBe('running');
+    await service.idle();
+    expect(worker.summarize).toHaveBeenCalledOnce();
+    expect(worker.summarize.mock.calls[0]?.[0].items).toMatchObject([
+      { kind: 'team', text: 'Repair 2' },
+    ]);
+    expect(service.read({ author: 'all' }).review?.headline).toBe('A repair merged.');
+  } finally {
+    await service.close();
+    db.close();
+  }
 });
 
 describe('manual review cache', () => {

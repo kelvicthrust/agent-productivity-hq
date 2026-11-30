@@ -82,6 +82,39 @@ it('uses the same setup route and write guard inputs as the web dashboard', asyn
   expect(finish).toHaveBeenCalledExactlyOnceWith('127.0.0.1:4317', '1', {});
 });
 
+it('keeps the evidence filter distinct from the authorized Work Review provider', async () => {
+  const requested = vi.fn();
+  const app = new Hono<HttpEnv>();
+  app.post('/api/work-review/generate', async (c) => {
+    requested(c.req.query(), await c.req.json());
+    return c.json({
+      status: 'idle',
+      message: null,
+      review: null,
+      versions: [],
+      changed: false,
+      locked: false,
+      empty: true,
+    });
+  });
+  const call = createPaseoNative({ server: { app }, config });
+  await expect(
+    call({
+      operation: 'workReviewGenerate',
+      parameters: {
+        provider: 'claude',
+        generationProvider: 'chatgpt',
+        source: 'sources',
+        consent: true,
+      },
+    }),
+  ).resolves.toMatchObject({ ok: true, data: { empty: true } });
+  expect(requested).toHaveBeenCalledExactlyOnceWith(
+    { provider: 'claude' },
+    { provider: 'chatgpt', source: 'sources', consent: true },
+  );
+});
+
 it('does not dispatch an unregistered operation or accept a route as an argument', async () => {
   const reset = vi.fn();
   const app = new Hono<HttpEnv>();

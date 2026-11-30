@@ -6,6 +6,11 @@ import type { WorkReviewEvidence, WorkReviewVersion } from '../shared/report-con
 import { formatRange } from '../shared/reporting-dates.ts';
 import { filtersQuery, periodOf, type Filters } from '../shared/reporting-filters.ts';
 import { colors } from '../shared/reporting-palette.ts';
+import {
+  availableReviewConnections,
+  reviewEmptyMessage,
+  reviewStartLabel,
+} from '../shared/work-review-provider.ts';
 import type { NativeRequest } from './native-api.ts';
 import { PullRequestTitle } from './native-delivery.tsx';
 import {
@@ -269,11 +274,11 @@ export function NativeWorkReviewPreview() {
   const layout = useDashboardLayout();
   const review = result.data?.review;
   const readyToStart = result.data?.status === 'idle' && !review && !result.isError;
-  const account = useNativeReviewAccount(readyToStart);
-  const startLabel =
-    account.data?.status === 'connected' && !account.isError
-      ? 'Generate review'
-      : 'Set up Work Review';
+  const account = useNativeReviewAccount(readyToStart && !result.data?.empty);
+  const startLabel = reviewStartLabel(
+    account.isError ? [] : availableReviewConnections(account.data),
+    account.isPending,
+  );
   const range = formatRange(filters.start, filters.end);
   const period = periodOf(filters, bootstrap);
   const title =
@@ -292,7 +297,9 @@ export function NativeWorkReviewPreview() {
         ? 'Loading the work review…'
         : result.data?.status === 'running'
           ? 'Generating the work review…'
-          : `${startLabel} · ${range}`);
+          : result.data?.empty
+            ? 'No work evidence for this period.'
+            : `${startLabel} · ${range}`);
   return (
     <>
       <Pressable
@@ -364,12 +371,13 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
   const { filters, bootstrap } = context;
   const [version, setVersion] = useState<number>();
   const result = useReview(version);
-  const { review, versions = [], changed, status, locked } = result.data ?? {};
+  const { review, versions = [], changed, status, locked, empty } = result.data ?? {};
   const options = versions.length ? versions : version === undefined ? [] : [version];
   const firstReview = version === undefined && !review;
   const range = formatRange(filters.start, filters.end);
+  const noEvidence = version === undefined && status === 'idle' && empty;
   const generation =
-    version === undefined && !result.isError && settings.connected ? result.data : undefined;
+    version === undefined && !result.isError && !noEvidence ? result.data : undefined;
   return (
     <>
       <NativeCard title={firstReview ? 'Generate a work review' : 'Work Review'}>
@@ -398,21 +406,20 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
           />
         )}
         {review && <CopyReview key={review.version} review={review} range={range} />}
-        {firstReview &&
-          (settings.connected ? (
-            <NativeText announce tone="foregroundMuted">
-              You’re using your ChatGPT plan. Generating a review uses its allowance.
-            </NativeText>
-          ) : (
-            <NativeReviewConnection settings={settings} primary />
-          ))}
+        {firstReview && <NativeReviewConnection settings={settings} />}
+        {noEvidence && (
+          <NativeText announce tone="foregroundMuted">
+            {reviewEmptyMessage(Boolean(review))}
+          </NativeText>
+        )}
         {generation && (
           <NativeGenerateReview
             state={generation}
+            connections={settings.connections}
             onRequest={() => Promise.all([result.refetch(), settings.account.refetch()])}
           />
         )}
-        {review && changed && status === 'idle' && version === undefined && (
+        {review && changed && status === 'idle' && version === undefined && !noEvidence && (
           <NativeText announce tone="foregroundMuted">
             {locked
               ? 'New evidence is available for this closed period.'
@@ -428,8 +435,8 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
           showRunning={!generation}
         />
       </NativeCard>
-      {(!firstReview || settings.connected) && (
-        <NativeCard title="ChatGPT plan">
+      {!firstReview && (
+        <NativeCard title="Work Review accounts">
           <NativeReviewConnection settings={settings} />
         </NativeCard>
       )}

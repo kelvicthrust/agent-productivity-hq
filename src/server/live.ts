@@ -3,6 +3,7 @@ import type { BootDeps } from './boot.ts';
 import { createLiveLauncher } from './collectors/chatgpt/live.ts';
 import { createLiveGithub } from './collectors/github/live.ts';
 import { createClaudePlanCredentialReader } from './integrations/claudePlan/credentials.ts';
+import { createWorkReviewCodex } from './integrations/workReviewCodex/index.ts';
 import { createNet } from './lib/net.ts';
 
 /** The same live sources and account tools for local and Paseo-managed startup. */
@@ -11,6 +12,7 @@ export function liveBootDeps(): BootDeps {
   const env = process.env;
   const github = createLiveGithub();
   return {
+    workReviewCodex: createWorkReviewCodex({ home, env }),
     workReview: {
       keyring: github.keyring,
       authNet: createNet({ scope: 'work-review-auth' }),

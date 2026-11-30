@@ -53,6 +53,7 @@ interface Options {
   net: NetFetch;
   now?: () => number;
   listen?: typeof listenForWorkReviewCallback;
+  onConnected?: () => void;
 }
 
 interface LoginAttempt {
@@ -79,6 +80,8 @@ export const workReviewAccountUnavailable: WorkReviewAccount = {
 
 export interface WorkReviewAuth {
   status(): WorkReviewAccount;
+  connectionId?(): string | null;
+  hasGrant?(): boolean;
   connect(
     newProfile?: boolean,
     clearReviewConsent?: () => Promise<void>,
@@ -97,6 +100,7 @@ export function createWorkReviewAuth({
   net,
   now = Date.now,
   listen = listenForWorkReviewCallback,
+  onConnected,
 }: Options): WorkReviewAuth {
   const account = createHash('sha256').update(storageId).digest('hex');
   let pending: LoginAttempt | null = null;
@@ -197,6 +201,7 @@ export function createWorkReviewAuth({
     const controller = new AbortController();
     const consent =
       selected !== null && original.credentials !== null && !canUsePlan(original.credentials);
+    let authorized = false;
     message = null;
 
     const callbackFailed = (detail: string): CallbackResult => {
@@ -246,7 +251,8 @@ export function createWorkReviewAuth({
           throw error;
         }
         retryClientId = null;
-        message = canUsePlan(result.credentials) ? null : CONSENT_NEEDED;
+        authorized = canUsePlan(result.credentials);
+        message = authorized ? null : CONSENT_NEEDED;
         return {
           status: 200,
           message: message ? `${message} Return to Work Review.` : CALLBACK_DONE,
@@ -282,8 +288,10 @@ export function createWorkReviewAuth({
       try {
         return await attempt.exchange;
       } finally {
+        const connected = authorized && pending === attempt;
         // The active HTTP reply completes before the open socket retires.
         void endAttempt(attempt, false);
+        if (connected) onConnected?.();
       }
     };
     const attempt: LoginAttempt = {
@@ -402,6 +410,23 @@ export function createWorkReviewAuth({
 
   return {
     status,
+    connectionId() {
+      if (closed || discarding || pending) return null;
+      const saved = read();
+      const credential = saved?.credentials;
+      if (!saved?.profile || !credential || !isUnexpired(credential) || !canUsePlan(credential))
+        return null;
+      return createHash('sha256')
+        .update(JSON.stringify([saved.hostId, saved.profile.clientId, saved.profile.subject]))
+        .digest('hex');
+    },
+    hasGrant() {
+      try {
+        return Boolean(read()?.credentials);
+      } catch {
+        return false;
+      }
+    },
     connect,
     async disconnect(cancelReview) {
       await discard(false, cancelReview);

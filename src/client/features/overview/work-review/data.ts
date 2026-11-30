@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { z } from 'zod';
 import {
   WorkReviewAccount,
   WorkReviewAutomation,
-  WorkReviewConnect,
+  GenerateWorkReview,
+  WorkReviewAutomationRequest,
   WorkReviewState,
 } from '../../../../shared/contracts/work-review';
 import { overviewQuery } from '../../../lib/analytics';
@@ -64,14 +66,10 @@ export function useGenerateWorkReview(filters: Filters) {
   const client = useQueryClient();
   const key = reviewKey(filters);
   return useMutation({
-    mutationFn: (revision: boolean) =>
-      apiSend(
-        'POST',
-        `${PATH}/generate`,
-        WorkReviewState,
-        revision ? { consent: true, revision: true } : { consent: true },
-        { query: overviewQuery(filters) },
-      ),
+    mutationFn: (input: z.input<typeof GenerateWorkReview>) =>
+      apiSend('POST', `${PATH}/generate`, WorkReviewState, input, {
+        query: overviewQuery(filters),
+      }),
     onSuccess: async (state) => {
       await client.cancelQueries({ queryKey: key, exact: true });
       client.setQueryData(key, state);
@@ -86,13 +84,13 @@ export function useGenerateWorkReview(filters: Filters) {
   });
 }
 
-export function useReviewAccount(pollPending = false, enabled = true) {
+export function useReviewAccount(enabled = true) {
   return useQuery({
     queryKey: ACCOUNT_KEY,
     enabled,
     queryFn: ({ signal }) => apiGet(ACCOUNT_PATH, WorkReviewAccount, { signal }),
-    refetchInterval: (query) =>
-      pollPending && query.state.data?.status === 'pending' ? 2_000 : false,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 }
 
@@ -101,6 +99,7 @@ export function useReviewAutomation(enabled = true) {
     queryKey: AUTOMATION_KEY,
     queryFn: ({ signal }) => apiGet(AUTOMATION_PATH, WorkReviewAutomation, { signal }),
     enabled,
+    staleTime: 0,
     refetchInterval: AUTOMATION_SETTING_INTERVAL_MS,
   });
 }
@@ -108,34 +107,20 @@ export function useReviewAutomation(enabled = true) {
 export function useChangeReviewAutomation() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (enabled: boolean) =>
-      apiSend('POST', AUTOMATION_PATH, WorkReviewAutomation, { enabled }),
-    onError: () => client.invalidateQueries({ queryKey: ACCOUNT_KEY }),
-    // A disconnect or lost response may have changed the setting while this request was in flight.
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
-        client.invalidateQueries({ queryKey: queryKeys.analytics('work-review') }),
-      ]);
+    mutationFn: (input: z.input<typeof WorkReviewAutomationRequest>) =>
+      apiSend('POST', AUTOMATION_PATH, WorkReviewAutomation, input),
+    onSuccess: async (setting) => {
+      await client.cancelQueries({ queryKey: AUTOMATION_KEY, exact: true });
+      client.setQueryData(AUTOMATION_KEY, setting);
     },
-  });
-}
-
-export function useConnectReviewAccount() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (newProfile: boolean) =>
-      apiSend(
-        'POST',
-        `${ACCOUNT_PATH}/connect`,
-        WorkReviewConnect,
-        newProfile ? { newProfile } : {},
-      ),
-    onSettled: async () => {
-      await Promise.all([
+    // A lost response may still have changed the setting.
+    onError: () =>
+      Promise.all([
         client.invalidateQueries({ queryKey: ACCOUNT_KEY }),
         client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
-      ]);
+      ]),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.analytics('work-review') });
     },
   });
 }
@@ -144,11 +129,10 @@ export function useDisconnectReviewAccount() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => apiSend('POST', `${ACCOUNT_PATH}/disconnect`, WorkReviewAccount, {}),
-    onSuccess: async (account) => {
-      await client.cancelQueries({ queryKey: ACCOUNT_KEY });
-      client.setQueryData(ACCOUNT_KEY, account);
-    },
-    onError: () => client.invalidateQueries({ queryKey: ACCOUNT_KEY }),
-    onSettled: () => client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ACCOUNT_KEY }),
+        client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
+      ]),
   });
 }

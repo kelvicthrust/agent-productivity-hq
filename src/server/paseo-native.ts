@@ -26,6 +26,8 @@ import {
   GenerateWorkReview,
   WorkReviewAccount,
   WorkReviewAutomation,
+  WorkReviewAutomationRequest,
+  WorkReviewProvider,
   WorkReviewConnect,
   WorkReviewConnectRequest,
   WorkReviewState,
@@ -206,12 +208,19 @@ const nativeRoutes = {
   workReviewDisconnect: fixed(post('/api/work-review/account/disconnect', {}, WorkReviewAccount)),
   workReviewAutomation: fixed(get('/api/work-review/automation', WorkReviewAutomation)),
   workReviewSetAutomation: (value: unknown) =>
-    post('/api/work-review/automation', WorkReviewAutomation.parse(value), WorkReviewAutomation),
+    post(
+      '/api/work-review/automation',
+      WorkReviewAutomationRequest.parse(value),
+      WorkReviewAutomation,
+    ),
   workReviewGenerate: (value: unknown) => {
-    const { consent, revision, ...query } = overview.extend(GenerateWorkReview.shape).parse(value);
+    const { consent, revision, generationProvider, source, ...query } = overview
+      .extend(GenerateWorkReview.omit({ provider: true }).shape)
+      .extend({ generationProvider: WorkReviewProvider.optional() })
+      .parse(value);
     return post(
       withQuery('/api/work-review/generate', query),
-      { consent, revision },
+      { consent, revision, provider: generationProvider, source },
       WorkReviewState,
     );
   },
