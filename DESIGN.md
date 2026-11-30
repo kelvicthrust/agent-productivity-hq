@@ -28,7 +28,7 @@ This is the experience brief and artifact index for the MVP defined in [PRODUCT.
   ChatGPT allowance before the owner enables recurring generation. Place its status directly below its button. Keep a saved review readable
   if generation fails.
 - **App bar** shows Refresh on the dashboard and an About info icon at every width. About opens a
-  dialog with the app version, project and support links, and the creator credit. The Sources &
+  dialog with the Logbook mark, app version and creator credit. In the browser and Paseo, show project and support links as divided rows with a trailing external-link glyph. The Sources &
   repos navigation item carries the issue count on desktop and phones.
 - **Sources & repos** starts with a rectangular **Source coverage** section. At 720px and above,
   show On this machine, Delivery and Account reports in three columns. On phones collapse the

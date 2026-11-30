@@ -1,0 +1,272 @@
+import type { PluginScreenProps } from '@getpaseo/plugin/client';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useImperativeHandle, type ReactNode, type Ref } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { NativeRequestError, type NativeRequest } from '../client/native-api.ts';
+import { ReportingProvider } from '../client/native-reporting.tsx';
+import { NativeAppearance } from '../client/native-ui.tsx';
+import { NativeWorkReview, NativeWorkReviewPreview } from '../client/native-work-review.tsx';
+import type {
+  WorkReviewAccount,
+  WorkReviewAutomation,
+  WorkReviewState,
+} from '../shared/report-contracts.ts';
+
+const { copyText, scrollTo } = vi.hoisted(() => ({
+  copyText: vi.fn<(text: string) => Promise<void>>(),
+  scrollTo: vi.fn(),
+}));
+
+vi.mock('@getpaseo/plugin/client/ui', () => ({
+  copyText,
+  Icon: () => null,
+  Modal: Object.assign(
+    ({ title, children }: { title: string; children: ReactNode }) => (
+      <div role="dialog" aria-label={title}>
+        {children}
+      </div>
+    ),
+    {
+      Content: ({ children, scrollable }: { children: ReactNode; scrollable?: boolean }) => (
+        <div data-host-scrollable={scrollable}>{children}</div>
+      ),
+    },
+  ),
+  ScrollView: ({
+    children,
+    ref,
+  }: {
+    children: ReactNode;
+    ref?: Ref<{ scrollTo: typeof scrollTo }>;
+  }) => {
+    useImperativeHandle(ref, () => ({ scrollTo }));
+    return <div data-testid="review-scroll-body">{children}</div>;
+  },
+}));
+
+vi.mock('react-native', () => ({
+  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  Text: ({
+    accessibilityRole,
+    children,
+    selectable,
+  }: {
+    accessibilityRole?: string;
+    children: ReactNode;
+    selectable?: boolean;
+  }) => (
+    <span
+      role={accessibilityRole === 'header' ? 'heading' : undefined}
+      data-selectable={selectable}
+    >
+      {children}
+    </span>
+  ),
+  Pressable: ({
+    accessibilityLabel,
+    children,
+    disabled,
+    onPress,
+  }: {
+    accessibilityLabel?: string;
+    children: ReactNode;
+    disabled?: boolean;
+    onPress(): void;
+  }) => (
+    <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
+      {children}
+    </button>
+  ),
+}));
+
+const idle: WorkReviewState = {
+  status: 'idle',
+  locked: false,
+  changed: false,
+  message: null,
+  review: null,
+  versions: [],
+};
+const saved: WorkReviewState = {
+  ...idle,
+  versions: [2, 1],
+  review: {
+    version: 2,
+    createdAt: '2026-11-20T10:00:00Z',
+    headline: 'Shipped the release tools.',
+    headlineEvidence: [],
+    bullets: [{ kind: 'open', text: 'The publish check is open.', evidence: [] }],
+    coverage: [],
+  },
+};
+const account: WorkReviewAccount = {
+  status: 'connected',
+  account: null,
+  message: null,
+  providers: [
+    {
+      provider: 'claude',
+      source: 'sources',
+      status: 'connected',
+      account: 'Claude user',
+      message: null,
+    },
+    {
+      provider: 'chatgpt',
+      source: 'sources',
+      status: 'connected',
+      account: 'ChatGPT user',
+      message: null,
+    },
+  ],
+};
+const themeColors = {} as PluginScreenProps['theme']['colors'];
+const layout = { compact: true, rail: false, web: false, width: 390 };
+
+function renderWorkReview(request: NativeRequest, preview = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const navigate = vi.fn();
+  render(
+    <QueryClientProvider client={client}>
+      <NativeAppearance colors={themeColors} layout={layout}>
+        <ReportingProvider
+          hostId="test-mac"
+          request={request}
+          navigate={navigate}
+          bootstrap={{
+            setupComplete: true,
+            today: '2026-11-20',
+            timezone: 'UTC',
+            lookbackStart: '2026-01-01',
+            issues: [],
+          }}
+        >
+          {preview ? <NativeWorkReviewPreview /> : <NativeWorkReview />}
+        </ReportingProvider>
+      </NativeAppearance>
+    </QueryClientProvider>,
+  );
+  return { client, navigate };
+}
+
+beforeEach(() => {
+  copyText.mockReset().mockResolvedValue(undefined);
+  scrollTo.mockReset();
+});
+afterEach(cleanup);
+
+it('chooses either provider in the anchored footer and shows inline consent in the scroll body', async () => {
+  let current = idle;
+  const request = vi.fn(async (operation: string) => {
+    if (operation === 'workReviewAccount') return account;
+    if (operation === 'workReviewAutomation') return { enabled: false };
+    if (operation === 'workReviewGenerate') current = { ...idle, status: 'running' };
+    return current;
+  });
+  const { navigate } = renderWorkReview(request as NativeRequest);
+  fireEvent.click(await screen.findByRole('button', { name: /Choose a provider for Work Review/ }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Weekly work review' }));
+  const body = dialog.getByTestId('review-scroll-body');
+  const reportContent = within(body);
+  expect(body.closest('[data-host-scrollable]')?.getAttribute('data-host-scrollable')).toBe(
+    'false',
+  );
+  expect(reportContent.queryByRole('button', { name: 'Manage review' })).toBeNull();
+  expect(reportContent.queryByRole('heading', { name: /Generate with/ })).toBeNull();
+  fireEvent.click(await dialog.findByRole('button', { name: 'Generate with Claude' }));
+  expect(reportContent.getByRole('heading', { name: /Generate with Claude for/ })).toBeTruthy();
+  expect(reportContent.getByText(/to Anthropic using your Claude plan allowance/)).toBeTruthy();
+  expect(scrollTo).toHaveBeenCalledWith({ y: 0, animated: false });
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  fireEvent.click(reportContent.getByRole('button', { name: 'Cancel' }));
+  expect(request.mock.calls.some(([operation]) => operation === 'workReviewGenerate')).toBe(false);
+
+  fireEvent.click(dialog.getByRole('button', { name: 'Generate with ChatGPT' }));
+  fireEvent.click(reportContent.getByRole('button', { name: 'Generate with ChatGPT' }));
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith('workReviewGenerate', {
+      start: '2026-11-16',
+      end: '2026-11-22',
+      author: 'mine',
+      provider: 'all',
+      generationProvider: 'chatgpt',
+      source: 'sources',
+      consent: true,
+    }),
+  );
+  expect(await dialog.findByText('The review will appear here when it’s ready.')).toBeTruthy();
+  expect(dialog.getByRole('button', { name: 'Generate with Claude' })).toHaveProperty(
+    'disabled',
+    true,
+  );
+  expect(reportContent.queryByText('The review will appear here when it’s ready.')).toBeNull();
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it('keeps a saved review visible after a failed refresh and exposes clipboard fallback in the body', async () => {
+  let fail = false;
+  const request = vi.fn(async (operation: string) => {
+    if (operation === 'workReviewAccount') return account;
+    if (operation === 'workReviewAutomation') return { enabled: false };
+    if (fail) throw new Error('Query failed');
+    return saved;
+  });
+  const { client } = renderWorkReview(request as NativeRequest);
+  fireEvent.click(await screen.findByRole('button', { name: /Shipped the release tools/ }));
+  const dialog = within(screen.getByRole('dialog'));
+  const body = within(dialog.getByTestId('review-scroll-body'));
+  await dialog.findByRole('button', { name: 'Regenerate with ChatGPT' });
+
+  fail = true;
+  await act(() => client.invalidateQueries({ queryKey: ['agent-hq', 'test-mac', 'workReview'] }));
+  expect(
+    await body.findByText('Couldn’t refresh the work review. Showing the last saved update.'),
+  ).toBeTruthy();
+  expect(body.getByRole('heading', { name: 'Shipped the release tools.' })).toBeTruthy();
+  expect(dialog.queryByRole('button', { name: 'Regenerate with ChatGPT' })).toBeNull();
+
+  fireEvent.click(dialog.getByRole('button', { name: 'Copy update' }));
+  expect(await body.findByText('Copied to clipboard.')).toBeTruthy();
+  scrollTo.mockClear();
+  copyText.mockRejectedValueOnce(new Error('Clipboard blocked'));
+  fireEvent.click(dialog.getByRole('button', { name: 'Copy update' }));
+  expect(await body.findByText(/Clipboard access is unavailable/)).toBeTruthy();
+  expect(scrollTo).toHaveBeenCalledWith({ y: 0, animated: false });
+  expect(body.getByText(/Work Review.*Nov 16.*Nov 22/s).getAttribute('data-selectable')).toBe(
+    'true',
+  );
+  expect(body.queryByRole('button', { name: 'Copy update' })).toBeNull();
+
+  fail = false;
+  fireEvent.click(body.getByRole('button', { name: 'Try again' }));
+  await dialog.findByRole('button', { name: 'Regenerate with ChatGPT' });
+  expect(body.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(body.getByRole('heading', { name: 'Shipped the release tools.' })).toBeTruthy();
+});
+
+it('shows the reconciled automatic setting when a saved write loses its response', async () => {
+  let setting: WorkReviewAutomation = { enabled: false };
+  const request = vi.fn(async (operation: string, input?: unknown) => {
+    if (operation === 'workReviewAccount') return account;
+    if (operation === 'workReviewSetAutomation') {
+      setting = input as WorkReviewAutomation;
+      if (setting.enabled)
+        throw new NativeRequestError('unavailable', 'Lost automatic setting response.');
+      return setting;
+    }
+    return operation === 'workReviewAutomation' ? setting : idle;
+  });
+  renderWorkReview(request as NativeRequest, false);
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on with Claude' }));
+  await screen.findByText('On · Claude');
+  expect(request).toHaveBeenCalledWith('workReviewSetAutomation', {
+    enabled: true,
+    provider: 'claude',
+    source: 'sources',
+  });
+  expect(screen.queryByText('Lost automatic setting response.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Turn off automatic refresh' }));
+  expect(await screen.findByText('Off')).toBeTruthy();
+  expect(request).toHaveBeenCalledWith('workReviewSetAutomation', { enabled: false });
+});

@@ -23,7 +23,6 @@ import {
   NativeButton,
   NativeCard,
   NativeProblem,
-  NativeRow,
   NativeText,
   useColors,
   useDashboardLayout,
@@ -66,6 +65,7 @@ export function useNativeReviewSettings() {
   const legacyDisconnect = useNativeAction();
   const [disconnectMessage, setDisconnectMessage] = useState<string | null>(null);
   const weeklyRefresh = useNativeAction();
+  const [requestedEnabled, setRequestedEnabled] = useState<boolean>();
 
   async function refreshSettings() {
     await Promise.all([account.refetch(), automation.refetch()]);
@@ -88,6 +88,7 @@ export function useNativeReviewSettings() {
     connection: ReviewSelection = waitingReviewConnection,
   ) {
     void weeklyRefresh.run(async () => {
+      setRequestedEnabled(enabled);
       try {
         const setting = await request(
           'workReviewSetAutomation',
@@ -116,7 +117,8 @@ export function useNativeReviewSettings() {
     disconnectMessage,
     disconnectProblem: legacyDisconnect.problem,
     weeklyBusy: weeklyRefresh.busy,
-    weeklyProblem: weeklyRefresh.problem,
+    weeklyProblem:
+      automation.data?.enabled === requestedEnabled ? undefined : weeklyRefresh.problem,
     disconnect,
     toggleAutomation,
   };
@@ -208,6 +210,34 @@ export function NativeReviewConnection({ settings }: { settings: NativeReviewSet
   );
 }
 
+export function NativeReviewActionRow({
+  children,
+  buttons,
+  feedback,
+}: {
+  children: ReactNode;
+  buttons: ReactNode;
+  feedback?: ReactNode;
+}) {
+  return (
+    <>
+      {buttons ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}>
+          <View style={{ flexBasis: 220, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+            {children}
+          </View>
+          <View style={{ marginStart: 'auto', maxWidth: '100%' }}>
+            <NativeActions trailing>{buttons}</NativeActions>
+          </View>
+        </View>
+      ) : (
+        children
+      )}
+      {feedback}
+    </>
+  );
+}
+
 export function NativeReviewAutomation({ settings }: { settings: NativeReviewSettingsState }) {
   const { account, automation, connections, disconnectBusy, weeklyBusy } = settings;
   const enabled = automation.data?.enabled;
@@ -235,59 +265,70 @@ export function NativeReviewAutomation({ settings }: { settings: NativeReviewSet
             : 'On. Waiting for a Work Review connection.'
           : 'Off';
 
+  const choices = canEnable ? (connections.length ? connections : [undefined]) : [];
+  const controls = (
+    <View style={{ alignItems: 'flex-end', gap: 4, maxWidth: '100%' }}>
+      {choices.map((connection) => (
+        <NativeButton
+          key={connection?.provider ?? 'waiting'}
+          label={
+            choices.length > 1 && connection
+              ? `Turn on with ${reviewProviderName(connection.provider)}`
+              : 'Turn on automatic refresh'
+          }
+          disabled={weeklyBusy || disconnectBusy}
+          onPress={() => settings.toggleAutomation(true, connection)}
+          style={{ alignSelf: 'flex-end' }}
+        />
+      ))}
+      {enabled && (
+        <NativeButton
+          label="Turn off automatic refresh"
+          disabled={weeklyBusy}
+          onPress={() => settings.toggleAutomation(false)}
+          style={{ alignSelf: 'flex-end' }}
+        />
+      )}
+      <NativeText announce style={{ textAlign: 'right', flexShrink: 1 }}>
+        {status}
+      </NativeText>
+    </View>
+  );
+
   return (
     <NativeCard title="Keep this week up to date">
-      <NativeText tone="foregroundMuted">
-        HQ can refresh the current week’s review when evidence changes and HQ is running, at most
-        once every 6 hours. The review covers My PRs, all repos and both agent providers. This
-        continues each week until you turn it off.
-      </NativeText>
-
-      {enabled && currentSelection && (
-        <NativeText tone="foregroundMuted">{reviewDataDisclosure(currentSelection)}</NativeText>
-      )}
-      {enabled && !ready && connections.length > 0 && (
-        <NativeText tone="foregroundMuted">
-          To use a different connection, turn off automatic refresh and then turn it on again.
-        </NativeText>
-      )}
-      <View style={{ gap: 4 }}>
-        {canEnable &&
-          (connections.length ? connections : [undefined]).map((connection) => (
-            <NativeRow key={connection?.provider ?? 'waiting'}>
-              <NativeText tone="foregroundMuted">
-                {connection
-                  ? null
-                  : 'HQ waits for an eligible Sources connection before sending data. '}
-                {reviewDataDisclosure(connection ?? waitingReviewConnection)}
-              </NativeText>
-              <NativeButton
-                label={
-                  connections.length > 1 && connection
-                    ? `Turn on with ${reviewProviderName(connection.provider)}`
-                    : 'Turn on automatic refresh'
-                }
-                disabled={weeklyBusy || disconnectBusy}
-                onPress={() => settings.toggleAutomation(true, connection)}
-              />
-            </NativeRow>
+      <NativeReviewActionRow buttons={controls}>
+        <View style={{ gap: 8 }}>
+          <NativeText tone="foregroundMuted">
+            HQ can refresh the current week’s review when evidence changes and HQ is running, at
+            most once every 6 hours. The review covers My PRs, all repos and both agent providers.
+            This continues each week until you turn it off.
+          </NativeText>
+          {enabled && currentSelection && (
+            <NativeText tone="foregroundMuted">{reviewDataDisclosure(currentSelection)}</NativeText>
+          )}
+          {enabled && !ready && connections.length > 0 && (
+            <NativeText tone="foregroundMuted">
+              To use a different connection, turn off automatic refresh and then turn it on again.
+            </NativeText>
+          )}
+          {choices.map((connection) => (
+            <NativeText key={connection?.provider ?? 'waiting'} tone="foregroundMuted">
+              {!connection && 'HQ waits for an eligible Sources connection before sending data. '}
+              {reviewDataDisclosure(connection ?? waitingReviewConnection)}
+            </NativeText>
           ))}
-        {enabled && (
-          <NativeButton
-            label="Turn off automatic refresh"
-            disabled={weeklyBusy}
-            onPress={() => settings.toggleAutomation(false)}
-          />
-        )}
-        {automation.isError && (
+        </View>
+      </NativeReviewActionRow>
+      <NativeProblem message={settings.weeklyProblem} />
+      {automation.isError && (
+        <NativeActions trailing>
           <NativeButton
             label="Retry automatic refresh check"
             onPress={() => void automation.refetch()}
           />
-        )}
-        <NativeText announce>{status}</NativeText>
-      </View>
-      <NativeProblem message={settings.weeklyProblem} />
+        </NativeActions>
+      )}
     </NativeCard>
   );
 }
@@ -301,6 +342,7 @@ type PendingReview = {
 export function NativeGenerateReview({
   state,
   connections,
+  enabled = true,
   onRequest,
   copyAction,
   renderActions,
@@ -309,9 +351,10 @@ export function NativeGenerateReview({
 }: {
   state: WorkReviewState;
   connections: ReviewConnection[];
+  enabled?: boolean;
   onRequest(): Promise<unknown>;
   copyAction?: ReactNode;
-  renderActions?(buttons: ReactNode, feedback: ReactNode): ReactNode;
+  renderActions(buttons: ReactNode, feedback: ReactNode, consent: ReactNode): ReactNode;
   inlineConsent?: boolean;
   initialConnection?: ReviewConnection;
 }) {
@@ -321,7 +364,7 @@ export function NativeGenerateReview({
   const layout = useDashboardLayout();
   const action = useNativeAction();
   const displayedVersion = state.review?.version;
-  const busy = action.busy || state.status === 'running';
+  const busy = enabled && (action.busy || state.status === 'running');
   const { start, end, repos, provider, author } = filtersQuery(filters);
 
   function confirmation(connection: ReviewConnection): PendingReview {
@@ -333,6 +376,7 @@ export function NativeGenerateReview({
   }
 
   const [selected, setSelected] = useState<PendingReview | null>();
+  if (!enabled && selected) setSelected(null);
   const choice =
     selected === undefined && initialConnection && !busy && !state.empty
       ? confirmation(initialConnection)
@@ -345,8 +389,9 @@ export function NativeGenerateReview({
         candidate.source === choice.connection.source &&
         candidate.account === choice.connection.account,
     );
-  const pending = connectionAvailable ? choice : undefined;
-  const showProviderActions = !busy && !state.empty && !(inlineConsent && pending);
+  const pending = enabled && connectionAvailable ? choice : undefined;
+  const showProviderActions =
+    enabled && !(state.status === 'idle' && state.empty) && !(inlineConsent && pending);
 
   function confirm(selection: PendingReview) {
     void action.run(async () => {
@@ -406,6 +451,7 @@ export function NativeGenerateReview({
           <NativeButton
             key={connection.provider}
             label={reviewGenerationLabel(connection, displayedVersion !== undefined)}
+            disabled={busy || Boolean(pending)}
             onPress={() => setSelected(confirmation(connection))}
           />
         ))}
@@ -421,38 +467,34 @@ export function NativeGenerateReview({
             : 'The review will appear here when it’s ready.'}
         </NativeText>
       )}
-      <NativeProblem message={action.problem} />
+      {enabled && state.status === 'idle' && <NativeProblem message={action.problem} />}
     </>
   );
 
   return (
     <>
-      {renderActions ? (
-        renderActions(buttons, feedback)
-      ) : (
-        <>
-          {buttons && <NativeActions trailing>{buttons}</NativeActions>}
-          {feedback}
-        </>
-      )}
-      {consentTitle &&
-        (inlineConsent ? (
+      {renderActions(
+        buttons,
+        feedback,
+        inlineConsent && consentTitle && (
           <>
             <NativeText heading>{consentTitle}</NativeText>
             {consent}
           </>
-        ) : (
-          <Modal open onOpenChange={(open) => !open && setSelected(null)} title={consentTitle}>
-            <Modal.Content
-              style={{ backgroundColor: colors.surface1 }}
-              contentContainerStyle={{ gap: 12 }}
-            >
-              <NativeAppearance colors={colors} layout={layout}>
-                {consent}
-              </NativeAppearance>
-            </Modal.Content>
-          </Modal>
-        ))}
+        ),
+      )}
+      {!inlineConsent && consentTitle && (
+        <Modal open onOpenChange={(open) => !open && setSelected(null)} title={consentTitle}>
+          <Modal.Content
+            style={{ backgroundColor: colors.surface1 }}
+            contentContainerStyle={{ gap: 12 }}
+          >
+            <NativeAppearance colors={colors} layout={layout}>
+              {consent}
+            </NativeAppearance>
+          </Modal.Content>
+        </Modal>
+      )}
     </>
   );
 }
