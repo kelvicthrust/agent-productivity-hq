@@ -5,7 +5,6 @@ import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
 import { addDays, periodOf, weekEnd, weekStart } from '../shared/reporting-filters.ts';
 import { greeting } from '../shared/reporting-greeting.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import { ReportSvg } from './native-chart-drawing.tsx';
 import { NativeSeriesChart } from './native-chart.tsx';
 import { NativeBuddy, NativeCrewArt } from './native-hq-crew.tsx';
@@ -16,20 +15,16 @@ import {
   formatDay,
   int,
   periodNotHappened,
-  providerColors,
   providerNames,
   providersInScope,
   RangeNotices,
-  reportBody,
   ReportCard,
-  reportCardStyle,
-  reportCaption,
-  reportData,
   ReportEmptyRepos,
   ReportNotice,
   ReportProviderLabel,
   ReportPrRow,
   usageScope,
+  useReportStyles,
 } from './native-report-details.tsx';
 import {
   ReportLoading,
@@ -39,10 +34,12 @@ import {
   useReportFilters,
 } from './native-reporting.tsx';
 import { NativeUsagePanel } from './native-roster.tsx';
-import { NativeText, useDashboardLayout } from './native-ui.tsx';
+import { NativeText, useDashboardLayout, usePalette } from './native-ui.tsx';
 import { dashboardDisplayFont } from './web.ts';
 
 export function NativeOverviewHeading() {
+  const colors = usePalette();
+  const { reportBody } = useReportStyles();
   const { bootstrap, filters } = useDashboard();
   const [openedAt] = useState(Date.now);
   return (
@@ -60,6 +57,8 @@ export function NativeOverviewHeading() {
 }
 
 export function NativeOverview({ workReview }: { workReview: ReactNode }) {
+  const colors = usePalette();
+  const { reportCardStyle, reportBody } = useReportStyles();
   const { bootstrap, request } = useDashboard();
   const { width: screenWidth } = useDashboardLayout();
   const { start, end, repos, provider, author } = useReportFilters();
@@ -211,6 +210,8 @@ function Tile({
   delivery?: boolean;
   children: ReactNode;
 }) {
+  const colors = usePalette();
+  const { reportCardStyle, reportData, reportCaption } = useReportStyles();
   return (
     <View
       style={[
@@ -248,6 +249,8 @@ function Metric({
   unit?: string | undefined;
   small?: boolean;
 }) {
+  const colors = usePalette();
+  const { reportData } = useReportStyles();
   const { web } = useDashboardLayout();
   return (
     <Text
@@ -283,6 +286,8 @@ function Metric({
 }
 
 function Unavailable({ children }: { children: ReactNode }) {
+  const colors = usePalette();
+  const { reportData } = useReportStyles();
   return (
     <Text style={[reportData, { color: colors['text-muted'], paddingVertical: 6 }]}>
       {children}
@@ -291,6 +296,7 @@ function Unavailable({ children }: { children: ReactNode }) {
 }
 
 function CrewRow({ crew = [], count }: { crew?: readonly Provider[] | undefined; count: number }) {
+  const { reportCaption } = useReportStyles();
   const shown = crew.slice(0, 3);
   return (
     shown.length > 0 && (
@@ -317,6 +323,8 @@ function ReportTextLink({
   disabled?: boolean;
   onPress(): void;
 }) {
+  const colors = usePalette();
+  const { reportBody } = useReportStyles();
   return (
     <Pressable
       accessibilityRole="link"
@@ -347,6 +355,8 @@ function Kpis({
   width: number;
   screenWidth: number;
 }) {
+  const colors = usePalette();
+  const { reportData, reportCaption } = useReportStyles();
   const { navigate } = useDashboard();
   const { kpis, scope } = data;
   const merged = kpis.mergedPrs;
@@ -459,7 +469,7 @@ function Kpis({
                         <View style={{ marginTop: 4 }}>
                           <Sparkline
                             values={trend.map((bucket) => bucket.tokens[provider] ?? null)}
-                            color={providerColors[provider]}
+                            color={colors[`series-${provider}`]}
                             name={providerNames[provider]}
                             format={compact}
                           />
@@ -593,6 +603,7 @@ function Sparkline({
 }
 
 function RecentMerged({ data, updating }: { data: OverviewResponse; updating: boolean }) {
+  const { reportCaption } = useReportStyles();
   const { navigate } = useDashboard();
   const { start, end, timezone, author } = data.scope;
   const delivery = data.kpis.mergedPrs?.delivery;
@@ -649,6 +660,8 @@ function RecentMerged({ data, updating }: { data: OverviewResponse; updating: bo
 }
 
 function Repositories({ data, narrow }: { data: OverviewResponse; narrow: boolean }) {
+  const colors = usePalette();
+  const { reportCaption, reportData } = useReportStyles();
   const { navigate } = useDashboard();
   const providers = providersInScope(data.scope.provider);
   const columns = [

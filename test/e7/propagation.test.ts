@@ -38,10 +38,11 @@ beforeAll(async () => {
 });
 
 describe('E7: --color-action reaches Astryx and Tailwind (static chain)', () => {
-  it('declares the product token once, in the astryx-theme layer', () => {
+  it('declares one product value for each mode, in the astryx-theme layer', () => {
     const declarations = css.match(/--color-action:/g) ?? [];
-    expect(declarations).toHaveLength(1);
+    expect(declarations).toHaveLength(2);
     expect(css).toMatch(/@layer astryx-theme\s*\{\s*:root\s*\{[^}]*--color-action:#5a3fd6/i);
+    expect(css).toMatch(/:root\[data-theme=["']?dark["']?\]\s*\{[^}]*--color-action:#baaaff/i);
   });
 
   it('Tailwind consumer: bg-action and text-on-action read the token, not a copy of its value', () => {
@@ -91,11 +92,10 @@ describe('cascade layers (the order Astryx documents for Tailwind)', () => {
 describe('crewTheme', () => {
   const theme = generateThemeCSS(crewTheme).component ?? '';
 
-  it('sets the literal product value where Astryx and the product share a token name', () => {
-    // A theme token cannot read itself, so these three must be literals, not var(--same-name).
-    expect(theme).toContain('--color-border: #E8E1D6');
-    expect(theme).toContain('--color-success: #1E7A46');
-    expect(theme).toContain('--color-warning: #8A5A00');
+  it('sets both literal product values where Astryx and the product share a token name', () => {
+    expect(theme).toContain('--color-border: light-dark(#E8E1D6, #453B34)');
+    expect(theme).toContain('--color-success: light-dark(#1E7A46, #80D4A1)');
+    expect(theme).toContain('--color-warning: light-dark(#8A5A00, #F0C572)');
   });
 
   it('has no token that refers to itself', () => {

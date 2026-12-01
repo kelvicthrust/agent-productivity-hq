@@ -1,4 +1,5 @@
 export const aboutTitle = 'About Agent Productivity HQ';
+export const darkModeLabel = 'Dark mode';
 export const aboutDescription =
   'A local dashboard for agent usage and merged GitHub pull requests.';
 

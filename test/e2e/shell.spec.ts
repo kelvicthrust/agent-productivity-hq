@@ -67,6 +67,67 @@ for (const width of [1280, 320]) {
   );
 }
 
+test(
+  'Dark mode applies in place and is restored before the dashboard mounts',
+  {
+    tag: ['@a11y', '@responsive'],
+  },
+  async ({ page }) => {
+    await open(page, '/', 390);
+    const trigger = page.getByRole('button', { name: 'About Agent Productivity HQ' });
+    const dialog = page.getByRole('dialog', { name: 'About Agent Productivity HQ' });
+    const toggle = dialog.getByRole('switch', { name: 'Dark mode' });
+    const root = page.locator('html');
+    await trigger.click();
+    await expect(toggle).not.toBeChecked();
+    await expect.poll(() => dialog.evaluate((el) => el.getAnimations().length)).toBe(0);
+    expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await toggle.focus();
+    await page.keyboard.press('Space');
+    await expect(root).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(28, 25, 23)');
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeFocused();
+    await expect.poll(() => dialog.evaluate((el) => el.getAnimations().length)).toBe(0);
+    expect((await new AxeBuilder({ page }).include('dialog[open]').analyze()).violations).toEqual(
+      [],
+    );
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+
+    // Block the main module to exercise the same-origin startup script in isolation.
+    await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.abort());
+    await page.reload();
+    await expect(root).toHaveAttribute('data-theme', 'dark');
+    await expect(trigger).toHaveCount(0);
+    await page.unroute(/\/assets\/index-[^/]+\.js$/);
+    await page.reload();
+    await trigger.click();
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(root).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(251, 248, 243)');
+    await page.reload();
+    await expect(root).toHaveAttribute('data-theme', 'light');
+  },
+);
+
+test('Dark mode still works when browser storage is blocked', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get: () => {
+        throw new DOMException('Storage unavailable', 'SecurityError');
+      },
+    });
+  });
+  await open(page, '/', 1280);
+  await page.getByRole('button', { name: 'About Agent Productivity HQ' }).click();
+  await page.getByRole('switch', { name: 'Dark mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
 for (const width of [1280, 1024, 800, 719, 390, 320]) {
   test(
     `${width}px: the page does not scroll sideways`,

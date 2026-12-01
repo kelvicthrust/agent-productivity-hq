@@ -9,7 +9,6 @@ import type {
   PullRequest,
   Session,
 } from '../shared/report-contracts.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import { NativeRequestError, useNativeAction } from './native-api.ts';
 import { NativeBuddy } from './native-hq-crew.tsx';
 import {
@@ -49,6 +48,7 @@ import {
   NativeRow,
   NativeText,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 const linkFilters = {
@@ -276,6 +276,7 @@ function PullRequestDetail({
   perform: PerformAction;
   showPr?: boolean;
 }) {
+  const colors = usePalette();
   const detail = useDashboardQuery('prDetail', { prId });
   const pr = detail.data?.pr;
   if (!pr) {
@@ -401,6 +402,7 @@ function PullRequestRow({
   login?: string | null;
   first: boolean;
 }) {
+  const colors = usePalette();
   const title = (
     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start' }}>
       <ReportDisclosure
@@ -475,6 +477,7 @@ function PullRequestRow({
 }
 
 export function NativeDelivery({ compact = true }: { compact?: boolean }) {
+  const colors = usePalette();
   const { hostId, request, filters, navigate, drill, bootstrap } = useDashboard();
   const { width: viewportWidth } = useDashboardLayout();
   const [width, setWidth] = useState(0);

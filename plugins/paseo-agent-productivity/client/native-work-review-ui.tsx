@@ -1,13 +1,13 @@
 import { Modal } from '@getpaseo/plugin/client/ui';
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
-import { colors } from '../shared/reporting-palette.ts';
 import {
   NativeAppearance,
   NativeButton,
   NativeText,
   useColors,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 export function NativeReviewButton({ style, ...props }: ComponentProps<typeof NativeButton>) {
@@ -44,6 +44,7 @@ export function NativeReviewLink({ label, onPress }: { label: string; onPress():
 }
 
 export function NativeReviewListItem({ children }: { children: ReactNode }) {
+  const colors = usePalette();
   return (
     <View style={{ flexDirection: 'row' }}>
       <View style={{ width: 20 }}>
@@ -70,6 +71,7 @@ export function NativeReviewGroup({
   children: ReactNode;
   divided?: boolean;
 }) {
+  const colors = usePalette();
   return (
     <View
       style={[
@@ -91,6 +93,7 @@ export function NativeReviewVersion({
   options: number[];
   onChange(version?: number): void;
 }) {
+  const colors = usePalette();
   const layout = useDashboardLayout();
   const { compact, web } = layout;
   const theme = useColors();

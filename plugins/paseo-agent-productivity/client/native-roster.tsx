@@ -3,7 +3,6 @@ import type { PluginScreenProps } from '@getpaseo/plugin/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
-import { colors as palette } from '../shared/reporting-palette.ts';
 import {
   groupSessions,
   HQ_COPY,
@@ -38,6 +37,7 @@ import {
   NativeProblem,
   NativeRow,
   NativeText,
+  usePalette,
 } from './native-ui.tsx';
 
 const providers = { codex: 'Codex', claude: 'Claude Code', other: 'Other agent' } as const;
@@ -64,6 +64,7 @@ function RosterRow({
   now: number;
   openAgent?: (id: string) => void;
 }) {
+  const palette = usePalette();
   const { agent } = node;
   const { paseoAgentId } = agent;
   const title = agentDisplayTitle(agent) ?? HQ_COPY.noName;
@@ -165,6 +166,7 @@ interface RosterListProps {
 }
 
 function RosterList({ sessions, now, openAgent, label }: RosterListProps & { label: string }) {
+  const palette = usePalette();
   return (
     <View role="list" accessibilityLabel={label} style={{ gap: 12 }}>
       {sessions.map((session) => (
@@ -194,6 +196,7 @@ function RosterList({ sessions, now, openAgent, label }: RosterListProps & { lab
 }
 
 function RecentIdleRoster(props: RosterListProps) {
+  const palette = usePalette();
   const [open, setOpen] = useState(false);
   const label = recentIdleLabel(props.sessions.length);
   return (

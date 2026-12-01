@@ -21,14 +21,16 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { colors as palette } from '../shared/reporting-palette.ts';
+import { lightPalette, type Palette } from '../shared/reporting-palette.ts';
 import { dashboardDisplayFont, loadDashboardFont } from './web.ts';
 
 type Colors = PluginScreenProps['theme']['colors'];
+type DashboardColors = Colors & { palette: Palette };
 type DashboardLayout = { width: number; compact: boolean; rail: boolean; web: boolean };
-const Theme = createContext<Colors | null>(null);
+const Theme = createContext<DashboardColors | null>(null);
 const Layout = createContext<DashboardLayout>({ width: 0, compact: false, rail: true, web: false });
 export const useColors = () => useContext(Theme)!;
+export const usePalette = () => useColors()?.palette ?? lightPalette;
 export const useDashboardLayout = () => useContext(Layout);
 
 export function NativeAppearance({
@@ -36,12 +38,12 @@ export function NativeAppearance({
   layout,
   children,
 }: {
-  colors: Colors;
+  colors: Colors & { palette?: Palette };
   layout: DashboardLayout;
   children: ReactNode;
 }) {
   return (
-    <Theme.Provider value={colors}>
+    <Theme.Provider value={{ ...colors, palette: colors.palette ?? lightPalette }}>
       <Layout.Provider value={layout}>{children}</Layout.Provider>
     </Theme.Provider>
   );
@@ -49,11 +51,13 @@ export function NativeAppearance({
 
 export function NativePage({
   theme,
+  palette = lightPalette,
   layout,
   children,
   navigation,
   scrollKey,
 }: Pick<PluginScreenProps, 'theme' | 'layout'> & {
+  palette?: Palette;
   children: ReactNode;
   navigation?: ReactNode;
   scrollKey?: string;
@@ -71,6 +75,7 @@ export function NativePage({
   }, [scrollKey]);
   const colors = {
     ...theme.colors,
+    palette,
     surface0: palette.canvas,
     surface1: palette.surface,
     surface2: palette['surface-sunken'],
@@ -81,6 +86,7 @@ export function NativePage({
     border: palette.border,
     statusDanger: palette.danger,
     statusWarning: palette.warning,
+    statusSuccess: palette.success,
   };
   return (
     <NativeAppearance colors={colors} layout={{ width, compact, rail, web }}>
@@ -155,7 +161,7 @@ export function NativeText({
 }
 
 export const cardShadow = {
-  shadowColor: palette.text,
+  shadowColor: lightPalette.text,
   shadowOffset: { width: 0, height: 3 },
   shadowOpacity: 0.07,
   shadowRadius: 6,
@@ -163,6 +169,7 @@ export const cardShadow = {
 } as const;
 
 export function NativeProjectCredit() {
+  const palette = usePalette();
   const { compact } = useDashboardLayout();
   return (
     <View
@@ -296,6 +303,7 @@ export function NativeButton({
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
+  const palette = colors.palette;
   const { compact, web } = useDashboardLayout();
   const actionColor = primary
     ? colors.accentForeground

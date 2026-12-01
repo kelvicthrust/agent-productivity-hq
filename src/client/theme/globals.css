@@ -6,7 +6,7 @@
 
   The product tokens (generated from design-system/DESIGN.md) are loaded into the astryx-theme layer, and the
   generated crewTheme maps Astryx's own tokens onto them, so one change to --color-action reaches Astryx
-  components and Tailwind utilities alike. Light theme only for the MVP.
+  components and Tailwind utilities alike.
 */
 @layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 
@@ -123,6 +123,10 @@
     box-shadow: var(--shadow-overlay);
     font: var(--type-body);
   }
+  :root[data-theme='dark'] .astryx-toast {
+    background: var(--color-surface-sunken);
+    color: var(--color-text);
+  }
   .astryx-toast div:has(> .astryx-button) {
     block-size: auto;
     margin-inline-end: 0;
@@ -178,6 +182,13 @@
       content: '';
       position: absolute;
       inset: -8px 0;
+    }
+
+    /* Astryx positions the input over its track. Give both room without enlarging the track. */
+    .background-work-switch :has(> input[role='switch']) {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
     }
   }
 }

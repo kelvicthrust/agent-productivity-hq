@@ -37,6 +37,41 @@ colors:
   row-hover: "#FDFBF8"
   toast-link: "#C9BDFF"
   hatch-light: "#E9A27E"
+darkColors:
+  canvas: "#1C1917"
+  surface: "#26211E"
+  surface-sunken: "#302924"
+  border: "#453B34"
+  border-strong: "#6E6055"
+  control-border: "#928376"
+  text: "#F6EEE5"
+  text-muted: "#C6B8AA"
+  action: "#BAAAFF"
+  action-hover: "#D0C4FF"
+  on-action: "#201634"
+  focus: "#BAAAFF"
+  selection-surface: "#382D51"
+  series-delivery: "#F080A8"
+  series-codex: "#62C9C4"
+  series-claude: "#EDA175"
+  series-neutral: "#B5A698"
+  coverage-hatch: "#87796D"
+  delivery-surface: "#3B242F"
+  heat-1: "#563044"
+  heat-2: "#85445F"
+  heat-3: "#BA5E81"
+  heat-4: "#F080A8"
+  sunshine: "#F5B83D"
+  success: "#80D4A1"
+  success-surface: "#20382B"
+  warning: "#F0C572"
+  warning-surface: "#3C2E1B"
+  danger: "#FF9C92"
+  danger-surface: "#472926"
+  danger-hover: "#FFC1B9"
+  row-hover: "#302824"
+  toast-link: "#C9BDFF"
+  hatch-light: "#B16A46"
 typography:
   metric:
     fontFamily: "'Nunito', ui-rounded, 'SF Pro Rounded', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
@@ -240,7 +275,7 @@ Sources:
 - The product name above.
 - The dashboard opens on **This week** (see root `DESIGN.md`). This is behaviour, not a token.
 - The rounded display font stayed the **system `ui-rounded` stack with no font files** (superseded in D9: Nunito is now self-hosted, see Typography).
-- The MVP is **light theme only**; dark mode is deferred and undesigned.
+- **Light** is the default. The About dialog offers **Dark mode**, with warm charcoal surfaces, soft cream text, and brighter accents for actions and data. The dashboard and Paseo use the same color roles.
 - Per-provider token totals count **every recorded category once** (Components › Token totals).
 
 **What changed from D1 (in D2):** the owner approved D1's Overview (direction and honesty rules), then asked for a design that is "a bit more playful… while staying relatively minimal", and less "Enterprise-like… SaaS". D2 keeps every D1 structure, state and honesty rule. It changes the palette (cool grey → warm cream, blue action → grape, plum delivery → berry), shape (rounder), depth (soft tactile shadows), the display type voice (rounded stack), and adds agent buddies, crew illustrations and authored motion. All D1 untokenized preview literals are now named tokens.

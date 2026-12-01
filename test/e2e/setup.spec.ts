@@ -161,7 +161,9 @@ test.describe('a first launch', () => {
     await expect(page.getByText(/Made with ❤️ by/)).toHaveCount(0);
     const about = banner.getByRole('button', { name: 'About Agent Productivity HQ' });
     await about.click();
-    await expect(page.getByRole('dialog', { name: 'About Agent Productivity HQ' })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'About Agent Productivity HQ' });
+    await dialog.getByRole('switch', { name: 'Dark mode' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.keyboard.press('Escape');
     await expect(about).toBeFocused();
     await lookDone(page);

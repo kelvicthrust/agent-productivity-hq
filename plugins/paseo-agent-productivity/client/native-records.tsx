@@ -3,20 +3,18 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import type { Provider, RecordsResponse } from '../shared/report-contracts.ts';
 import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import {
   deliveryScope,
   int,
   measured,
   periodNotHappened,
   providerNames,
-  reportCaption,
-  reportData,
   ReportEmptyRepos,
   ReportNotice,
   ReportPrRow,
   ReportSegments,
   usageScope,
+  useReportStyles,
 } from './native-report-details.tsx';
 import { NativeBuddy } from './native-hq-crew.tsx';
 import { ReportLoading, useDashboard, useDashboardQuery } from './native-reporting.tsx';
@@ -27,6 +25,7 @@ import {
   NativeText,
   useColors,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 export interface RecordPeriod {
@@ -40,6 +39,8 @@ const expandedLimit = 100;
 const providers = ['codex', 'claude'] as const;
 
 export function NativeRecords({ period, onClose }: { period: RecordPeriod; onClose(): void }) {
+  const colors = usePalette();
+  const { reportCaption } = useReportStyles();
   const { filters, bootstrap, navigate } = useDashboard();
   const theme = useColors();
   const layout = useDashboardLayout();
@@ -235,6 +236,8 @@ function PrRecords({
 }
 
 function SessionRecords({ data, timezone }: { data: RecordsResponse; timezone: string }) {
+  const colors = usePalette();
+  const { reportData } = useReportStyles();
   const coverage = data.coverage;
   const inScope = providers.filter((provider) => coverage?.[provider] !== undefined);
   if (inScope.length > 0 && inScope.every((provider) => coverage?.[provider] === 'future')) {

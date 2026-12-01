@@ -89,7 +89,10 @@ export function createBrowserHandoff(origin: string, now: () => number) {
       const { method, path } = c.req;
       if (
         method === 'GET' &&
-        (appPage.test(path) || appAsset.test(path) || path === '/logbook.svg')
+        (appPage.test(path) ||
+          appAsset.test(path) ||
+          path === '/logbook.svg' ||
+          path === '/appearance.js')
       ) {
         return next();
       }

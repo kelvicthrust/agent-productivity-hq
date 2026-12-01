@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { View } from 'react-native';
-import { colors as palette } from '../shared/reporting-palette.ts';
 import type { AccountStatus, NativeQuota, SourceStatus } from './native-types.ts';
 import { NativeAccount } from './native-accounts.tsx';
 import {
@@ -19,6 +18,7 @@ import {
   NativeRow,
   NativeText,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 const steps = ['Local sources', 'Accounts', 'Repositories'] as const;
@@ -36,6 +36,7 @@ const sourceLabels: Record<SourceStatus['status'], string> = {
 };
 
 export function NativeSetup({ request, onFinish }: { request: NativeRequest; onFinish(): void }) {
+  const palette = usePalette();
   const { compact } = useDashboardLayout();
   const [step, setStep] = useState<Step>(0);
   const [sources, setSources] = useState<SourceStatus[]>();

@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, View } from 'react-native';
 import { nativeRuntimeInstall, type NativeRuntimeInstallStatus } from '../shared/native.ts';
+import { darkPalette, lightPalette } from '../shared/reporting-palette.ts';
 import {
   NativeRequestError,
   requestMessage,
@@ -12,6 +13,7 @@ import {
 } from './native-api.ts';
 import { NativeAbout } from './native-about.tsx';
 import { NativeDashboard } from './native-dashboard.tsx';
+import { useNativeDisplay } from './native-display.ts';
 import { NativeNavigation } from './native-navigation.tsx';
 import {
   hostQueryKey,
@@ -53,6 +55,7 @@ export function NativeScreen({
   onOpenOwnerSettings(): void;
 }) {
   const request = useNativeRequest();
+  const display = useNativeDisplay();
   const cache = useQueryClient();
   const install = useRpc(nativeRuntimeInstall);
   const startInstall = useNativeAction();
@@ -147,6 +150,7 @@ export function NativeScreen({
   return (
     <NativePage
       {...surface}
+      palette={display.dark ? darkPalette : lightPalette}
       scrollKey={mode === 'roster' ? page : mode}
       navigation={
         mode === 'roster' ? (
@@ -169,7 +173,7 @@ export function NativeScreen({
               iconOnly
               onPress={onOpenDashboard}
             />
-            <NativeAbout />
+            <NativeAbout display={display} />
           </NativeActions>
         </View>
       )}
@@ -215,15 +219,20 @@ export function NativeScreen({
         </NativeCard>
       ) : null}
       {mode === 'setup' ? (
-        <NativeSetup
-          request={request}
-          onFinish={() => {
-            previousSetup.current = true;
-            navigate('hq');
-            setMode('roster');
-            setBootRetry((value) => value + 1);
-          }}
-        />
+        <>
+          <View style={{ alignItems: 'flex-end' }}>
+            <NativeAbout version={accounting?.version} display={display} />
+          </View>
+          <NativeSetup
+            request={request}
+            onFinish={() => {
+              previousSetup.current = true;
+              navigate('hq');
+              setMode('roster');
+              setBootRetry((value) => value + 1);
+            }}
+          />
+        </>
       ) : null}
       {mode === 'roster' && accounting ? (
         <ReportingProvider
@@ -235,6 +244,7 @@ export function NativeScreen({
         >
           <NativeDashboard
             page={page}
+            display={display}
             request={request}
             host={host}
             navigation={navigation}

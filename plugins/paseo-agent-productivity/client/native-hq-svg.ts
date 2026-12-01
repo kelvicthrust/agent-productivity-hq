@@ -1,6 +1,6 @@
 import { isValidElement, type ReactElement } from 'react';
+import { hqPalettes } from '../shared/hq-palette.ts';
 import { isMotionKind, type DrawingMotion, type MotionKind } from './native-hq-motion.tsx';
-import { hqColors } from './native-hq-palette.generated.ts';
 
 type Props = Record<string, unknown> & { children?: unknown; className?: string };
 
@@ -47,9 +47,9 @@ function xml(value: string | number): string {
   });
 }
 
-function svgColor(role: string): string | undefined {
+function svgColor(colors: DrawingExport['colors'], role: string): string | undefined {
   if (role === 'none') return 'none';
-  return hqColors[role as keyof typeof hqColors];
+  return Object.hasOwn(colors, role) ? colors[role as keyof typeof colors] : undefined;
 }
 
 export interface DrawingLabel {
@@ -68,6 +68,7 @@ export interface DrawingLabel {
 type Layer = { open: string; close: string; transform?: string };
 
 interface DrawingExport {
+  colors: (typeof hqPalettes)['light'];
   labels: DrawingLabel[];
   moves: Array<Omit<DrawingMotion, 'icon'> & { markup: string }> | null;
 }
@@ -114,7 +115,7 @@ function svgNode(
   for (const token of props.className?.split(' ') ?? []) {
     const [attribute, ...name] = token.split('-');
     if (attribute !== 'fill' && attribute !== 'stroke') continue;
-    const color = svgColor(name.join('-'));
+    const color = svgColor(drawing.colors, name.join('-'));
     if (color) styles[attribute] = color;
   }
   if (type === 'text') {
@@ -123,7 +124,7 @@ function svgNode(
       y: Number(props.y ?? 0),
       size: Number(props.fontSize ?? 13),
       weight: Number(props.fontWeight ?? 400),
-      color: styles.fill ?? hqColors.ink,
+      color: styles.fill ?? drawing.colors.ink,
       centered: props.textAnchor === 'middle',
       words: String(props.children ?? ''),
       maxWidth:
@@ -184,8 +185,17 @@ function svgNode(
 }
 
 /** Paseo's Icon has a square view, so room art is arranged from the top left before scaling. */
-export function drawingAssets(drawing: ReactElement, width: number, animate: boolean) {
-  const output: DrawingExport = { labels: [], moves: animate ? [] : null };
+export function drawingAssets(
+  drawing: ReactElement,
+  width: number,
+  animate: boolean,
+  mode: keyof typeof hqPalettes = 'light',
+) {
+  const output: DrawingExport = {
+    colors: hqPalettes[mode],
+    labels: [],
+    moves: animate ? [] : null,
+  };
   const wrap = (markup: string) => ({
     svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${width}" preserveAspectRatio="xMinYMin slice">${markup}</svg>`,
   });

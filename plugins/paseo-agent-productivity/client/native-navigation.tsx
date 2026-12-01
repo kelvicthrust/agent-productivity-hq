@@ -1,8 +1,7 @@
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { Pressable, ScrollView, View } from 'react-native';
-import { colors as palette } from '../shared/reporting-palette.ts';
 import type { DashboardPage } from './native-reporting.tsx';
-import { NativeText, useDashboardLayout } from './native-ui.tsx';
+import { NativeText, useDashboardLayout, usePalette } from './native-ui.tsx';
 
 const pages: ReadonlyArray<[DashboardPage, string, string, string?]> = [
   ['overview', 'Overview', 'LayoutGrid'],
@@ -22,6 +21,7 @@ export function NativeNavigation({
   issues?: number;
   navigate(page: DashboardPage): void;
 }) {
+  const palette = usePalette();
   const { compact, rail } = useDashboardLayout();
   const entries = compact ? pages.filter(([page]) => page !== 'hq') : pages;
   const items = entries.map(([page, name, icon, shortName]) => {

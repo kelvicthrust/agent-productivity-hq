@@ -31,6 +31,7 @@ function ClaudeBackgroundWorkSwitch() {
   return (
     <div className="flex flex-col gap-1 border-t border-border pt-3">
       <Switch
+        className="background-work-switch"
         label={copy.label}
         description={copy.description}
         value={enabled}

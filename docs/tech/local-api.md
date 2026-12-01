@@ -48,7 +48,9 @@ managed quota fallback.
 single-use ticket after the managed share is ready. The two-minute ticket belongs to that share.
 The browser loads the existing application at `/paseo/`, clears the fragment, and submits the
 ticket to `POST /api/paseo-handoff`. The exact HTTPS origin, Serve identity and request headers
-are checked before exchange. Send the returned credential in `X-Agent-Productivity-Browser-Session` on same-origin report and
+are checked before exchange. The page and its static assets, including the appearance bootstrap,
+can load before ticket exchange after the Tailscale identity check. Send the returned credential in
+`X-Agent-Productivity-Browser-Session` on same-origin report and
 management requests. It lasts eight hours and is revoked when the
 share ends. The browser stores it in its tab's session storage.
 

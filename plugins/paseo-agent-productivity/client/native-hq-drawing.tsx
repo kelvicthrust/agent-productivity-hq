@@ -1,9 +1,11 @@
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { ReactElement } from 'react';
 import { View } from 'react-native';
+import { darkPalette } from '../shared/reporting-palette.ts';
 import { Lettering } from './native-hq-lettering.tsx';
 import { MovingArt } from './native-hq-motion.tsx';
 import { drawingAssets } from './native-hq-svg.ts';
+import { usePalette } from './native-ui.tsx';
 
 export function Drawing({
   drawing,
@@ -20,7 +22,13 @@ export function Drawing({
   sourceHeight?: number;
   animate?: boolean;
 }) {
-  const { icon, labels, motions } = drawingAssets(drawing, sourceWidth, animate);
+  const dark = usePalette() === darkPalette;
+  const { icon, labels, motions } = drawingAssets(
+    drawing,
+    sourceWidth,
+    animate,
+    dark ? 'dark' : 'light',
+  );
   return (
     <View style={{ width, height, overflow: 'hidden' }}>
       <View

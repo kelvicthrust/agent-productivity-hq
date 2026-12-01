@@ -10,7 +10,6 @@ import {
   railOf,
 } from '../shared/reporting-chart-model.ts';
 import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import { ChartSwatch, NativeChartDrawing } from './native-chart-drawing.tsx';
 import type { RecordPeriod } from './native-records.tsx';
 import {
@@ -19,12 +18,10 @@ import {
   noTrackedRepos,
   providerNames,
   providersInScope,
-  reportBody,
   ReportCard,
-  reportCaption,
-  reportData,
   ReportSegments,
   usageScope,
+  useReportStyles,
 } from './native-report-details.tsx';
 import {
   ReportLoading,
@@ -32,7 +29,7 @@ import {
   useDashboardQuery,
   useReportFilters,
 } from './native-reporting.tsx';
-import { NativeButton, NativeText } from './native-ui.tsx';
+import { NativeButton, NativeText, usePalette } from './native-ui.tsx';
 
 const chartModes = [
   { value: 'chart', label: 'Chart' },
@@ -53,6 +50,8 @@ export function NativeSeriesChart({
   onSelect(period: RecordPeriod): void;
   onClear?(): void;
 }) {
+  const colors = usePalette();
+  const { reportBody } = useReportStyles();
   const { filters } = useDashboard();
   const { start, end, gran, repos, provider, author } = useReportFilters();
   const query = useDashboardQuery(
@@ -168,6 +167,8 @@ function SeriesPlot({
   title: string;
   unavailableText?: string | null | undefined;
 }) {
+  const colors = usePalette();
+  const { reportData, reportCaption } = useReportStyles();
   const [width, setWidth] = useState(0);
   const [cursor, setCursor] = useState<number>();
   const [hovered, setHovered] = useState<number>();
@@ -331,6 +332,7 @@ function SeriesPlot({
 }
 
 function LegendMark({ label, children }: { label: string; children: React.ReactNode }) {
+  const { reportCaption } = useReportStyles();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
       {children}
@@ -431,6 +433,14 @@ function tokenValue(bucket: Bucket, provider: Provider, mode: 'readout' | 'table
 }
 
 function SeriesTable({ buckets, providers, selected, disabled, onSelect }: SeriesSurface) {
+  const colors = usePalette();
+  const tableRowStyle = {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomColor: colors.border,
+    borderBottomWidth: 1,
+  } as const;
+  const { reportData, reportCaption } = useReportStyles();
   const coverageWords = {
     ok: 'Complete',
     partial: 'Partial',
@@ -510,13 +520,6 @@ function SeriesTable({ buckets, providers, selected, disabled, onSelect }: Serie
   );
 }
 
-const tableRowStyle = {
-  flexDirection: 'row',
-  alignItems: 'center',
-  borderBottomColor: colors.border,
-  borderBottomWidth: 1,
-} as const;
-
 function TableCell({
   width,
   header,
@@ -528,6 +531,7 @@ function TableCell({
   right?: boolean;
   children: string;
 }) {
+  const { reportCaption, reportData } = useReportStyles();
   return (
     <Text
       style={[

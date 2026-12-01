@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Image, View } from 'react-native';
+import { darkPalette } from '../shared/reporting-palette.ts';
 import {
   AfkRoom,
   captionsCollide,
@@ -17,9 +18,9 @@ import {
 } from './native-hq-art.generated.mjs';
 import { inkFrames } from './native-hq-boil.generated.ts';
 import { playpenWidth } from './native-hq-letter-metrics.ts';
-import { hqColors } from './native-hq-palette.generated.ts';
 import { useHqMotion } from './native-hq-motion.tsx';
 import { Drawing } from './native-hq-drawing.tsx';
+import { usePalette } from './native-ui.tsx';
 
 const roomWidth = { 1: 290, 2: 420, 3: 360 } as const;
 const roofHeight = 48;
@@ -39,16 +40,18 @@ function sameSlots(previous: Scene, scene: Scene): boolean {
 
 function MovingInk({
   kind,
+  mode,
   width,
   height,
   fallback,
 }: {
-  kind: keyof typeof inkFrames;
+  kind: keyof (typeof inkFrames)['light'];
+  mode: keyof typeof inkFrames;
   width: number;
   height: number;
   fallback: ReactElement;
 }) {
-  const images = inkFrames[kind];
+  const images = inkFrames[mode][kind];
   const [loaded, setLoaded] = useState(0);
   const [frame, setFrame] = useState(kind === 'ground' ? 2 : 0);
   const ready = loaded === (1 << images.length) - 1;
@@ -95,6 +98,7 @@ function Building({
   nowMs: number;
 }) {
   const animate = useHqMotion();
+  const mode = usePalette() === darkPalette ? 'dark' : 'light';
   const [previous, setPrevious] = useState<Scene | null>(null);
   const scene = layoutScene(previous, sessions, { columns, nowMs });
   if (!previous || !sameSlots(previous, scene)) setPrevious(scene);
@@ -141,7 +145,18 @@ function Building({
 
   return (
     <View style={{ width, height: buildingHeight }}>
-      {animate ? <MovingInk kind="roof" width={width} height={roofHeight} fallback={roof} /> : roof}
+      {animate ? (
+        <MovingInk
+          key={mode + '-roof'}
+          mode={mode}
+          kind="roof"
+          width={width}
+          height={roofHeight}
+          fallback={roof}
+        />
+      ) : (
+        roof
+      )}
       <View style={{ position: 'absolute', left: (width - 24) / 2, top: 14 }}>
         <Drawing drawing={Vent()} width={24} height={24} />
       </View>
@@ -180,7 +195,14 @@ function Building({
         </View>
       )}
       {animate ? (
-        <MovingInk kind="ground" width={width} height={groundHeight} fallback={ground} />
+        <MovingInk
+          key={mode + '-ground'}
+          mode={mode}
+          kind="ground"
+          width={width}
+          height={groundHeight}
+          fallback={ground}
+        />
       ) : (
         ground
       )}
@@ -197,6 +219,7 @@ export function IllustratedHq({
   quiet: boolean;
   nowMs?: number;
 }) {
+  const hqColors = usePalette();
   const [mountedAt] = useState(Date.now);
   const [paper, setPaper] = useState({ width: 0, height: 0 });
   if (!quiet && sessions.length === 0) return null;
