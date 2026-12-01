@@ -60,8 +60,15 @@ export interface WorkReviewSessionDay {
 export interface WorkReviewEvidence {
   prs: WorkReviewPr[];
   sessionDays: WorkReviewSessionDay[];
+  endDate: string;
+  githubOwnerKnown: boolean;
   coverage: string[];
   fingerprint: string;
+}
+
+// Change this prefix when the prepared evidence selector or note semantics change.
+export function preparedWorkNoteKey(cacheKey: string): string {
+  return `prepared-v1:${cacheKey}`;
 }
 
 const hash = (value: unknown): string =>
@@ -245,7 +252,7 @@ function readSessionDays(
   }
   const notes = readWorkNoteStates(
     db,
-    [...units.values()].map(({ day }) => day.cacheKey),
+    [...units.values()].flatMap(({ day }) => [day.cacheKey, preparedWorkNoteKey(day.cacheKey)]),
   );
   return [...units.values()].map(({ day, activity, sourceTouchedOnDay }) => {
     day.fingerprint = hash([
@@ -264,8 +271,10 @@ function readSessionDays(
     const sourceHash = files.length
       ? hash([size, files.sort((a, b) => a.path.localeCompare(b.path))])
       : null;
-    const saved = notes.get(day.cacheKey);
-    const previouslyCaptured = saved?.hash === day.fingerprint ? saved : null;
+    const captures = [notes.get(preparedWorkNoteKey(day.cacheKey)), notes.get(day.cacheKey)].filter(
+      (saved) => saved?.hash === day.fingerprint,
+    );
+    const previouslyCaptured = captures.find((saved) => !saved?.partial) ?? captures[0];
     // A full historical note survives ordinary later appends and transcript expiry. While activity
     // is live, the imported prefix can change even when it contains no new usage record.
     const latest =
@@ -319,6 +328,8 @@ export function collectWorkReviewEvidence(db: Db, scope: Scope, nowMs: number): 
   return {
     prs,
     sessionDays,
+    endDate: end,
+    githubOwnerKnown: login !== null,
     coverage,
     fingerprint: hash({
       scope: [

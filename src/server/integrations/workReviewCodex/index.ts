@@ -26,7 +26,8 @@ const PROBE_TIMEOUT_MS = 20_000;
 const STATUS_TIMEOUT_MS = 23_000;
 const STATUS_CACHE_MS = 15_000;
 const MODEL_TIMEOUT_MS = 60_000;
-const MODEL = 'gpt-6.2-sol';
+const DEFAULT_MODEL = 'gpt-6.2-sol';
+export type WorkReviewCodexModel = typeof DEFAULT_MODEL | 'gpt-6-luna' | 'gpt-6.1-terra';
 const NATIVE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const MAX_PROMPT_BYTES = MAX_WORK_REVIEW_REQUEST_BYTES + 16 * 1024;
 
@@ -74,7 +75,7 @@ function commonFlags(logDirectory: string) {
 
 // These flags are checked against the pinned CLI. The named profile also denies calls
 // to file tools that may remain registered even when they are omitted from the prompt.
-function modelArgs(cwd: string, logs: string, schema: string) {
+function modelArgs(cwd: string, logs: string, schema: string, model: WorkReviewCodexModel) {
   return [
     'exec',
     '--ephemeral',
@@ -88,7 +89,7 @@ function modelArgs(cwd: string, logs: string, schema: string) {
     '--output-schema',
     schema,
     '--model',
-    MODEL,
+    model,
     ...commonFlags(logs),
     ...flags(
       'approval_policy="never"',
@@ -107,12 +108,15 @@ function modelArgs(cwd: string, logs: string, schema: string) {
 export interface WorkReviewCodex {
   status(signal?: AbortSignal): Promise<CodexWorkReviewStatus>;
   worker(connectionId: string): WorkReviewWorker;
+  manualWorker(): Promise<WorkReviewWorker>;
   invalidateStatus(): void;
 }
 
 export interface WorkReviewCodexOptions {
   home: string;
   env?: NodeJS.ProcessEnv;
+  /** A supported candidate for controlled benchmarks. The app uses its verified default. */
+  model?: WorkReviewCodexModel;
   /** Subprocess seam for offline contract tests. */
   runProcess?: RunCodexProcess;
 }
@@ -150,6 +154,7 @@ function cancelled(signal: AbortSignal) {
 export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkReviewCodex {
   const home = options.home;
   const env = options.env ?? process.env;
+  const model = options.model ?? DEFAULT_MODEL;
   const run = options.runProcess ?? runCodexProcess;
   const configuredHome = env['CODEX_HOME'];
   const codexHome = configuredHome ?? join(home, '.codex');
@@ -299,7 +304,11 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
     return account;
   }
 
-  async function runModel(id: string, request: ModelRequest, signal: AbortSignal): Promise<string> {
+  async function runModel(
+    binding: { id: string } | { approvedStamp: string },
+    request: ModelRequest,
+    signal: AbortSignal,
+  ): Promise<string> {
     cancelled(signal);
     if (modelInProgress) throw new WorkReviewWorkerError('unavailable');
     const prompt = `${request.instructions}\n\nEvidence (JSON):\n${request.input}\n`;
@@ -311,7 +320,8 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
       return await inScratch(signal, async (program, paths, childEnv) => {
         const { account, stamp } = await inspect(program, paths.cwd, paths.logs, childEnv, signal);
         if (account.status !== 'connected') throw new WorkReviewWorkerError(account.status);
-        if (account.connectionId !== id) throw new WorkReviewWorkerError('sign_in_required');
+        if ('id' in binding ? account.connectionId !== binding.id : stamp !== binding.approvedStamp)
+          throw new WorkReviewWorkerError('sign_in_required');
         const schema = join(paths.privateDir, 'schema.json');
         await writeFile(schema, JSON.stringify(request.outputSchema), { mode: 0o600, flag: 'wx' });
         if ((await credentialStamp()) !== stamp) {
@@ -319,7 +329,7 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         }
         const reply = await run({
           program,
-          args: modelArgs(paths.cwd, paths.logs, schema),
+          args: modelArgs(paths.cwd, paths.logs, schema, model),
           cwd: paths.cwd,
           env: childEnv,
           input: prompt,
@@ -330,7 +340,10 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         // the changed credential no longer identifies the agreed account.
         if ((await credentialStamp()) !== stamp) {
           const current = await inspect(program, paths.cwd, paths.logs, childEnv, signal);
-          if (current.account.status !== 'connected' || current.account.connectionId !== id) {
+          if (
+            current.account.status !== 'connected' ||
+            current.account.connectionId !== account.connectionId
+          ) {
             throw new WorkReviewWorkerError('sign_in_required');
           }
         }
@@ -361,7 +374,16 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
     },
     worker(connectionId) {
       return createWorkReviewWorker({
-        runModel: (request, signal) => runModel(connectionId, request, signal),
+        runModel: (request, signal) => runModel({ id: connectionId }, request, signal),
+      });
+    },
+    async manualWorker() {
+      // Capture the approved local sign-in at confirmation. The one complete policy and account
+      // inspection runs inside runModel, just before the model starts, against that same stamp.
+      const approvedStamp = await credentialStamp();
+      if (!approvedStamp) throw new WorkReviewWorkerError('sign_in_required');
+      return createWorkReviewWorker({
+        runModel: (request, signal) => runModel({ approvedStamp }, request, signal),
       });
     },
   };

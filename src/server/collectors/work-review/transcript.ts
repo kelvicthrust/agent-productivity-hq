@@ -166,9 +166,10 @@ async function* reviewChunks(
   file: ReviewTranscriptFile,
   compressed: boolean,
   signal: AbortSignal,
+  limit: number,
+  countBytes: (bytes: number) => void,
 ): AsyncGenerator<Uint8Array> {
   const stored = compressed ? file.size : Math.min(file.size, file.offset);
-  const limit = Math.min(file.offset, MAX_BYTES);
   const source = handle.createReadStream({
     autoClose: false,
     highWaterMark: 64 * 1024,
@@ -184,9 +185,10 @@ async function* reviewChunks(
   try {
     for await (const chunk of decode ?? source) {
       if (signal.aborted) throw abortError();
-      const buffer = chunk as Buffer;
-      yield buffer.subarray(0, remaining);
+      const buffer = (chunk as Buffer).subarray(0, remaining);
       remaining -= buffer.length;
+      countBytes(buffer.length);
+      yield buffer;
       if (remaining <= 0) return;
     }
   } finally {
@@ -212,71 +214,206 @@ function keepTurn(turns: TimedTurn[], turn: TimedTurn): void {
 interface FileReview {
   turns: TimedTurn[];
   partial: boolean;
+  limited: boolean;
 }
 
-const UNAVAILABLE: FileReview = { turns: [], partial: true };
+const UNAVAILABLE: FileReview = { turns: [], partial: true, limited: false };
+const LIMITED: FileReview = { turns: [], partial: false, limited: true };
+
+interface TranscriptReadBudget {
+  files: number;
+  decodedBytes: number;
+  bytesPerFile: number;
+  deadline: number;
+}
 
 async function readFileTurns(
-  unit: ReviewTranscript,
+  units: readonly ReviewTranscript[],
   file: ReviewTranscriptFile,
   roots: readonly string[],
   signal: AbortSignal,
-): Promise<FileReview> {
+  budget?: TranscriptReadBudget,
+): Promise<FileReview[]> {
+  const unit = units[0]!;
   const location = sourceLocation(unit, file.path, roots);
-  if (!location) return UNAVAILABLE;
+  const unavailable = () => units.map(() => UNAVAILABLE);
+  if (!location) return unavailable();
+  const limited = () => units.map(() => LIMITED);
+  if (
+    budget &&
+    (budget.files <= 0 || budget.decodedBytes <= 0 || performance.now() >= budget.deadline)
+  )
+    return limited();
+  if (budget) budget.files--;
+  const maxBytes = Math.min(
+    file.offset,
+    MAX_BYTES,
+    budget?.decodedBytes ?? MAX_BYTES,
+    budget?.bytesPerFile ?? MAX_BYTES,
+  );
+  const expired = () => budget !== undefined && performance.now() >= budget.deadline;
+  let readSignal = signal;
+  if (budget) {
+    readSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(Math.max(0, Math.ceil(budget.deadline - performance.now()))),
+    ]);
+  }
   try {
     const guard = await statWithin(
       { root: location.root, realRoot: await realpath(location.root) },
       file.path,
     );
-    if (guard === null) return UNAVAILABLE;
+    if (guard === null) return unavailable();
     if (signal.aborted) throw abortError();
+    if (expired()) return limited();
     const handle = await openWithin({ path: file.path, guard: guard.guard });
     try {
-      if (!(await importedFile(handle, file))) return UNAVAILABLE;
-      const reader = new LineReader(reviewChunks(handle, file, location.compressed, signal), {
+      if (expired()) return limited();
+      if (!(await importedFile(handle, file))) return unavailable();
+      if (expired()) return limited();
+      const chunks = reviewChunks(
+        handle,
+        file,
+        location.compressed,
+        readSignal,
+        maxBytes,
+        (bytes) => {
+          if (budget) budget.decodedBytes -= bytes;
+        },
+      );
+      const reader = new LineReader(chunks, {
         maxLineBytes: MAX_LINE_BYTES,
       });
-      const turns: TimedTurn[] = [];
+      const turns: TimedTurn[][] = units.map(() => []);
       let identified = location.claude !== null;
       let partial = file.partial;
-      for await (const raw of reader.lines()) {
-        if (signal.aborted) throw abortError();
-        const line = parseJsonLine(raw);
-        if (!line) {
-          partial = true;
-          continue;
-        }
-        const payload = asRecord(line['payload']);
-        // The importing collector pins ownership from the first metadata record. A fork can replay
-        // an ancestor's metadata later in the file; the session start and report-day bounds still apply.
-        if (!identified && line['type'] === 'session_meta') {
-          if (payload?.['id'] !== unit.providerSessionId) return UNAVAILABLE;
-          identified = true;
-        }
-        if (!identified) continue;
-        const at = parseTimestamp(line['timestamp']);
-        if (at === null || at < unit.fromMs || at >= unit.toMs) continue;
-        const turn = location.claude ? claudeTurn(line, location.claude) : codexTurn(line, payload);
-        if (turn) keepTurn(turns, { ...turn, at });
-      }
-      return identified
-        ? {
-            turns,
-            partial:
-              partial ||
-              reader.overlong > 0 ||
-              reader.endOffset < file.offset ||
-              (location.compressed && file.size > MAX_BYTES),
+      try {
+        for await (const raw of reader.lines()) {
+          if (signal.aborted) throw abortError();
+          if (expired()) break;
+          const line = parseJsonLine(raw);
+          if (!line) {
+            partial = true;
+            continue;
           }
-        : UNAVAILABLE;
+          const payload = asRecord(line['payload']);
+          // The importer pins ownership from the first metadata record. A fork can replay
+          // an ancestor's metadata later in the file. Each report-day keeps its own bounds.
+          if (!identified && line['type'] === 'session_meta') {
+            if (payload?.['id'] !== unit.providerSessionId) return unavailable();
+            identified = true;
+          }
+          if (!identified) continue;
+          const at = parseTimestamp(line['timestamp']);
+          if (at === null) continue;
+          const indexes = units.flatMap(({ fromMs, toMs }, index) =>
+            at >= fromMs && at < toMs ? [index] : [],
+          );
+          if (!indexes.length) continue;
+          const turn = location.claude
+            ? claudeTurn(line, location.claude)
+            : codexTurn(line, payload);
+          if (turn) for (const index of indexes) keepTurn(turns[index]!, { ...turn, at });
+        }
+      } catch (error) {
+        if (signal.aborted || !readSignal.aborted) throw error;
+      }
+      const hitBudget =
+        budget !== undefined &&
+        (maxBytes < Math.min(file.offset, MAX_BYTES) ||
+          readSignal.aborted ||
+          (expired() && reader.endOffset < file.offset));
+      if (!identified) return hitBudget ? limited() : unavailable();
+      partial ||=
+        reader.overlong > 0 ||
+        (!hitBudget && reader.endOffset < file.offset) ||
+        (location.compressed && file.size > MAX_BYTES);
+      return turns.map((items) => ({ turns: items, partial, limited: hitBudget }));
     } finally {
       await handle.close();
     }
   } catch {
     if (signal.aborted) throw abortError();
-    return UNAVAILABLE;
+    return unavailable();
   }
+}
+
+function allowedRoots(provider: Provider, discovery: DiscoveryInput): string[] {
+  const roots =
+    provider === 'codex'
+      ? codexHomes(discovery).flatMap((home) => [
+          join(home, 'sessions'),
+          join(home, 'archived_sessions'),
+        ])
+      : claudeConfigDirs(discovery).map((dir) => join(dir, 'projects'));
+  return roots.map((root) => resolve(root));
+}
+
+export interface WorkReviewTranscriptResult {
+  turns: WorkReviewTurn[];
+  partial: boolean;
+  limited: boolean;
+}
+
+/** Group identical imported sources so several report dates can share a confined read. */
+export async function readWorkReviewTranscriptBatch(
+  units: readonly { transcript: ReviewTranscript }[],
+  discovery: DiscoveryInput,
+  signal: AbortSignal,
+  budget?: TranscriptReadBudget,
+): Promise<WorkReviewTranscriptResult[]> {
+  if (signal.aborted) throw abortError();
+  const files = new Map<string, { file: ReviewTranscriptFile; indexes: Set<number> }>();
+  const results: FileReview[] = units.map(({ transcript }, index) => {
+    let partial = transcript.files.length === 0 || transcript.files.length > MAX_FILES;
+    for (const file of transcript.files.slice(0, MAX_FILES)) {
+      if (!file) {
+        partial = true;
+        continue;
+      }
+      const key = JSON.stringify([
+        transcript.provider,
+        transcript.providerSessionId,
+        file.path,
+        file.size,
+        file.head,
+        file.offset,
+        file.partial,
+      ]);
+      const group = files.get(key) ?? { file, indexes: new Set<number>() };
+      group.indexes.add(index);
+      files.set(key, group);
+    }
+    return { turns: [], partial, limited: false };
+  });
+  const roots = {
+    codex: allowedRoots('codex', discovery),
+    claude: allowedRoots('claude', discovery),
+  };
+  for (const { file, indexes } of files.values()) {
+    if (signal.aborted) throw abortError();
+    const slots = [...indexes];
+    const transcripts = slots.map((index) => units[index]!.transcript);
+    const reviews = await readFileTurns(
+      transcripts,
+      file,
+      roots[transcripts[0]!.provider],
+      signal,
+      budget,
+    );
+    for (const [index, review] of reviews.entries()) {
+      const result = results[slots[index]!]!;
+      result.partial ||= review.partial;
+      result.limited ||= review.limited;
+      for (const turn of review.turns) keepTurn(result.turns, turn);
+    }
+  }
+  return results.map(({ turns, partial, limited }) => ({
+    turns: turns.sort((a, b) => a.at - b.at).map(({ role, text }) => ({ role, text })),
+    partial: partial || (!limited && turns.length === 0),
+    limited,
+  }));
 }
 
 /** Read bounded same-day conversation text in memory, only for the opted-in generation call. */
@@ -285,30 +422,6 @@ export async function readWorkReviewTurns(
   discovery: DiscoveryInput,
   signal: AbortSignal,
 ): Promise<{ turns: WorkReviewTurn[]; partial: boolean }> {
-  if (signal.aborted) throw abortError();
-  const { transcript } = unit;
-  const roots =
-    transcript.provider === 'codex'
-      ? codexHomes(discovery).flatMap((home) => [
-          join(home, 'sessions'),
-          join(home, 'archived_sessions'),
-        ])
-      : claudeConfigDirs(discovery).map((dir) => join(dir, 'projects'));
-  const allowed = roots.map((root) => resolve(root));
-  const turns: TimedTurn[] = [];
-  let partial = transcript.files.length > MAX_FILES;
-  for (const file of transcript.files.slice(0, MAX_FILES)) {
-    if (signal.aborted) throw abortError();
-    if (!file) {
-      partial = true;
-      continue;
-    }
-    const result = await readFileTurns(transcript, file, allowed, signal);
-    partial ||= result.partial;
-    for (const turn of result.turns) keepTurn(turns, turn);
-  }
-  return {
-    turns: turns.sort((a, b) => a.at - b.at).map(({ role, text }) => ({ role, text })),
-    partial: partial || turns.length === 0,
-  };
+  const [result] = await readWorkReviewTranscriptBatch([unit], discovery, signal);
+  return { turns: result!.turns, partial: result!.partial };
 }

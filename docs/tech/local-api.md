@@ -271,6 +271,8 @@ components:
       properties:
         status: {type: string, enum: [idle, running, failed]}
         message: {type: [string, "null"]}
+        phase: {type: string, enum: [preparing, writing], description: Optional progress stage for a Sources-backed review.}
+        coverage: {type: array, items: {type: string}, description: Evidence counts or limitations while preparing or when no new review is saved.}
         review: {anyOf: [{$ref: "#/components/schemas/WorkReviewVersion"}, {type: "null"}]}
         versions: {type: array, items: {type: integer, exclusiveMinimum: 0}}
         changed: {type: boolean}
@@ -800,7 +802,7 @@ paths:
         "502": { $ref: "#/components/responses/Error" }
   /api/work-review:
     get:
-      description: Read or poll a scoped review from local data. An optional version selects a saved revision. This read is available through the standard Paseo dashboard session and native reporting RPC and never starts a model run.
+      description: Read or poll a scoped review from local data. An optional version selects a saved revision. While a Sources-backed review runs, the same scope can return progress and evidence coverage alongside a saved version. A slow run can also supply a status message. This read is available through the standard Paseo dashboard session and native reporting RPC and never starts a model run.
       parameters:
         - { $ref: "#/components/parameters/start" }
         - { $ref: "#/components/parameters/end" }

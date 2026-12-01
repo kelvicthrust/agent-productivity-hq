@@ -12,7 +12,7 @@ import { GenerateReview } from './GenerateReview';
 import { ReviewButton } from './ReviewButton';
 import { ReviewAccount } from './ReviewAccount';
 import { ReviewAutomation } from './ReviewAutomation';
-import { CopyReview, ReviewReport } from './ReviewReport';
+import { CopyReview, ReviewEvidenceCoverage, ReviewReport } from './ReviewReport';
 import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
 
 export function WorkReviewSection() {
@@ -111,7 +111,7 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
           {state?.review && (noEvidence || evidenceChanged) && (
             <p role="status" className="text-copy text-ink-muted">
               {noEvidence
-                ? reviewEmptyMessage(true)
+                ? reviewEmptyMessage(true, state.message)
                 : state.locked
                   ? 'New evidence is available for this closed period.'
                   : 'New evidence is available for this period.'}
@@ -136,6 +136,7 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
               />
             </div>
           )}
+          <ReviewEvidenceCoverage coverage={state?.coverage} />
           {state?.review ? (
             <ReviewReport
               review={state.review}
@@ -183,7 +184,7 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
         <ReviewAccount result={account} />
         {activation && noEvidence && (
           <p className="text-copy text-ink-muted" role="status">
-            {reviewEmptyMessage(false)}
+            {reviewEmptyMessage(false, state?.message)}
           </p>
         )}
         {activation && state?.status === 'failed' && (
@@ -191,6 +192,7 @@ function ReviewScope({ filters, timeZone }: { filters: Filters; timeZone: string
             {state.message ?? 'The work review couldn’t be generated. Try again.'}
           </p>
         )}
+        {activation && <ReviewEvidenceCoverage coverage={state?.coverage} headingLevel={4} />}
       </section>
       <ReviewAutomation account={account} connections={connections} />
       <p role="status" className="sr-only">

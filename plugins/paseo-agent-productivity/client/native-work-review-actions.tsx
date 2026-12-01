@@ -2,14 +2,15 @@ import { Modal } from '@getpaseo/plugin/client/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
-import type { WorkReviewState } from '../shared/report-contracts.ts';
+import type { ReportInputs, WorkReviewState } from '../shared/report-contracts.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
-import { filtersQuery } from '../shared/reporting-filters.ts';
+import { filtersQuery, type Filters } from '../shared/reporting-filters.ts';
 import {
   availableReviewConnections,
   reviewAccountUnavailable,
   reviewDataDisclosure,
   reviewGenerationLabel,
+  reviewProgressLabel,
   reviewProviderName,
   waitingReviewConnection,
   type ReviewConnection,
@@ -30,6 +31,14 @@ import {
 
 export const nativeReviewAccountKey = (hostId: string) =>
   [...hostQueryKey(hostId), 'workReviewAccount'] as const;
+
+export function nativeReviewScope(filters: Filters) {
+  const { start, end, repos, provider, author } = filtersQuery(filters);
+  return { start, end, ...(repos ? { repos } : {}), provider, author };
+}
+
+export const nativeReviewKey = (hostId: string, query: ReportInputs['workReview']) =>
+  [...hostQueryKey(hostId), 'workReview', query] as const;
 
 const nativeReviewAutomationKey = (hostId: string) =>
   [...hostQueryKey(hostId), 'workReviewAutomation', null] as const;
@@ -343,7 +352,6 @@ export function NativeGenerateReview({
   state,
   connections,
   enabled = true,
-  onRequest,
   copyAction,
   renderActions,
   inlineConsent,
@@ -352,7 +360,6 @@ export function NativeGenerateReview({
   state: WorkReviewState;
   connections: ReviewConnection[];
   enabled?: boolean;
-  onRequest(): Promise<unknown>;
   copyAction?: ReactNode;
   renderActions(buttons: ReactNode, feedback: ReactNode, consent: ReactNode): ReactNode;
   inlineConsent?: boolean;
@@ -365,7 +372,7 @@ export function NativeGenerateReview({
   const action = useNativeAction();
   const displayedVersion = state.review?.version;
   const busy = enabled && (action.busy || state.status === 'running');
-  const { start, end, repos, provider, author } = filtersQuery(filters);
+  const scope = nativeReviewScope(filters);
 
   function confirmation(connection: ReviewConnection): PendingReview {
     return {
@@ -396,13 +403,10 @@ export function NativeGenerateReview({
   function confirm(selection: PendingReview) {
     void action.run(async () => {
       setSelected(null);
+      const queryKey = nativeReviewKey(hostId, scope);
       try {
-        await request('workReviewGenerate', {
-          start,
-          end,
-          ...(repos ? { repos } : {}),
-          provider,
-          author,
+        const nextState = await request('workReviewGenerate', {
+          ...scope,
           generationProvider: selection.connection.provider,
           source: selection.connection.source,
           consent: true,
@@ -413,18 +417,22 @@ export function NativeGenerateReview({
                 regenerateVersion: selection.regenerateVersion,
               }),
         });
+        await client.cancelQueries({ queryKey, exact: true });
+        client.setQueryData(queryKey, nextState);
       } catch (error) {
         void client.invalidateQueries({ queryKey: nativeReviewAccountKey(hostId), exact: true });
         throw error;
       } finally {
-        await onRequest();
+        // Reconcile a lost response by reading the original scope without repeating the write.
+        await client.invalidateQueries({ queryKey, exact: true });
       }
     });
   }
 
   const consentLabel =
     pending && reviewGenerationLabel(pending.connection, pending.regenerateVersion !== undefined);
-  const consentTitle = consentLabel && `${consentLabel} for ${formatRange(start, end)}?`;
+  const consentTitle =
+    consentLabel && `${consentLabel} for ${formatRange(scope.start, scope.end)}?`;
   const consent = pending && consentLabel && (
     <>
       <NativeText>
@@ -462,9 +470,11 @@ export function NativeGenerateReview({
     <>
       {busy && (
         <NativeText announce>
-          {state.review
-            ? 'Generating the work review…'
-            : 'The review will appear here when it’s ready.'}
+          {reviewProgressLabel(
+            state.phase,
+            state.review ? undefined : 'The review will appear here when it’s ready.',
+          )}
+          {state.status === 'running' && state.message && `\n${state.message}`}
         </NativeText>
       )}
       {enabled && state.status === 'idle' && <NativeProblem message={action.problem} />}

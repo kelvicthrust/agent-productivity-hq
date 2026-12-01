@@ -20,6 +20,9 @@ The [current design brief](../../DESIGN.md#product-follow-up) specifies the foll
 composition. The earlier prototype comparisons below remain evidence for their captured revisions.
 
 - Overview places the Work Review card between the headline metrics and the aligned chart.
+- Browser and Paseo both show the server's preparation and writing stages next to generation
+  actions. Evidence coverage stays inside the report, and any saved version remains readable
+  during an in-flight update. The same state is used in the browser opened from Paseo.
   The card shows the headline and up to two highlights from the saved review. Its dialog supports first generation and regeneration in place and groups report actions on the right. The same highlights lead the report in Delivery with their citations.
   Management opens the Work Review section in Delivery with the current filter scope. That section
   includes connection, generation, and automatic refresh controls in the web dashboard and both Paseo views. The

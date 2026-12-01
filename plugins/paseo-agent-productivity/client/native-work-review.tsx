@@ -4,12 +4,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, View, type ScrollView as NativeScrollView } from 'react-native';
 import type { WorkReviewEvidence, WorkReviewVersion } from '../shared/report-contracts.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
-import { filtersQuery, periodOf, type Filters } from '../shared/reporting-filters.ts';
+import { periodOf } from '../shared/reporting-filters.ts';
 import { colors } from '../shared/reporting-palette.ts';
 import {
   availableReviewConnections,
   reviewEmptyMessage,
   reviewHighlights,
+  reviewProgressLabel,
   reviewStartLabel,
 } from '../shared/work-review-provider.ts';
 import type { NativeRequest } from './native-api.ts';
@@ -40,6 +41,8 @@ import {
   NativeReviewAutomation,
   NativeReviewConnection,
   nativeReviewAccountKey,
+  nativeReviewKey,
+  nativeReviewScope,
   useNativeReviewAccount,
   useNativeReviewAutomation,
   useNativeReviewSettings,
@@ -55,15 +58,10 @@ const sections = [
 
 type EvidenceContext = { hostId: string; request: NativeRequest };
 
-function reviewScope(filters: Filters) {
-  const { start, end, repos, provider, author } = filtersQuery(filters);
-  return { start, end, ...(repos ? { repos } : {}), provider, author };
-}
-
 function useReview(version?: number) {
   const { hostId, request, filters, bootstrap } = useDashboard();
   const client = useQueryClient();
-  const query = { ...reviewScope(filters), ...(version === undefined ? {} : { version }) };
+  const query = { ...nativeReviewScope(filters), ...(version === undefined ? {} : { version }) };
   const followWeekly =
     version === undefined &&
     periodOf(filters, bootstrap) === 'this-week' &&
@@ -72,7 +70,7 @@ function useReview(version?: number) {
     filters.repos.length === 0;
   const automation = useNativeReviewAutomation(followWeekly);
   return useQuery({
-    queryKey: [...hostQueryKey(hostId), 'workReview', query],
+    queryKey: nativeReviewKey(hostId, query),
     queryFn: async () => {
       const state = await request('workReview', query);
       if (version === undefined && state.status === 'failed')
@@ -310,6 +308,16 @@ function ReviewContent({
         />
       ) : null}
       {beforeReport}
+      {state?.coverage && state.coverage.length > 0 && (
+        <NativeRow>
+          <NativeText heading>Evidence coverage</NativeText>
+          {state.coverage.map((note, index) => (
+            <NativeText key={index} tone="foregroundMuted">
+              • {note}
+            </NativeText>
+          ))}
+        </NativeRow>
+      )}
       {state?.review ? (
         <ReviewReport
           key={state.review.version}
@@ -319,7 +327,7 @@ function ReviewContent({
           renderHeadline={renderHeadline}
         />
       ) : showRunning && state?.status === 'running' ? (
-        <NativeText announce>Generating the work review…</NativeText>
+        <NativeText announce>{reviewProgressLabel(state.phase)}</NativeText>
       ) : showEmpty && state?.status === 'idle' ? (
         <NativeText tone="foregroundMuted">No review has been saved for this scope.</NativeText>
       ) : null}
@@ -329,7 +337,7 @@ function ReviewContent({
 
 export function NativeWorkReviewPreview() {
   const { filters } = useDashboard();
-  return <ReviewPreviewScope key={JSON.stringify(reviewScope(filters))} />;
+  return <ReviewPreviewScope key={JSON.stringify(nativeReviewScope(filters))} />;
 }
 
 function ReviewPreviewScope() {
@@ -359,13 +367,13 @@ function ReviewPreviewScope() {
   const summary =
     review?.headline ??
     (state?.status === 'running'
-      ? 'Generating the work review…'
+      ? reviewProgressLabel(state.phase)
       : result.isError || state?.status === 'failed'
         ? 'The work review couldn’t be loaded or generated.'
         : result.isPending
           ? 'Loading the work review…'
           : noEvidence
-            ? 'No work evidence for this period.'
+            ? (state.message ?? 'No work evidence for this period.')
             : `${startLabel} · ${range}`);
   const highlights = review ? reviewHighlights(review) : [];
 
@@ -476,7 +484,7 @@ function ReviewPreviewModal({
               <>
                 {noEvidence && (
                   <NativeText announce tone="foregroundMuted">
-                    {reviewEmptyMessage(Boolean(review))}
+                    {reviewEmptyMessage(Boolean(review), state.message)}
                   </NativeText>
                 )}
                 {!review && !result.isError && (
@@ -549,7 +557,6 @@ function ReviewPreviewModal({
               state={state}
               connections={connections}
               enabled={Boolean(canGenerate)}
-              onRequest={() => result.refetch()}
               copyAction={copyAction}
               renderActions={renderModal}
               inlineConsent
@@ -617,7 +624,7 @@ export function NativeWorkReview() {
   const settings = useNativeReviewSettings();
   return (
     <>
-      <ReviewScope key={JSON.stringify(reviewScope(filters))} settings={settings} />
+      <ReviewScope key={JSON.stringify(nativeReviewScope(filters))} settings={settings} />
       <NativeReviewAutomation settings={settings} />
     </>
   );
@@ -656,7 +663,7 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
         {firstReview && <NativeReviewConnection settings={settings} />}
         {noEvidence && (
           <NativeText announce tone="foregroundMuted">
-            {reviewEmptyMessage(Boolean(review))}
+            {reviewEmptyMessage(Boolean(review), result.data?.message)}
           </NativeText>
         )}
         {review && changed && status === 'idle' && version === undefined && !noEvidence && (
@@ -711,7 +718,6 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
             state={latestState}
             connections={settings.connections}
             enabled={Boolean(canGenerate)}
-            onRequest={() => result.refetch()}
             copyAction={copyAction}
             renderActions={renderReview}
           />

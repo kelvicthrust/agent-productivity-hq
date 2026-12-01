@@ -78,6 +78,29 @@ export function CopyReview({
   );
 }
 
+export function ReviewEvidenceCoverage({
+  coverage,
+  headingLevel = 3,
+  className = '',
+}: {
+  coverage?: string[];
+  headingLevel?: 3 | 4;
+  className?: string;
+}) {
+  if (!coverage?.length) return null;
+  const Heading = headingLevel === 3 ? 'h3' : 'h4';
+  return (
+    <section className={`border-t border-border pt-3 [overflow-wrap:anywhere] ${className}`}>
+      <Heading className="text-label font-semibold text-ink">Evidence coverage</Heading>
+      <ul className="mt-1 list-disc space-y-1 ps-5 text-copy text-ink-muted">
+        {coverage.map((note, index) => (
+          <li key={index}>{note}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function ReviewReport({
   review,
   timeZone,

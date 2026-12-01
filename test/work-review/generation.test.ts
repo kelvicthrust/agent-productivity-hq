@@ -8,6 +8,11 @@ import type { NetFetch } from '../../src/server/collectors/github/ports.ts';
 import { WORK_REVIEW_MODELS_URL, WORK_REVIEW_RESPONSES_URL } from '../../src/server/lib/net.ts';
 import { setMeta } from '../../src/server/db/queries/meta.ts';
 import { upsertPullRequests } from '../../src/server/db/queries/prs.ts';
+import { saveWorkNotes } from '../../src/server/db/queries/work-review.ts';
+import {
+  collectWorkReviewEvidence,
+  preparedWorkNoteKey,
+} from '../../src/server/services/work-review/evidence.ts';
 import { workReviewKeyring } from '../../src/server/services/work-review/keyring.ts';
 import {
   createWorkReviewWorker,
@@ -267,12 +272,12 @@ it('uses the Sources-owned Codex account for weekly and manual reviews without r
       ? { status: 'sign_in_required' as const }
       : { status: 'connected' as const, connectionId },
   );
-  const summarize = vi.fn<WorkReviewWorker['summarize']>(async ({ items }) => ({
-    headline: 'I improved the import.',
-    ids: [items[0]!.id],
-    bullets: [],
+  const summarize = vi.fn<WorkReviewWorker['summarize']>();
+  const write = vi.fn<NonNullable<WorkReviewWorker['write']>>(async ({ items }) => ({
+    summary: { headline: 'I improved the import.', ids: [items[0]!.id], bullets: [] },
+    notes: [],
   }));
-  const worker = vi.fn(() => ({ extract: vi.fn(), summarize }));
+  const worker = vi.fn(() => ({ extract: vi.fn(), summarize, write }));
   const appServer = scriptedAppServer(loadScenario('chatgpt-with-threads'));
   const server = await boot(tempConfig(), {
     now: () => NOW,
@@ -382,7 +387,8 @@ it('uses the Sources-owned Codex account for weekly and manual reviews without r
       });
     });
     expect(worker).toHaveBeenLastCalledWith('fixture-second-account');
-    expect(summarize).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(summarize).not.toHaveBeenCalled();
     expect(await (await get(automationPath)).json()).toMatchObject({ ready: false });
     expect((await post('/api/accounts/chatgpt/disconnect', {})).status).toBe(200);
     status.mockClear();
@@ -393,5 +399,207 @@ it('uses the Sources-owned Codex account for weekly and manual reviews without r
     expect(status).not.toHaveBeenCalled();
   } finally {
     await server.shutdown();
+  }
+});
+
+it('prepares a dense eight-day scope once and saves a cited review from one restricted writer call', async () => {
+  const db = memoryDb();
+  setMeta(db, 'setup_completed_at', '1');
+  setMeta(db, 'github_login', 'me');
+  addRepo(db, 'me/app');
+  const dayMs = 86_400_000;
+  for (let index = 0; index < 495; index++) {
+    const at = NOW - (index % 8) * dayMs - 1_000;
+    const id = index + 1;
+    addSession(db, { id, startedAt: at, name: `Investigate checkpoint ${id}`, repo: 'me/app' });
+    addEvent(db, { session: id, at });
+  }
+  upsertPullRequests(db, [
+    {
+      nodeId: 'fixture-checkpoint-pr',
+      repoId: 'me/app',
+      number: 1,
+      title: 'Improve import checkpoint handling',
+      url: 'https://github.com/me/app/pull/1',
+      authorLogin: 'me',
+      mergedByLogin: 'me',
+      mergedAt: NOW,
+      headRef: null,
+      baseRef: null,
+      mergeCommitSha: null,
+      commits: [],
+      commitsComplete: true,
+    },
+  ]);
+  const submitted = gate();
+  const release = gate();
+  const summarize = vi.fn<WorkReviewWorker['summarize']>();
+  const extract = vi.fn<WorkReviewWorker['extract']>();
+  const write = vi.fn<NonNullable<WorkReviewWorker['write']>>(async ({ items }) => {
+    submitted.release();
+    await release.promise;
+    const pr = items.find(({ kind }) => kind === 'shipped')!;
+    const session = items.find(({ kind }) => kind === 'session')!;
+    expect(items.length).toBeLessThanOrEqual(48);
+    expect(items.filter(({ kind }) => kind === 'session').length).toBeLessThanOrEqual(12);
+    expect(new Set(items.map(({ date }) => date)).size).toBe(8);
+    return {
+      summary: {
+        headline: 'I improved how imports save checkpoints.',
+        ids: [pr.id],
+        bullets: [
+          { kind: 'progress', text: 'I focused on checkpoint investigation.', ids: [session.id] },
+        ],
+      },
+      notes: [
+        {
+          id: session.id,
+          notes: [{ kind: 'progress', text: 'I focused on checkpoint investigation.' }],
+        },
+      ],
+    };
+  });
+  const readAccount = vi.fn(async () => ({
+    account: { status: 'connected' as const, message: null, account: null },
+    connectionId: 'synthetic-sources-account',
+  }));
+  const service = createWorkReviewService({
+    db,
+    now: () => NOW,
+    timezone: TZ,
+    providers: [
+      {
+        provider: 'chatgpt',
+        source: 'sources',
+        read: readAccount,
+        worker: () => ({ extract, summarize, write }),
+      },
+    ],
+  });
+  const filters = { start: '2026-10-28', end: '2026-11-04' };
+
+  try {
+    const started = await service.requestGeneration(filters, false, 'chatgpt', 'sources');
+    expect(started).toMatchObject({ status: 'running', phase: 'preparing' });
+    expect(started.coverage?.join(' ')).toContain('495 session-days');
+    await submitted.promise;
+    expect(service.read(filters)).toMatchObject({ status: 'running', phase: 'writing' });
+    expect(await service.requestGeneration(filters, false, 'chatgpt', 'sources')).toMatchObject({
+      status: 'running',
+    });
+    release.release();
+    await service.idle();
+    const completed = service.read(filters);
+    expect(completed.status, completed.message ?? '').toBe('idle');
+    expect(completed.review).toMatchObject({
+      version: 1,
+      headlineEvidence: [{ id: 'fixture-checkpoint-pr', kind: 'pr' }],
+      bullets: [
+        { evidence: [{ kind: 'session', notes: ['I focused on checkpoint investigation.'] }] },
+      ],
+    });
+    expect(completed.review?.coverage.join(' ')).toContain('of 495 scoped session-days');
+    expect(completed.changed).toBe(false);
+    expect(await service.requestGeneration(filters, false, 'chatgpt', 'sources')).toEqual(
+      completed,
+    );
+    expect(readAccount).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
+    expect(extract).not.toHaveBeenCalled();
+    expect(summarize).not.toHaveBeenCalled();
+
+    const revising = gate();
+    const finishRevision = gate();
+    write.mockImplementationOnce(async () => {
+      revising.release();
+      await finishRevision.promise;
+      throw new Error('Synthetic model failure');
+    });
+    try {
+      await service.requestGeneration(filters, true, 'chatgpt', 'sources', 1);
+      await revising.promise;
+      expect(service.read(filters)).toMatchObject({ status: 'running', phase: 'writing' });
+      expect(service.read(filters, 1)).toEqual(completed);
+      finishRevision.release();
+      await service.idle();
+      expect(service.read(filters)).toMatchObject({
+        status: 'failed',
+        message: 'The review could not be completed. Try generating it again.',
+      });
+      expect(service.read(filters, 1)).toEqual(completed);
+    } finally {
+      finishRevision.release();
+    }
+  } finally {
+    release.release();
+    await service.close();
+  }
+});
+
+it('allows retry when evidence is unavailable and keeps evaluated empty scopes empty', async () => {
+  const db = memoryDb();
+  setMeta(db, 'setup_completed_at', '1');
+  addSession(db, { id: 1, provider: 'claude', psid: 'unavailable', startedAt: NOW });
+  addEvent(db, { session: 1, at: NOW });
+  const write = vi.fn<NonNullable<WorkReviewWorker['write']>>();
+  const service = createWorkReviewService({
+    db,
+    now: () => NOW,
+    timezone: TZ,
+    providers: [
+      {
+        provider: 'chatgpt',
+        source: 'sources',
+        read: async () => ({
+          account: { status: 'connected', account: null, message: null },
+          connectionId: 'fixture',
+        }),
+        worker: () => ({ write, extract: vi.fn(), summarize: vi.fn() }),
+      },
+    ],
+  });
+  const filters = { start: '2026-11-04', end: '2026-11-04' };
+  try {
+    await service.requestGeneration(filters, false, 'chatgpt', 'sources');
+    await service.idle();
+    const result = service.read(filters);
+    expect(result).toMatchObject({
+      status: 'failed',
+      review: null,
+      versions: [],
+      message: 'HQ found activity for these dates, but no usable evidence for a Work Review.',
+    });
+    expect(result.empty).toBeUndefined();
+    expect(result.coverage?.join(' ')).toContain('1 scoped session-day');
+    expect(write).not.toHaveBeenCalled();
+
+    const { sessionDays } = collectWorkReviewEvidence(
+      db,
+      { ...filters, provider: 'all', author: 'mine', gran: 'day', repos: [], timezone: TZ },
+      NOW,
+    );
+    const [day] = sessionDays;
+    expect(day).toBeDefined();
+    saveWorkNotes(
+      db,
+      preparedWorkNoteKey(day!.cacheKey),
+      day!.fingerprint,
+      day!.sourceHash,
+      NOW,
+      [],
+      false,
+    );
+    await service.requestGeneration(filters, false, 'chatgpt', 'sources');
+    await service.idle();
+    expect(service.read(filters)).toMatchObject({
+      status: 'idle',
+      empty: true,
+      review: null,
+      versions: [],
+      message: 'The selected evidence did not contain a work update for these dates.',
+    });
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    await service.close();
   }
 });

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import {
   reviewDataDisclosure,
   reviewGenerationLabel,
+  reviewProgressLabel,
   type ReviewConnection,
 } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import type { WorkReviewState } from '../../../../shared/contracts/work-review';
@@ -144,13 +145,19 @@ export function GenerateReview({
             }}
           />
         ))}
-      {busy && (
-        <p className="order-last basis-full text-right text-copy text-ink-muted" role="status">
-          {state.review
-            ? 'Generating the work review…'
-            : 'The review will appear here when it’s ready.'}
-        </p>
-      )}
+      <p
+        className="order-last basis-full text-right text-copy text-ink-muted empty:sr-only"
+        role="status"
+      >
+        {busy &&
+          reviewProgressLabel(
+            state.phase,
+            state.review ? undefined : 'The review will appear here when it’s ready.',
+          )}
+        {state.status === 'running' && state.message && (
+          <span className="block">{state.message}</span>
+        )}
+      </p>
       {generate.isError && state.status === 'idle' && (
         <p role="alert" className="order-last basis-full text-right text-copy text-danger">
           {error}

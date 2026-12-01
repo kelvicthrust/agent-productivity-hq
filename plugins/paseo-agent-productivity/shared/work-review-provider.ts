@@ -1,6 +1,7 @@
 import type {
   WorkReviewAccount,
   WorkReviewProvider,
+  WorkReviewState,
   WorkReviewVersion,
 } from './report-contracts.ts';
 
@@ -64,7 +65,17 @@ export function reviewHighlights(review: WorkReviewVersion) {
     .slice(0, 2);
 }
 
-export function reviewEmptyMessage(hasReport: boolean) {
+export function reviewProgressLabel(
+  phase: WorkReviewState['phase'],
+  fallback = 'Generating the work review…',
+) {
+  if (phase === 'preparing') return 'Preparing evidence…';
+  if (phase === 'writing') return 'Writing review…';
+  return fallback;
+}
+
+export function reviewEmptyMessage(hasReport: boolean, message?: string | null) {
+  if (message) return message;
   return hasReport
     ? 'There’s no usable work evidence for an update. Showing your last saved review.'
     : 'There’s no work evidence for this period.';
@@ -72,10 +83,10 @@ export function reviewEmptyMessage(hasReport: boolean) {
 
 export function reviewDataDisclosure({ provider, source }: ReviewSelection) {
   if (provider === 'claude') {
-    return 'HQ sends selected session excerpts and pull request metadata to Anthropic using your Claude plan allowance.';
+    return 'HQ sends selected session excerpts and pull request metadata to Anthropic using your Claude plan allowance. This single request can include previously derived session notes.';
   }
   if (source === 'legacy') {
     return 'HQ sends selected session excerpts and pull request metadata to OpenAI using your connected ChatGPT plan allowance.';
   }
-  return 'HQ sends selected session excerpts and pull request metadata to OpenAI using the ChatGPT account signed into Codex at send time. This uses that account’s plan allowance. Codex can also send your global Codex instructions and the path of an empty working folder.';
+  return 'HQ sends selected session excerpts and pull request metadata to OpenAI using the ChatGPT account signed into Codex at send time. This single request can include previously derived session notes. This uses that account’s plan allowance. Codex can also send your global Codex instructions and the path of an empty working folder.';
 }
