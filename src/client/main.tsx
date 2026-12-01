@@ -1,4 +1,3 @@
-import { Theme } from '@astryxdesign/core/theme';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -8,13 +7,12 @@ import { createAppRouter } from './app/router';
 import { openPaseoSession } from './lib/api';
 import { isPaseoBrowser } from './lib/paseoBrowser';
 import { createQueryClient } from './lib/queryClient';
+import { DashboardAppearance } from './theme/appearance';
 import './theme/globals.css';
-import { crewTheme } from './theme/generated/crewTheme';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root element');
 
-// Light only for the MVP (owner decision): mode="light" pins data-theme on <html>.
 const queryClient = createQueryClient();
 const app = createRoot(root);
 
@@ -22,9 +20,7 @@ function render(content: ReactNode) {
   app.render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <Theme theme={crewTheme} mode="light">
-          {content}
-        </Theme>
+        <DashboardAppearance>{content}</DashboardAppearance>
       </QueryClientProvider>
     </StrictMode>,
   );

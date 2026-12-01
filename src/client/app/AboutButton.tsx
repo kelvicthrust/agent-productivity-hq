@@ -6,13 +6,16 @@ import {
   aboutDescription,
   aboutLinks,
   aboutTitle,
+  darkModeLabel,
 } from '../../../plugins/paseo-agent-productivity/shared/about';
 import { BrandMark } from '../components/BrandMark';
 import { Icon } from '../components/Icon';
+import { useDashboardAppearance } from '../theme/appearance';
 import { APPBAR_BUTTON } from './appBarButton';
 
 export function AboutButton() {
   const [open, setOpen] = useState(false);
+  const { dark, setDark } = useDashboardAppearance();
 
   return (
     <>
@@ -44,6 +47,25 @@ export function AboutButton() {
                 <dt className="text-ink-muted">App version</dt>
                 <dd className="font-semibold tabular-nums">{manifest.version}</dd>
               </dl>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={dark}
+                onClick={() => setDark(!dark)}
+                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 border-t border-border py-2 text-ink"
+              >
+                {darkModeLabel}
+                <span
+                  aria-hidden="true"
+                  className={`flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 ${
+                    dark ? 'justify-end border-action bg-action' : 'border-control-border bg-sunken'
+                  }`}
+                >
+                  <span
+                    className={`size-3.5 rounded-full ${dark ? 'bg-on-action' : 'bg-ink-muted'}`}
+                  />
+                </span>
+              </button>
               <ul>
                 {aboutLinks.map(({ href, label }) => (
                   <li key={href} className="border-t border-border">

@@ -2,9 +2,8 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import { useId, useMemo, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import type { BucketShape, ChartLayout, Rect } from '../shared/reporting-chart-layout.ts';
-import { colors } from '../shared/reporting-palette.ts';
-import { providerColors } from './native-report-details.tsx';
-import { useDashboardLayout } from './native-ui.tsx';
+import type { Palette } from '../shared/reporting-palette.ts';
+import { useDashboardLayout, usePalette } from './native-ui.tsx';
 import { dashboardDisplayFont } from './web.ts';
 
 /** Paseo icons occupy a square. Tall and wide plots are clipped to their actual height. */
@@ -51,6 +50,7 @@ export function PlotLabel({
   align?: 'left' | 'center' | 'right';
   children: ReactNode;
 }) {
+  const colors = usePalette();
   return (
     <Text
       pointerEvents="none"
@@ -74,6 +74,7 @@ export function PlotLabel({
 }
 
 function PlotPanelTitle({ y, title, unit }: { y: number; title: string; unit: string }) {
+  const colors = usePalette();
   const { web } = useDashboardLayout();
   return (
     <View
@@ -104,15 +105,16 @@ function PlotPanelTitle({ y, title, unit }: { y: number; title: string; unit: st
   );
 }
 
-const pattern = (id: string, type: 'claude' | 'coverage') =>
+const pattern = (colors: Palette, id: string, type: 'claude' | 'coverage') =>
   type === 'claude'
-    ? `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${providerColors.claude}"/><rect width="1.4" height="5" fill="${colors['hatch-light']}"/></pattern>`
+    ? `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${colors['series-claude']}"/><rect width="1.4" height="5" fill="${colors['hatch-light']}"/></pattern>`
     : `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="${colors['surface-sunken']}"/><circle cx="2.5" cy="2.5" r="1.2" fill="${colors['coverage-hatch']}"/></pattern>`;
 
 type Swatch =
   'delivery' | 'codex' | 'claude' | 'unavailable' | 'zero' | 'complete' | 'partial' | 'none';
 
 export function ChartSwatch({ kind }: { kind: Swatch }) {
+  const colors = usePalette();
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const unavailable = `${id}-coverage`;
   const claude = `${id}-claude`;
@@ -124,12 +126,12 @@ export function ChartSwatch({ kind }: { kind: Swatch }) {
   const rail = { x: 0, y: 3, width, height: 5 };
   const marks: Record<Swatch, string> = {
     delivery: box(full, colors['series-delivery'], ' rx="1"'),
-    codex: box(full, providerColors.codex, ' rx="1"'),
-    claude: `<defs>${pattern(claude, 'claude')}</defs>${box(full, stripe, ' rx="1"')}`,
-    unavailable: `<defs>${pattern(unavailable, 'coverage')}</defs>${box(full, hatch)}`,
+    codex: box(full, colors['series-codex'], ' rx="1"'),
+    claude: `<defs>${pattern(colors, claude, 'claude')}</defs>${box(full, stripe, ' rx="1"')}`,
+    unavailable: `<defs>${pattern(colors, unavailable, 'coverage')}</defs>${box(full, hatch)}`,
     zero: box({ ...full, y: 8, height: 1.5 }, colors['text-muted']),
     complete: box(rail, colors['border-strong']),
-    partial: `<defs>${pattern(unavailable, 'coverage')}</defs>${box(rail, hatch, ` stroke="${colors['coverage-hatch']}" stroke-width="0.75"`)}`,
+    partial: `<defs>${pattern(colors, unavailable, 'coverage')}</defs>${box(rail, hatch, ` stroke="${colors['coverage-hatch']}" stroke-width="0.75"`)}`,
     none: box(
       { ...rail, x: 0.5, width: 13 },
       colors.surface,
@@ -144,13 +146,14 @@ export function ChartSwatch({ kind }: { kind: Swatch }) {
 }
 
 export function ClaudeModelFill({ width }: { width: number }) {
+  const colors = usePalette();
   const id = `model-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   return (
     <ReportSvg
       width={width}
       height={10}
       layers={[
-        `<defs>${pattern(id, 'claude')}</defs>${box({ x: 0, y: 0, width, height: 10 }, `url(#${id})`, ' rx="5"')}`,
+        `<defs>${pattern(colors, id, 'claude')}</defs>${box({ x: 0, y: 0, width, height: 10 }, `url(#${id})`, ' rx="5"')}`,
       ]}
     />
   );
@@ -160,7 +163,12 @@ function box(rect: Rect, fill: string, extra = '') {
   return `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="${fill}"${extra}/>`;
 }
 
-function marks({ delivery, usage, rail }: BucketShape, hatch: string, claude: string): string {
+function marks(
+  colors: Palette,
+  { delivery, usage, rail }: BucketShape,
+  hatch: string,
+  claude: string,
+): string {
   const zero = colors['text-muted'];
   let markup = '';
   if (delivery.kind !== 'empty') {
@@ -174,7 +182,7 @@ function marks({ delivery, usage, rail }: BucketShape, hatch: string, claude: st
   if (usage.kind === 'stack') {
     markup += usage.segments
       .map((segment) =>
-        box(segment.rect, segment.provider === 'claude' ? claude : providerColors.codex),
+        box(segment.rect, segment.provider === 'claude' ? claude : colors['series-codex']),
       )
       .join('');
   }
@@ -189,7 +197,7 @@ function marks({ delivery, usage, rail }: BucketShape, hatch: string, claude: st
   return markup;
 }
 
-function chartLayers(layout: ChartLayout, id: string) {
+function chartLayers(colors: Palette, layout: ChartLayout, id: string) {
   const panels = [layout.delivery, layout.usage];
   const grids = panels
     .flatMap(({ ticks }) =>
@@ -205,12 +213,12 @@ function chartLayers(layout: ChartLayout, id: string) {
   for (let i = 0; i < layout.buckets.length; i += batchSize) {
     const hatch = `${id}-coverage-${i}`;
     const claude = `${id}-claude-${i}`;
-    const patterns = `<defs>${pattern(hatch, 'coverage')}${pattern(claude, 'claude')}</defs>`;
+    const patterns = `<defs>${pattern(colors, hatch, 'coverage')}${pattern(colors, claude, 'claude')}</defs>`;
     layers.push(
       patterns +
         layout.buckets
           .slice(i, i + batchSize)
-          .map((shape) => marks(shape, `url(#${hatch})`, `url(#${claude})`))
+          .map((shape) => marks(colors, shape, `url(#${hatch})`, `url(#${claude})`))
           .join(''),
     );
   }
@@ -235,9 +243,13 @@ export function NativeChartDrawing({
   cursor: number;
   hovered: number;
 }) {
+  const colors = usePalette();
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const { width, height, delivery, usage } = layout;
-  const { grids, layers } = useMemo(() => chartLayers(layout, `hq${id}`), [layout, id]);
+  const { grids, layers } = useMemo(
+    () => chartLayers(colors, layout, `hq${id}`),
+    [colors, layout, id],
+  );
   const selectedBand = layout.buckets[selected]?.band;
   const hoveredBand = hovered !== selected ? layout.buckets[hovered]?.band : undefined;
   const cursorBand = layout.buckets[cursor]?.band;

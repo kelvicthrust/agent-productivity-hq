@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
-import { colors } from '../shared/reporting-palette.ts';
 import { NativeAccount } from './native-accounts.tsx';
 import { useNativeAction } from './native-api.ts';
 import { formatDay, formatInstant, int } from './native-report-details.tsx';
@@ -22,6 +21,7 @@ import {
   NativeCard,
   NativeProblem,
   NativeText,
+  usePalette,
 } from './native-ui.tsx';
 
 const sourceNames = { codex: 'Codex', claude: 'Claude Code', paseo: 'Paseo', github: 'GitHub' };
@@ -113,22 +113,24 @@ function accountStatus(account: AccountStatus, report: SourceReport['chatgptCove
 }
 
 const statusAppearance = {
-  ok: { color: colors.success, icon: 'check' },
-  warn: { color: colors.warning, icon: 'alert' },
-  danger: { color: colors.danger, icon: 'alert' },
-  neutral: { color: colors['text-muted'], icon: 'circle' },
+  ok: { color: 'success', icon: 'check' },
+  warn: { color: 'warning', icon: 'alert' },
+  danger: { color: 'danger', icon: 'alert' },
+  neutral: { color: 'text-muted', icon: 'circle' },
 } as const;
 
 function StatusIcon({ tone }: { tone: Tone }) {
+  const colors = usePalette();
   const { color, icon } = statusAppearance[tone];
-  return <ReportIcon name={icon} color={color} size={14} />;
+  return <ReportIcon name={icon} color={colors[color]} size={14} />;
 }
 
 function StatusLine({ text, tone }: Status) {
+  const colors = usePalette();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
       <StatusIcon tone={tone} />
-      <ReportText strong size={12} color={statusAppearance[tone].color}>
+      <ReportText strong size={12} color={colors[statusAppearance[tone].color]}>
         {text}
       </ReportText>
     </View>
@@ -144,6 +146,7 @@ export function NativeSourceCoverage({
   pill?: boolean;
   detail?: boolean;
 }) {
+  const colors = usePalette();
   const { bootstrap, navigate } = useDashboard();
   const [open, setOpen] = useState(false);
   const sources = useDashboardQuery('sources');
@@ -424,6 +427,7 @@ function SourceRow({
   refresh: ReturnType<typeof useDashboardRefresh>;
   clock: ReportTime;
 }) {
+  const colors = usePalette();
   const status = sourceStatus(source);
   const name = source.name ?? sourceNames[source.id];
   const retry =

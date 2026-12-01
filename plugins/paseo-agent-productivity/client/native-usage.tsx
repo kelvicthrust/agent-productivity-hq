@@ -9,7 +9,6 @@ import type {
   UsageGroup,
 } from '../shared/report-contracts.ts';
 import { compactCount as compactNumber } from '../shared/reporting-chart-utils.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import { NativeBuddy } from './native-hq-crew.tsx';
 import {
   formatDay,
@@ -19,8 +18,8 @@ import {
   periodNotHappened,
   providerNames,
   providersInScope,
-  reportCardStyle,
   usageScope,
+  useReportStyles,
 } from './native-report-details.tsx';
 import {
   hostQueryKey,
@@ -48,6 +47,7 @@ import {
   NativeCard,
   NativeText,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 const ROOTS_PAGE_SIZE = 15;
@@ -92,6 +92,8 @@ function Ledger({
   categories: UsageCategoriesResponse;
   scope: string;
 }) {
+  const colors = usePalette();
+  const { reportCardStyle } = useReportStyles();
   const codex = categories.codex;
   const claude = categories.claude;
   const data = categories[provider];
@@ -220,6 +222,7 @@ function Ledger({
 type TreeColumns = ReturnType<typeof usageColumns> | undefined;
 
 function LinkedPullRequests({ session, phone }: { session: Session; phone: boolean }) {
+  const colors = usePalette();
   const { bootstrap, changeFilters, navigate } = useDashboard();
   if (session.linkStatus === 'unlinked') return <ReportLinkBadge kind="unlinked" />;
   if (session.linkStatus !== 'linked') {
@@ -277,6 +280,7 @@ function SessionRow({
   parentOutside?: boolean;
   nested?: boolean;
 }) {
+  const colors = usePalette();
   const { bootstrap } = useDashboard();
   const [expanded, setExpanded] = useState(false);
   const timezone = bootstrap.timezone;
@@ -384,6 +388,7 @@ function GroupRoots({
   parameters: UsageFilters;
   columns: TreeColumns;
 }) {
+  const colors = usePalette();
   const { hostId, request } = useDashboard();
   const [showUnknown, setShowUnknown] = useState(false);
   const query = { ...parameters, groupKey, limit: ROOTS_PAGE_SIZE };
@@ -518,6 +523,7 @@ function Group({
   toggle(): void;
   first: boolean;
 }) {
+  const colors = usePalette();
   const label = group.label ?? groupKey;
   const summary = (
     <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
@@ -592,6 +598,7 @@ function Group({
 }
 
 function UsageNotice({ text, warning }: { text: string; warning?: boolean }) {
+  const colors = usePalette();
   return (
     <View
       style={{

@@ -10,7 +10,6 @@ import {
   useWindowDimensions,
   type TextInput,
 } from 'react-native';
-import { colors } from '../shared/reporting-palette.ts';
 import type { DiscoveredRepo, GithubRepoAccount, Repo } from './native-types.ts';
 import {
   requestMessage,
@@ -30,6 +29,7 @@ import {
   NativeRow,
   NativeText,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 const accessLabels: Record<Repo['accessState'], string> = {
@@ -47,6 +47,7 @@ function RepositoryDropdown({
   children: ReactNode;
   onClose(): void;
 }) {
+  const colors = usePalette();
   const { width, height } = useWindowDimensions();
   const [visibleHeight, setVisibleHeight] = useState(height);
   const [bounds, setBounds] = useState<{ x: number; y: number; width: number; height: number }>();
@@ -305,6 +306,7 @@ function TrackedRepository({
   onRemove(id: string): void;
   sources?: { compact: boolean; first: boolean };
 }) {
+  const colors = usePalette();
   const action = useNativeAction();
   const [confirming, setConfirming] = useState(false);
 
@@ -626,6 +628,7 @@ function StoppedRepository({
   compact: boolean;
   onTrack(repo: Repo): void;
 }) {
+  const colors = usePalette();
   const action = useNativeAction();
   return (
     <View

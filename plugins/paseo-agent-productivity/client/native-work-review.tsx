@@ -5,7 +5,6 @@ import { Pressable, Text, View, type ScrollView as NativeScrollView } from 'reac
 import type { WorkReviewEvidence, WorkReviewVersion } from '../shared/report-contracts.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
 import { periodOf } from '../shared/reporting-filters.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import {
   availableReviewConnections,
   reviewEmptyMessage,
@@ -27,6 +26,7 @@ import {
   NativeText,
   useColors,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 import {
   NativeGenerateReview,
@@ -87,6 +87,7 @@ function useReview(version?: number) {
 }
 
 function EvidenceRow({ item, context }: { item: WorkReviewEvidence; context: EvidenceContext }) {
+  const colors = usePalette();
   const [open, setOpen] = useState(false);
   const { compact } = useDashboardLayout();
   const { hostId, request } = context;
@@ -302,6 +303,7 @@ function copyReviewText(review: WorkReviewVersion, range: string) {
 }
 
 function CopyFeedback({ outcome, text }: CopyResult) {
+  const colors = usePalette();
   return outcome === 'done' ? (
     <NativeText announce>Copied to clipboard.</NativeText>
   ) : (
@@ -427,6 +429,7 @@ export function NativeWorkReviewPreview() {
 }
 
 function ReviewPreviewScope() {
+  const colors = usePalette();
   const context = useDashboard();
   const { filters, bootstrap } = context;
   const result = useReview();

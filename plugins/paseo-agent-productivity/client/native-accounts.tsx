@@ -2,7 +2,6 @@ import * as paseo from '@getpaseo/plugin/client';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { useCallback, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { colors } from '../shared/reporting-palette.ts';
 import type { AccountStatus } from './native-types.ts';
 import {
   NativeRequestError,
@@ -18,6 +17,7 @@ import {
   NativeProblem,
   NativeText,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 type AccountId = 'github' | 'chatgpt';
@@ -145,6 +145,7 @@ export function NativeAccount({
   onCheckSources(): void;
   setup?: boolean;
 }) {
+  const colors = usePalette();
   const provider = providers[id];
   const { compact } = useDashboardLayout();
   const action = useNativeAction();

@@ -136,15 +136,19 @@ test('a narrow scene labels workspace rooms and subagents whose parent is absent
   assert.equal(scene.rooms.find((room) => room.id === child.id)?.name, 'Subagent · 789abc');
 });
 
-test('the embedded roof and ground loops each have three distinct transparent frames', () => {
-  for (const [kind, frames] of Object.entries(inkFrames)) {
-    assert.equal(new Set(frames).size, 3);
-    for (const uri of frames) {
-      const png = Buffer.from(uri.split(',')[1], 'base64');
-      assert.equal(png.subarray(1, 4).toString(), 'PNG');
-      assert.equal(png.readUInt32BE(16), 1000);
-      assert.equal(png.readUInt32BE(20), kind === 'roof' ? 48 : 14);
-      assert.equal(png.readUInt8(25), 6);
+test('both palettes have three distinct transparent frames for each roof and ground loop', () => {
+  for (const palette of Object.values(inkFrames)) {
+    for (const [kind, frames] of Object.entries(palette)) {
+      assert.equal(new Set(frames).size, 3);
+      for (const uri of frames) {
+        const png = Buffer.from(uri.split(',')[1], 'base64');
+        assert.equal(png.subarray(1, 4).toString(), 'PNG');
+        assert.equal(png.readUInt32BE(16), 1000);
+        assert.equal(png.readUInt32BE(20), kind === 'roof' ? 48 : 14);
+        assert.equal(png.readUInt8(25), 6);
+      }
     }
   }
+  assert.notDeepEqual(inkFrames.light.roof, inkFrames.dark.roof);
+  assert.notDeepEqual(inkFrames.light.ground, inkFrames.dark.ground);
 });

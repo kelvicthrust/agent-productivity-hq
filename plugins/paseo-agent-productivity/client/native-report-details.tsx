@@ -1,5 +1,5 @@
 import { ExternalLink, Icon } from '@getpaseo/plugin/client/ui';
-import { type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Pressable, Text, View, type TextStyle, type ViewStyle } from 'react-native';
 import type {
   AuthorFilter,
@@ -9,13 +9,17 @@ import type {
   PullRequest,
   UsageCoverage,
 } from '../shared/report-contracts.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import { NativeBuddy, NativeCrewArt } from './native-hq-crew.tsx';
-import { cardShadow, NativeButton, NativeText, useDashboardLayout } from './native-ui.tsx';
+import {
+  cardShadow,
+  NativeButton,
+  NativeText,
+  useDashboardLayout,
+  usePalette,
+} from './native-ui.tsx';
 import { dashboardDisplayFont } from './web.ts';
 
 export const providerNames = { codex: 'Codex', claude: 'Claude Code' } as const;
-export const providerColors = { codex: colors['series-codex'], claude: colors['series-claude'] };
 export const providersInScope = (provider: ProviderFilter): Provider[] =>
   provider === 'all' ? ['codex', 'claude'] : [provider];
 
@@ -92,6 +96,8 @@ export const measured = (coverage?: UsageCoverage) =>
   coverage === 'ok' || coverage === 'partial' || coverage === 'stale';
 
 export function ReportNotice({ text, warning = false }: { text: string; warning?: boolean }) {
+  const colors = usePalette();
+  const { reportCaption } = useReportStyles();
   return (
     <View
       style={{
@@ -149,20 +155,27 @@ export function RangeNotices({
   );
 }
 
-const linkBadges = {
-  evidence: ['Evidence link', 'Circle', colors.action, colors['selection-surface'], 'transparent'],
-  owner: ['Owner-confirmed', 'Check', colors.text, colors.surface, colors.text],
-  suggested: [
-    'Suggested',
-    'CircleDashed',
-    colors['text-muted'],
-    colors.surface,
-    colors['control-border'],
-  ],
-  unlinked: ['Unlinked', 'Minus', colors['text-muted'], colors['surface-sunken'], 'transparent'],
-} as const satisfies Record<LinkClass, readonly [string, string, string, string, string]>;
-
 export function ReportLinkBadge({ kind }: { kind: LinkClass }) {
+  const colors = usePalette();
+  const { reportCaption } = useReportStyles();
+  const linkBadges = {
+    evidence: [
+      'Evidence link',
+      'Circle',
+      colors.action,
+      colors['selection-surface'],
+      'transparent',
+    ],
+    owner: ['Owner-confirmed', 'Check', colors.text, colors.surface, colors.text],
+    suggested: [
+      'Suggested',
+      'CircleDashed',
+      colors['text-muted'],
+      colors.surface,
+      colors['control-border'],
+    ],
+    unlinked: ['Unlinked', 'Minus', colors['text-muted'], colors['surface-sunken'], 'transparent'],
+  } as const satisfies Record<LinkClass, readonly [string, string, string, string, string]>;
   const [label, icon, color, backgroundColor, borderColor] = linkBadges[kind];
   return (
     <View
@@ -214,6 +227,8 @@ export function ReportPrRow({
   index: number;
   last: boolean;
 }) {
+  const colors = usePalette();
+  const { reportBody, reportCaption } = useReportStyles();
   const href = githubUrl(pr.url);
   const title = <Text style={{ ...reportBody, fontWeight: '600', flexShrink: 1 }}>{pr.title}</Text>;
   return (
@@ -250,29 +265,35 @@ export function ReportPrRow({
   );
 }
 
-export const reportCardStyle: ViewStyle = {
-  ...cardShadow,
-  padding: 16,
-  gap: 12,
-  borderWidth: 1,
-  borderColor: colors.border,
-  borderRadius: 14,
-  backgroundColor: colors.surface,
-};
-
-export const reportCaption: TextStyle = {
-  color: colors['text-muted'],
-  fontSize: 12,
-  lineHeight: 16,
-};
-
-export const reportBody: TextStyle = { color: colors.text, fontSize: 14, lineHeight: 20 };
-export const reportData: TextStyle = {
-  color: colors.text,
-  fontSize: 13,
-  lineHeight: 18,
-  fontVariant: ['tabular-nums'],
-};
+export function useReportStyles() {
+  const colors = usePalette();
+  return useMemo(
+    () => ({
+      reportCardStyle: {
+        ...cardShadow,
+        padding: 16,
+        gap: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: 14,
+        backgroundColor: colors.surface,
+      } satisfies ViewStyle,
+      reportCaption: {
+        color: colors['text-muted'],
+        fontSize: 12,
+        lineHeight: 16,
+      } satisfies TextStyle,
+      reportBody: { color: colors.text, fontSize: 14, lineHeight: 20 } satisfies TextStyle,
+      reportData: {
+        color: colors.text,
+        fontSize: 13,
+        lineHeight: 18,
+        fontVariant: ['tabular-nums'],
+      } satisfies TextStyle,
+    }),
+    [colors],
+  );
+}
 
 export function ReportCard({
   title,
@@ -286,6 +307,7 @@ export function ReportCard({
   children: ReactNode;
 }) {
   const { web } = useDashboardLayout();
+  const { reportCardStyle, reportCaption } = useReportStyles();
   return (
     <View style={reportCardStyle}>
       <View
@@ -321,6 +343,7 @@ export function ReportProviderLabel({
   provider: Provider;
   strong?: boolean;
 }) {
+  const { reportData, reportCaption } = useReportStyles();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <NativeBuddy provider={provider} size={15} />
@@ -332,6 +355,8 @@ export function ReportProviderLabel({
 }
 
 export function ReportEmptyRepos({ onAdd, compact = false }: { onAdd(): void; compact?: boolean }) {
+  const colors = usePalette();
+  const { reportBody } = useReportStyles();
   return (
     <View
       style={{
@@ -368,6 +393,8 @@ export function ReportSegments<Value extends string>({
   value: Value;
   onChange(value: Value): void;
 }) {
+  const colors = usePalette();
+  const { reportBody } = useReportStyles();
   return (
     <View
       accessibilityRole="radiogroup"
@@ -377,7 +404,7 @@ export function ReportSegments<Value extends string>({
         flexDirection: 'row',
         flexWrap: 'wrap',
         maxWidth: '100%',
-        backgroundColor: '#F0EFEF',
+        backgroundColor: colors['surface-sunken'],
         padding: 1,
         borderRadius: 18,
       }}

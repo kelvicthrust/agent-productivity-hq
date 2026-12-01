@@ -42,8 +42,10 @@ const {
   copyText: vi.fn(),
 }));
 vi.mock('@getpaseo/plugin/client', () => ({
-  useSettings: (definition: { id: string }) =>
-    definition.id === 'handoffs' ? mockUseHandoffSettings() : mockUseSettings(),
+  useSettings: (definition: { id: string }) => {
+    if (definition.id === 'display') return { status: 'ready', values: { darkMode: false } };
+    return definition.id === 'handoffs' ? mockUseHandoffSettings() : mockUseSettings();
+  },
   useRpc: ({ name }: { name: string }) => {
     switch (name) {
       case 'dashboard.launch':

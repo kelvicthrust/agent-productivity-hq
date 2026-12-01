@@ -20,8 +20,8 @@ const EYES = {
 
 /** The ink a critter's closed or crossed eyes are drawn in: the neutral blob's own grey, the others' dark ink. */
 const MARK: Record<BuddyKind, string> = {
-  claude: 'stroke-ink',
-  codex: 'stroke-ink',
+  claude: 'stroke-critter-ink',
+  codex: 'stroke-critter-ink',
   unknown: 'stroke-series-neutral',
 };
 
@@ -94,19 +94,25 @@ function Eyes({ kind, mood }: { kind: BuddyKind; mood: BuddyMood }) {
       <>
         {[left, right].map((x) => (
           <g key={x}>
-            <circle className="fill-white stroke-ink" cx={x} cy={y} r="2.5" strokeWidth={0.7} />
-            <circle className="fill-ink" cx={x} cy={y + 0.4} r="1.1" />
+            <circle
+              className="fill-white stroke-critter-ink"
+              cx={x}
+              cy={y}
+              r="2.5"
+              strokeWidth={0.7}
+            />
+            <circle className="fill-critter-ink" cx={x} cy={y + 0.4} r="1.1" />
           </g>
         ))}
       </>
     );
   }
-  const className = kind === 'unknown' ? 'fill-series-neutral' : 'fill-ink';
+  const className = kind === 'unknown' ? 'fill-series-neutral' : 'fill-critter-ink';
   return (
     <>
       <circle className={className} cx={left} cy={y} r="1.3" />
       <circle className={className} cx={right} cy={y} r="1.3" />
-      {kind === 'claude' && <circle className="fill-ink" cx="10" cy="12.9" r="1" />}
+      {kind === 'claude' && <circle className="fill-critter-ink" cx="10" cy="12.9" r="1" />}
     </>
   );
 }

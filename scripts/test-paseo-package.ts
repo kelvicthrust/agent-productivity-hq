@@ -373,6 +373,12 @@ async function checkPackagedService(plugin: string, scratch: string) {
     assert.equal(launch.ok, true);
     assert.ok(launch.ticket && launch.expiresAt && launch.expiresAt > Date.now());
     assert.equal((await protectedProbe('/paseo/', { headers: tailscaleHeaders })).status, 200);
+    // The first-paint script also loads before redemption, behind the same Tailscale identity gate.
+    assert.equal((await protectedProbe('/appearance.js')).status, 403);
+    const appearance = await protectedProbe('/appearance.js', { headers: tailscaleHeaders });
+    assert.equal(appearance.status, 200);
+    assert.match(appearance.headers.get('content-type') ?? '', /^text\/javascript/);
+    await appearance.arrayBuffer();
     const redeem = () =>
       protectedProbe(PASEO_HANDOFF_PATH, {
         method: 'POST',

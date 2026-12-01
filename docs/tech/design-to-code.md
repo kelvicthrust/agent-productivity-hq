@@ -38,9 +38,11 @@ use the info tone and an explicit label.
 
 ## Product follow-up
 
-The browser dashboard and Setup put an icon-only About button in the app bar. Its Astryx Dialog
-shows the build's package version and project links, with the creator credit in the dialog footer.
-External links open in a separate tab.
+The browser and Paseo dashboard and Setup provide an icon-only About button. The dialog shows the
+build version, an accessible **Dark mode** switch, project links, and creator credit. The browser
+stores the preference per origin and reads it before first paint. Paseo stores it in device settings
+for the plugin installation. Both use the same generated palettes, including modal content,
+reporting SVGs, and the HQ illustrations. Paseo controls its dialog header and other host chrome.
 
 The [current design brief](../../DESIGN.md#product-follow-up) specifies the following production
 composition. The earlier prototype comparisons below remain evidence for their captured revisions.

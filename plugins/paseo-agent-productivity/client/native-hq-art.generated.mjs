@@ -126,13 +126,13 @@ function FoxFace() {
 		transform: "translate(-303 -172)",
 		children: [
 			/* @__PURE__ */ jsx("circle", {
-				className: "fill-ink stroke-none",
+				className: "fill-critter-ink stroke-none",
 				cx: "295.5",
 				cy: "145.6",
 				r: "3.1"
 			}),
 			/* @__PURE__ */ jsx("circle", {
-				className: "fill-ink stroke-none",
+				className: "fill-critter-ink stroke-none",
 				cx: "309.9",
 				cy: "145.6",
 				r: "3.1"
@@ -2774,8 +2774,8 @@ var EYES = {
 };
 /** The ink a critter's closed or crossed eyes are drawn in: the neutral blob's own grey, the others' dark ink. */
 var MARK = {
-	claude: "stroke-ink",
-	codex: "stroke-ink",
+	claude: "stroke-critter-ink",
+	codex: "stroke-critter-ink",
 	unknown: "stroke-series-neutral"
 };
 function Body({ kind }) {
@@ -2855,18 +2855,18 @@ function Eyes({ kind, mood }) {
 		});
 	}
 	if (kind === "codex") return /* @__PURE__ */ jsx(Fragment, { children: [left, right].map((x) => /* @__PURE__ */ jsxs("g", { children: [/* @__PURE__ */ jsx("circle", {
-		className: "fill-white stroke-ink",
+		className: "fill-white stroke-critter-ink",
 		cx: x,
 		cy: y,
 		r: "2.5",
 		strokeWidth: .7
 	}), /* @__PURE__ */ jsx("circle", {
-		className: "fill-ink",
+		className: "fill-critter-ink",
 		cx: x,
 		cy: y + .4,
 		r: "1.1"
 	})] }, x)) });
-	const className = kind === "unknown" ? "fill-series-neutral" : "fill-ink";
+	const className = kind === "unknown" ? "fill-series-neutral" : "fill-critter-ink";
 	return /* @__PURE__ */ jsxs(Fragment, { children: [
 		/* @__PURE__ */ jsx("circle", {
 			className,
@@ -2881,7 +2881,7 @@ function Eyes({ kind, mood }) {
 			r: "1.3"
 		}),
 		kind === "claude" && /* @__PURE__ */ jsx("circle", {
-			className: "fill-ink",
+			className: "fill-critter-ink",
 			cx: "10",
 			cy: "12.9",
 			r: "1"

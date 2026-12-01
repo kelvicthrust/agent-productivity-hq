@@ -2,9 +2,8 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { EvidenceItem, LinkClass, Session } from '../shared/report-contracts.ts';
-import { colors as palette } from '../shared/reporting-palette.ts';
 import { formatInstant, providerNames } from './native-report-details.tsx';
-import { useColors } from './native-ui.tsx';
+import { useColors, usePalette } from './native-ui.tsx';
 
 export const linkLabels = {
   evidence: 'Evidence link',
@@ -88,14 +87,16 @@ const iconPaths = {
 
 export function ReportIcon({
   name,
-  color = palette['text-muted'],
+  color,
   size = 16,
 }: {
   name: keyof typeof iconPaths;
   color?: string;
   size?: number;
 }) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="${iconPaths[name]}" fill="${name === 'dot' ? color : 'none'}" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"${name === 'suggested' ? ' stroke-dasharray="1 2"' : ''}/></svg>`;
+  const palette = usePalette();
+  const ink = color ?? palette['text-muted'];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="${iconPaths[name]}" fill="${name === 'dot' ? ink : 'none'}" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"${name === 'suggested' ? ' stroke-dasharray="1 2"' : ''}/></svg>`;
   return (
     <View
       aria-hidden
@@ -118,6 +119,7 @@ export function ReportDisclosure({
   onPress(): void;
   compact?: boolean;
 }) {
+  const palette = usePalette();
   return (
     <Pressable
       accessibilityRole="button"
@@ -160,6 +162,7 @@ export function ReportText({
   accessibilityLabel?: string;
   singleLine?: boolean;
 }) {
+  const palette = usePalette();
   return (
     <Text
       accessibilityLabel={accessibilityLabel}
@@ -181,6 +184,7 @@ export function ReportText({
 }
 
 export function ReportLinkBadge({ kind }: { kind: keyof typeof linkLabels }) {
+  const palette = usePalette();
   const evidence = kind === 'evidence';
   const owner = kind === 'owner';
   const suggested = kind === 'suggested';

@@ -10,7 +10,7 @@ import {
   LineBoilFilter,
   Roof,
 } from '../plugins/paseo-agent-productivity/client/native-hq-art.generated.mjs';
-import { hqColors } from '../plugins/paseo-agent-productivity/client/native-hq-palette.generated.ts';
+import { hqPalettes } from '../plugins/paseo-agent-productivity/shared/hq-palette.ts';
 
 const root = new URL('../', import.meta.url);
 const source = [
@@ -18,7 +18,8 @@ const source = [
   'src/client/features/hq/HqScene.tsx',
   'src/client/features/hq/sceneFilters.tsx',
   'src/client/features/hq/sketch.ts',
-  'src/client/theme/generated/tokens.css',
+  'plugins/paseo-agent-productivity/shared/hq-palette.ts',
+  'plugins/paseo-agent-productivity/shared/reporting-palette.ts',
 ];
 const hashes = createHash('sha256');
 for (const path of source) hashes.update(readFileSync(new URL(path, root)));
@@ -47,41 +48,45 @@ async function generateFrames() {
       deviceScaleFactor: 1,
     });
     const art = { roof: [Roof(), 48], ground: [Ground(), 14] } as const;
-    const colorRules = Object.entries(hqColors)
-      .flatMap(([name, value]) => [
-        `.fill-${name} { fill: ${value}; }`,
-        `.stroke-${name} { stroke: ${value}; }`,
-      ])
-      .join('\n');
-    const frames: Record<string, string[]> = {};
-    for (const [name, [drawing, height]] of Object.entries(art)) {
-      frames[name] = [];
-      for (const seed of LINE_BOIL_SEEDS) {
-        const defs = renderToStaticMarkup(
-          createElement(
-            'svg',
-            null,
-            createElement('defs', null, LineBoilFilter({ id: 'ink', seed })),
-          ),
-        ).slice('<svg>'.length, -'</svg>'.length);
-        const markup = renderToStaticMarkup(drawing).replace('><g ', `>${defs}<g `);
-        await page.setContent(`<!doctype html><style>
-          body { margin: 0; }
-          svg { display: block; width: 1000px; height: ${height}px; }
-          svg > g { filter: url(#ink); }
-          .fill-none { fill: none; }
-          ${colorRules}
-          </style>${markup}`);
-        const image = await page.screenshot({
-          omitBackground: true,
-          clip: { x: 0, y: 0, width: 1000, height },
-        });
-        frames[name].push(`data:image/png;base64,${image.toString('base64')}`);
+    const palettes: Record<string, Record<string, string[]>> = {};
+    for (const [mode, colors] of Object.entries(hqPalettes)) {
+      const colorRules = Object.entries(colors)
+        .flatMap(([name, value]) => [
+          `.fill-${name} { fill: ${value}; }`,
+          `.stroke-${name} { stroke: ${value}; }`,
+        ])
+        .join('\n');
+      const frames: Record<string, string[]> = {};
+      for (const [name, [drawing, height]] of Object.entries(art)) {
+        frames[name] = [];
+        for (const seed of LINE_BOIL_SEEDS) {
+          const defs = renderToStaticMarkup(
+            createElement(
+              'svg',
+              null,
+              createElement('defs', null, LineBoilFilter({ id: 'ink', seed })),
+            ),
+          ).slice('<svg>'.length, -'</svg>'.length);
+          const markup = renderToStaticMarkup(drawing).replace('><g ', `>${defs}<g `);
+          await page.setContent(`<!doctype html><style>
+            body { margin: 0; }
+            svg { display: block; width: 1000px; height: ${height}px; }
+            svg > g { filter: url(#ink); }
+            .fill-none { fill: none; }
+            ${colorRules}
+            </style>${markup}`);
+          const image = await page.screenshot({
+            omitBackground: true,
+            clip: { x: 0, y: 0, width: 1000, height },
+          });
+          frames[name].push(`data:image/png;base64,${image.toString('base64')}`);
+        }
       }
+      palettes[mode] = frames;
     }
     writeFileSync(
       fileURLToPath(output),
-      `${header}export const inkFrames = ${JSON.stringify(frames, null, 2)} as const;\n`,
+      `${header}export const inkFrames = ${JSON.stringify(palettes, null, 2)} as const;\n`,
     );
   } finally {
     await browser.close();

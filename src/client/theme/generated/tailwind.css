@@ -39,6 +39,7 @@ Durations have no Tailwind theme namespace: use duration-(--dur-press).
   --color-row-hover: var(--color-row-hover);
   --color-toast-link: var(--color-toast-link);
   --color-hatch-light: var(--color-hatch-light);
+  --color-critter-ink: #1F1B16;
 
   /* fonts, radii, shadows */
   --font-sans: var(--font-sans);

@@ -3,7 +3,6 @@ import { createContext, useCallback, useContext, useRef, useState, type ReactNod
 import { View } from 'react-native';
 import type { NativeOperation } from '../shared/native.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
-import { colors as palette } from '../shared/reporting-palette.ts';
 import {
   applyChange,
   defaultFilters,
@@ -24,6 +23,7 @@ import {
   NativeText,
   useColors,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 
 export type DashboardPage =
@@ -173,6 +173,7 @@ export function ReportingFilters({
 }: {
   page: 'overview' | 'trends' | 'delivery' | 'work-review' | 'usage';
 }) {
+  const palette = usePalette();
   const { filters, bootstrap, changeFilters } = useDashboard();
   const { compact } = useDashboardLayout();
   const colors = useColors();

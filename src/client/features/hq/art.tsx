@@ -83,8 +83,8 @@ export function FoxBody() {
 export function FoxFace() {
   return (
     <g transform="translate(-303 -172)">
-      <circle className="fill-ink stroke-none" cx="295.5" cy="145.6" r="3.1" />
-      <circle className="fill-ink stroke-none" cx="309.9" cy="145.6" r="3.1" />
+      <circle className="fill-critter-ink stroke-none" cx="295.5" cy="145.6" r="3.1" />
+      <circle className="fill-critter-ink stroke-none" cx="309.9" cy="145.6" r="3.1" />
       <circle className="fill-ink stroke-none" cx="302.7" cy="150.4" r="1.4" />
     </g>
   );

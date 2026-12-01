@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View, type DimensionValue } from 'react-native';
 import type { ModelShare, Provider, YearResponse } from '../shared/report-contracts.ts';
 import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import { layoutYearGrid } from '../shared/reporting-year-layout.ts';
 import { ClaudeModelFill, PlotLabel, ReportSvg } from './native-chart-drawing.tsx';
 import { NativeSeriesChart } from './native-chart.tsx';
@@ -13,15 +12,12 @@ import {
   formatDayWithWeekday,
   int,
   periodNotHappened,
-  providerColors,
   providersInScope,
   RangeNotices,
-  reportBody,
   ReportCard,
-  reportCaption,
-  reportData,
   ReportProviderLabel,
   usageScope,
+  useReportStyles,
 } from './native-report-details.tsx';
 import {
   ReportLoading,
@@ -29,7 +25,7 @@ import {
   useDashboardQuery,
   useReportFilters,
 } from './native-reporting.tsx';
-import { useDashboardLayout } from './native-ui.tsx';
+import { useDashboardLayout, usePalette } from './native-ui.tsx';
 
 export function NativeTrends() {
   const { filters } = useDashboard();
@@ -79,15 +75,11 @@ function TrendsActivity({ rangeKey, phone }: { rangeKey: string; phone: boolean 
   );
 }
 
-const heat = [
-  colors['surface-sunken'],
-  colors['heat-1'],
-  colors['heat-2'],
-  colors['heat-3'],
-  colors['heat-4'],
-];
+const heatRoles = ['surface-sunken', 'heat-1', 'heat-2', 'heat-3', 'heat-4'] as const;
 
 function YearCard({ select, phone }: { select(period: RecordPeriod): void; phone: boolean }) {
+  const colors = usePalette();
+  const { reportCaption, reportData } = useReportStyles();
   const { filters } = useDashboard();
   const { repos, author } = useReportFilters();
   const query = useDashboardQuery('year', { repos, author });
@@ -100,10 +92,10 @@ function YearCard({ select, phone }: { select(period: RecordPeriod): void; phone
       style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
     >
       <Text style={reportCaption}>Fewer</Text>
-      {heat.map((backgroundColor) => (
+      {heatRoles.map((role) => (
         <View
-          key={backgroundColor}
-          style={{ width: 11, height: 11, borderRadius: 3, backgroundColor }}
+          key={role}
+          style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: colors[role] }}
         />
       ))}
       <Text style={reportCaption}>More</Text>
@@ -179,6 +171,7 @@ function MergeCalendar({
   range: Pick<RecordPeriod, 'start' | 'end'>;
   select(period: RecordPeriod): void;
 }) {
+  const colors = usePalette();
   const [width, setWidth] = useState(0);
   const scroller = useRef<ScrollView>(null);
   const positioned = useRef(0);
@@ -189,10 +182,10 @@ function MergeCalendar({
       grid.cells
         .map(
           ({ x, y, level, inRange }) =>
-            `<rect x="${x}" y="${y}" width="${grid.cell}" height="${grid.cell}" rx="3" fill="${heat[level]}"${inRange ? ` stroke="${colors.text}" stroke-width="1.2"` : ''}/>`,
+            `<rect x="${x}" y="${y}" width="${grid.cell}" height="${grid.cell}" rx="3" fill="${colors[heatRoles[level]]}"${inRange ? ` stroke="${colors.text}" stroke-width="1.2"` : ''}/>`,
         )
         .join(''),
-    [grid],
+    [grid, colors],
   );
   const active = hovered ? grid.cells.find((cell) => cell.date === hovered) : undefined;
   return (
@@ -300,6 +293,8 @@ function ProviderModels({
   share?: ModelShare | undefined;
   wide: boolean;
 }) {
+  const colors = usePalette();
+  const { reportBody, reportData, reportCaption } = useReportStyles();
   const rows = share?.rows ?? [];
   const coverage = share?.coverage;
   const [width, setWidth] = useState(0);
@@ -366,7 +361,7 @@ function ProviderModels({
                     style={{
                       width: `${percent}%` as DimensionValue,
                       height: 10,
-                      backgroundColor: providerColors[provider],
+                      backgroundColor: colors[`series-${provider}`],
                       borderRadius: 5,
                     }}
                   />

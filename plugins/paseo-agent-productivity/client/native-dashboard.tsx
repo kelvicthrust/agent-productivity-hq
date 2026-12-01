@@ -2,10 +2,10 @@ import type { PluginScreenProps } from '@getpaseo/plugin/client';
 import { View } from 'react-native';
 import { formatRange } from '../shared/reporting-dates.ts';
 import { periodOf } from '../shared/reporting-filters.ts';
-import { colors } from '../shared/reporting-palette.ts';
 import type { NativeRequest } from './native-api.ts';
 import { NativeAbout } from './native-about.tsx';
 import { NativeDelivery } from './native-delivery.tsx';
+import type { NativeDisplay } from './native-display.ts';
 import { NativeOverview, NativeOverviewHeading } from './native-overview.tsx';
 import { NativeRosterPanel } from './native-roster.tsx';
 import { useDashboardRefresh } from './native-refresh.ts';
@@ -24,6 +24,7 @@ import {
   NativeProblem,
   NativeText,
   useDashboardLayout,
+  usePalette,
 } from './native-ui.tsx';
 import { NativeUsage } from './native-usage.tsx';
 import { NativeWorkReview, NativeWorkReviewPreview } from './native-work-review.tsx';
@@ -40,6 +41,7 @@ const names = {
 
 export function NativeDashboard({
   host,
+  display,
   navigation,
   page,
   request,
@@ -47,12 +49,14 @@ export function NativeDashboard({
   onOpenOwnerSettings,
   onOpenDashboard,
 }: Pick<PluginScreenProps, 'host' | 'navigation'> & {
+  display: NativeDisplay;
   page: DashboardPage;
   request: NativeRequest;
   onSetupRequired(): void;
   onOpenOwnerSettings(): void;
   onOpenDashboard(): void;
 }) {
+  const colors = usePalette();
   const refresh = useDashboardRefresh();
   const { compact } = useDashboardLayout();
   const { bootstrap, filters, navigate } = useDashboard();
@@ -86,7 +90,7 @@ export function NativeDashboard({
         iconOnly={compact}
         onPress={onOpenDashboard}
       />
-      <NativeAbout version={bootstrap.version} />
+      <NativeAbout version={bootstrap.version} display={display} />
     </NativeActions>
   );
   const refreshNotice = (
