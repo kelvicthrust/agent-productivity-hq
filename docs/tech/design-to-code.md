@@ -31,6 +31,11 @@ Reviewers check them against the browser reference. Record any surface or state
 that could not be rendered. Behavior tests and compile checks supplement the
 visual comparison.
 
+The workspace badges live in Paseo's own sidebar. They use the host's
+`WorkspaceRowBadge` and leave the activity indicator to Paseo. Native input
+and confirmed handoffs use the warning tone. Inferred review suggestions
+use the info tone and an explicit label.
+
 ## Product follow-up
 
 The browser dashboard and Setup put an icon-only About button in the app bar. Its Astryx Dialog

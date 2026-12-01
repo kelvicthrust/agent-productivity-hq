@@ -2,6 +2,7 @@ import type {
   PluginClientContext,
   PluginOpenScreenInput,
   PluginScreenProps,
+  PluginWorkspaceCommandContext,
 } from '@getpaseo/plugin/client';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,24 +13,28 @@ import { ConfigureLauncher } from '../client/settings.tsx';
 import contribute from '../index.client.tsx';
 
 const {
-  useSettings,
+  mockUseSettings,
+  mockUseHandoffSettings,
   launch,
   handoff,
   installRuntime,
   native,
   installNativeRuntime,
+  handoffs,
   usePaseo,
   useWorkspace,
   listWorkspaces,
   externalBrowser,
   copyText,
 } = vi.hoisted(() => ({
-  useSettings: vi.fn(),
+  mockUseSettings: vi.fn(),
+  mockUseHandoffSettings: vi.fn(),
   launch: vi.fn(),
   handoff: vi.fn(),
   installRuntime: vi.fn(),
   native: vi.fn(),
   installNativeRuntime: vi.fn(),
+  handoffs: vi.fn(),
   usePaseo: vi.fn(),
   useWorkspace: vi.fn(),
   listWorkspaces: vi.fn(),
@@ -37,7 +42,8 @@ const {
   copyText: vi.fn(),
 }));
 vi.mock('@getpaseo/plugin/client', () => ({
-  useSettings,
+  useSettings: (definition: { id: string }) =>
+    definition.id === 'handoffs' ? mockUseHandoffSettings() : mockUseSettings(),
   useRpc: ({ name }: { name: string }) => {
     switch (name) {
       case 'dashboard.launch':
@@ -50,6 +56,8 @@ vi.mock('@getpaseo/plugin/client', () => ({
         return native;
       case 'dashboard.native-runtime-install':
         return installNativeRuntime;
+      case 'handoffs.read':
+        return handoffs;
       default:
         throw new Error(`Unknown RPC ${name}`);
     }
@@ -131,6 +139,15 @@ vi.mock('@getpaseo/plugin/client/ui', () => ({
     </div>
   ),
   SettingsSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  SettingsSwitch: ({
+    label,
+    value,
+    onValueChange,
+  }: {
+    label: string;
+    value: boolean;
+    onValueChange: (value: boolean) => void;
+  }) => <button onClick={() => onValueChange(!value)}>{label}</button>,
 }));
 vi.mock('react-native', () => {
   type NativeStyle = CSSProperties & { marginStart?: CSSProperties['marginInlineStart'] };
@@ -252,7 +269,7 @@ const readyHandoff = () => ({ ok: true, url: privateUrl, ticket, validForMs: 120
 const theme = { colors: {} } as PluginScreenProps['theme'];
 const layout = { compact: false, platform: 'web' } as const;
 
-it('marks a workspace that needs input until the pending request clears', () => {
+it('shows explicit workflow handoffs during background work and gives pending input priority', () => {
   const removeBadge = vi.fn();
   const addWorkspaceRowBadgeItem = vi.fn<PluginClientContext['addWorkspaceRowBadgeItem']>(
     () => removeBadge,
@@ -268,21 +285,119 @@ it('marks a workspace that needs input until the pending request clears', () => 
   useWorkspace.mockImplementation((id, select) =>
     id === workspaceId ? select({ status: 'needs_input', indicator: 'running' }) : null,
   );
-  const row = (id: string) => <Badge host={host} layout={layout} theme={theme} workspaceId={id} />;
+  const queryClient = new QueryClient();
+  const row = (id: string) => (
+    <QueryClientProvider client={queryClient}>
+      <Badge host={host} layout={layout} theme={theme} workspaceId={id} />
+    </QueryClientProvider>
+  );
   const { rerender } = render(row('another-workspace'));
   expect(screen.queryByText('Needs your answer')).toBeNull();
 
   rerender(row(workspaceId));
   expect(screen.getByText('Needs your answer').getAttribute('data-tone')).toBe('warning');
 
-  useWorkspace.mockImplementation((_, select) =>
-    select({ status: 'running', indicator: 'running' }),
+  const handoff = { 'agent-productivity.action-needed': true };
+  useWorkspace.mockImplementation((id, select) =>
+    id === workspaceId
+      ? select({ status: 'running', indicator: 'running', metadata: handoff })
+      : null,
   );
   rerender(row(workspaceId));
+  expect(screen.getByText('Action needed').getAttribute('data-tone')).toBe('warning');
   expect(screen.queryByText('Needs your answer')).toBeNull();
+
+  rerender(row('another-workspace'));
+  expect(screen.queryByText('Action needed')).toBeNull();
+
+  useWorkspace.mockImplementation((_, select) =>
+    select({ status: 'needs_input', metadata: handoff }),
+  );
+  rerender(row(workspaceId));
+  expect(screen.getByText('Needs your answer')).toBeTruthy();
+  expect(screen.queryByText('Action needed')).toBeNull();
+
+  useWorkspace.mockImplementation((_, select) => select({ status: 'running' }));
+  rerender(row(workspaceId));
+  expect(screen.queryByText('Needs your answer')).toBeNull();
+  expect(screen.queryByText('Action needed')).toBeNull();
+
+  useWorkspace.mockImplementation((_, select) =>
+    select({ status: 'running', metadata: { 'agent-productivity.action-needed': 'true' } }),
+  );
+  rerender(row(workspaceId));
+  expect(screen.queryByText('Action needed')).toBeNull();
 
   dispose?.();
   expect(removeBadge).toHaveBeenCalledOnce();
+});
+
+it('clears only the explicit handoff on the selected host and workspace', async () => {
+  const removeCommand = vi.fn();
+  const addCommandCenterItem = vi.fn<PluginClientContext['addCommandCenterItem']>(({ id }) =>
+    id === 'clear-action-needed' ? removeCommand : () => {},
+  );
+  const dispose = contribute({
+    addSidebarHeaderItem: () => () => {},
+    addScreen: () => () => {},
+    addSettingsScreen: () => () => {},
+    addCommandCenterItem,
+  } as unknown as PluginClientContext);
+  const command = addCommandCenterItem.mock.calls[0]![0];
+  if (command.context !== 'workspace') throw new Error('Expected a workspace command');
+  const setMetadata = vi.fn();
+  const ref = vi.fn(() => ({ setMetadata }));
+  const workspaceRef = { hostId: host.id, id: workspaceId };
+  const context = {
+    workspace: {
+      ref: workspaceRef,
+      status: 'needs_input',
+      metadata: { 'agent-productivity.action-needed': true, 'another-plugin.flag': true },
+    },
+    paseo: { workspaces: { ref } },
+  } as unknown as PluginWorkspaceCommandContext;
+
+  await command.onSelect(context);
+  expect(ref).toHaveBeenCalledWith(workspaceRef);
+  expect(setMetadata).toHaveBeenCalledExactlyOnceWith({ 'agent-productivity.action-needed': null });
+
+  dispose?.();
+  expect(removeCommand).toHaveBeenCalledOnce();
+});
+
+it('gives recorded PDLC input priority and shows a suggestion only with consent', async () => {
+  const addWorkspaceRowBadgeItem = vi.fn<PluginClientContext['addWorkspaceRowBadgeItem']>(
+    () => () => {},
+  );
+  contribute({
+    addSidebarHeaderItem: () => () => {},
+    addScreen: () => () => {},
+    addSettingsScreen: () => () => {},
+    addWorkspaceRowBadgeItem,
+  } as unknown as PluginClientContext);
+  const { Component: Badge } = addWorkspaceRowBadgeItem.mock.calls[0]![0];
+  const client = new QueryClient();
+  useWorkspace.mockImplementation((_, select) => select({ status: 'running' }));
+  const result = { pending: ['pdlc-workspace'], suggestions: [{ workspaceId, stamp: 'turn' }] };
+  handoffs.mockResolvedValue(result);
+  const row = (id: string) => (
+    <QueryClientProvider client={client}>
+      <Badge host={host} layout={layout} theme={theme} workspaceId={id} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(row('pdlc-workspace'));
+  expect((await screen.findByText('Action needed')).getAttribute('data-tone')).toBe('warning');
+  rerender(row(workspaceId));
+  expect(screen.queryByText('Review suggested')).toBeNull();
+
+  mockUseHandoffSettings.mockReturnValue({ status: 'ready', values: { suggestFromReplies: true } });
+  rerender(row(workspaceId));
+  expect((await screen.findByText('Review suggested')).getAttribute('data-tone')).toBe('info');
+  useWorkspace.mockImplementation((_, select) =>
+    select({ status: 'running', metadata: { 'agent-productivity.dismissed-review': 'turn' } }),
+  );
+  rerender(row(workspaceId));
+  expect(screen.queryByText('Review suggested')).toBeNull();
 });
 
 type BrowserTarget = Parameters<
@@ -393,6 +508,11 @@ function openDashboard() {
 }
 
 beforeEach(() => {
+  handoffs.mockReset().mockResolvedValue({ pending: [], suggestions: [] });
+  mockUseHandoffSettings.mockReset().mockReturnValue({
+    status: 'ready',
+    values: { suggestFromReplies: false },
+  });
   copyText.mockReset().mockResolvedValue(undefined);
   native.mockReset().mockImplementation(async ({ operation }) => {
     if (operation === 'bootstrap') return ok({ setupComplete: true });
@@ -413,7 +533,7 @@ beforeEach(() => {
   externalBrowser.open = undefined;
   listWorkspaces.mockReset().mockResolvedValue(workspacePage([workspaceId]));
   usePaseo.mockReset().mockReturnValue({ workspaces: { list: listWorkspaces } });
-  useSettings.mockReset().mockReturnValue({
+  mockUseSettings.mockReset().mockReturnValue({
     status: 'ready',
     values: { workspaceId, privateUrl: 'https://old.example.ts.net' },
   });
@@ -425,7 +545,7 @@ it.each([
   { label: 'a fresh install', workspace: '' },
   { label: 'an upgrade with a saved workspace', workspace: workspaceId },
 ])('opens the system browser on desktop for $label', async ({ workspace }) => {
-  useSettings.mockReturnValue({
+  mockUseSettings.mockReturnValue({
     status: 'ready',
     values: { workspaceId: workspace, privateUrl: '' },
   });
@@ -440,7 +560,7 @@ it.each([
   expect(handoff).toHaveBeenCalledExactlyOnceWith({});
   expect(launch).not.toHaveBeenCalled();
   expect(openBrowser).not.toHaveBeenCalled();
-  expect(useSettings).not.toHaveBeenCalled();
+  expect(mockUseSettings).not.toHaveBeenCalled();
   expect(listWorkspaces).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Choose' })).toBeNull();
 
@@ -537,7 +657,7 @@ it('opens the private dashboard on iOS without the entity state provider', async
   await waitFor(() => expect(openExternal).toHaveBeenCalledExactlyOnceWith(handoffUrl));
   expect(handoff).toHaveBeenCalledTimes(1);
   expect(openBrowser).not.toHaveBeenCalled();
-  expect(useSettings).not.toHaveBeenCalled();
+  expect(mockUseSettings).not.toHaveBeenCalled();
   expect(usePaseo).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole('button', { name: 'Leave launcher' }));
@@ -547,7 +667,7 @@ it('opens the private dashboard on iOS without the entity state provider', async
 
   render(<ConfigureLauncher host={host} layout={phoneLayout} theme={theme} />);
   expect(screen.getByText('Use Paseo Desktop to repair saved launcher settings.')).toBeTruthy();
-  expect(useSettings).not.toHaveBeenCalled();
+  expect(mockUseSettings).not.toHaveBeenCalled();
   expect(usePaseo).not.toHaveBeenCalled();
 });
 
@@ -662,27 +782,31 @@ it('ignores a launch result from the host the phone left', async () => {
 
 it('offers a reset for invalid saved settings and shows the ready state after a successful reset', () => {
   const reset = vi.fn(async () => true);
-  useSettings.mockReturnValue({ status: 'invalid', reset });
+  mockUseSettings.mockReturnValue({ status: 'invalid', reset });
   const view = <ConfigureLauncher host={host} layout={layout} theme={theme} />;
   const { rerender } = render(view);
 
   fireEvent.click(screen.getByRole('button', { name: 'Reset settings' }));
   expect(reset).toHaveBeenCalledTimes(1);
 
-  useSettings.mockReturnValue({ status: 'ready', values: { workspaceId: '', privateUrl: '' } });
+  mockUseSettings.mockReturnValue({ status: 'ready', values: { workspaceId: '', privateUrl: '' } });
   rerender(<ConfigureLauncher host={host} layout={layout} theme={theme} />);
   expect(screen.getByText('Launcher settings are ready.')).toBeTruthy();
 });
 
 it('displays a reset failure and keeps the reset action available', () => {
   const reset = vi.fn(async () => false);
-  useSettings.mockReturnValue({ status: 'invalid', reset });
+  mockUseSettings.mockReturnValue({ status: 'invalid', reset });
   const { rerender } = render(<ConfigureLauncher host={host} layout={layout} theme={theme} />);
 
   fireEvent.click(screen.getByRole('button', { name: 'Reset settings' }));
   expect(reset).toHaveBeenCalledTimes(1);
 
-  useSettings.mockReturnValue({ status: 'invalid', reset, saveError: 'Could not reset settings.' });
+  mockUseSettings.mockReturnValue({
+    status: 'invalid',
+    reset,
+    saveError: 'Could not reset settings.',
+  });
   rerender(<ConfigureLauncher host={host} layout={layout} theme={theme} />);
   expect(screen.getByRole('alert').textContent).toBe('Could not reset settings.');
   expect(screen.getByRole('button', { name: 'Reset settings' })).toBeTruthy();
