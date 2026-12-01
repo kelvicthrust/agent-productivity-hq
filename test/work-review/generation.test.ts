@@ -458,6 +458,7 @@ it('prepares a dense eight-day scope once and saves a cited review from one rest
           notes: [{ kind: 'progress', text: 'I focused on checkpoint investigation.' }],
         },
       ],
+      omissions: { noteGroups: 2, claims: 1 },
     };
   });
   const readAccount = vi.fn(async () => ({
@@ -504,6 +505,9 @@ it('prepares a dense eight-day scope once and saves a cited review from one rest
       ],
     });
     expect(completed.review?.coverage.join(' ')).toContain('of 495 scoped session-days');
+    expect(completed.review?.coverage).toContain(
+      'HQ omitted 1 draft claim and 2 session note groups during validation.',
+    );
     expect(completed.changed).toBe(false);
     expect(await service.requestGeneration(filters, false, 'chatgpt', 'sources')).toEqual(
       completed,

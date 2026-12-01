@@ -332,6 +332,16 @@ export function createWorkReviewService({
     run.check(completedAt);
 
     progress.stage = 'save';
+    if (result?.omissions) {
+      const { noteGroups, claims } = result.omissions;
+      const excluded = [
+        ...(claims ? [`${claims} draft ${claims === 1 ? 'claim' : 'claims'}`] : []),
+        ...(noteGroups
+          ? [`${noteGroups} session note ${noteGroups === 1 ? 'group' : 'groups'}`]
+          : []),
+      ];
+      coverage.push(`HQ omitted ${excluded.join(' and ')} during validation.`);
+    }
     const summary = result?.summary;
     const evaluated = new Map(result?.notes.map(({ id, notes }) => [id, notes] as const));
     const resolve = (ids: readonly string[], kind?: WorkReviewBullet['kind']) =>

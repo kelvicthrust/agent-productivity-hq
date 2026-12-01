@@ -223,6 +223,32 @@ const preparedOutput: WorkReviewPreparedResult = {
 };
 
 describe('Writing a Work Review from prepared evidence', () => {
+  it('keeps a cited review when optional notes and their dependent claims fail validation', async () => {
+    const runModel = vi.fn(async () =>
+      JSON.stringify({
+        summary: {
+          ...preparedOutput.summary,
+          headline: 'I shipped simpler filters.',
+          ids: ['wr_1'],
+        },
+        notes: [
+          { id: 'wr_2', notes: [{ kind: 'progress', text: input.turns[1]!.text }] },
+          preparedOutput.notes[1],
+        ],
+      }),
+    );
+    const { write } = createWorkReviewWorker({ runModel });
+    const result = await write!(prepared, signal);
+    expect(result.summary?.bullets.map(({ kind }) => kind)).toEqual([
+      'shipped',
+      'team',
+      'progress',
+    ]);
+    expect(result.notes.map(({ id }) => id)).toEqual(['session:title:24']);
+    expect(result.omissions).toEqual({ noteGroups: 1, claims: 1 });
+    expect(runModel).toHaveBeenCalledOnce();
+  });
+
   it('makes one structured call using opaque IDs and returns local IDs for claims and notes', async () => {
     const runModel = vi.fn<(request: ModelRequest) => Promise<string>>(async () =>
       JSON.stringify(preparedOutput),
@@ -294,7 +320,7 @@ describe('Writing a Work Review from prepared evidence', () => {
     ['copied excerpt', { kind: 'progress', text: input.turns[1]!.text, ids: ['wr_2'] }],
     ['credential', { kind: 'open', text: 'I need sk-' + 'z'.repeat(32) + '.', ids: ['wr_2'] }],
     ['opaque ID in prose', { kind: 'open', text: 'I need to finish wr_2.', ids: ['wr_2'] }],
-  ])('rejects a claim with %s', async (_reason, bullet) => {
+  ])('omits a claim with %s', async (_reason, bullet) => {
     const { write } = createWorkReviewWorker({
       runModel: async () =>
         JSON.stringify({
@@ -302,17 +328,27 @@ describe('Writing a Work Review from prepared evidence', () => {
           summary: { ...preparedOutput.summary, bullets: [bullet] },
         }),
     });
-    await expect(write!(prepared, signal)).rejects.toMatchObject({
-      code: 'invalid_output',
-      outputIssue: 'bullets',
+    await expect(write!(prepared, signal)).resolves.toMatchObject({
+      summary: { headline: preparedOutput.summary!.headline, bullets: [] },
+      omissions: { noteGroups: 0, claims: 1 },
     });
   });
 
   it.each([
-    ['missing notes for a cited session', preparedOutput.notes.slice(1)],
-    ['a duplicate note record', [...preparedOutput.notes, preparedOutput.notes[0]]],
-    ['a record for an unknown session', [{ id: 'wr_8', notes: [] }]],
-    ['a record for a PR', [{ id: 'wr_1', notes: [] }, ...preparedOutput.notes]],
+    ['missing notes for a cited session', preparedOutput.notes.slice(1), ['session:title:24'], 0],
+    [
+      'a duplicate note record',
+      [...preparedOutput.notes, preparedOutput.notes[0]],
+      ['session:title:24'],
+      2,
+    ],
+    ['a record for an unknown session', [{ id: 'wr_8', notes: [] }], [], 1],
+    [
+      'a record for a PR',
+      [{ id: 'wr_1', notes: [] }, ...preparedOutput.notes],
+      ['session:example:24', 'session:title:24'],
+      1,
+    ],
     [
       'over two notes',
       [
@@ -325,6 +361,8 @@ describe('Writing a Work Review from prepared evidence', () => {
         },
         preparedOutput.notes[1],
       ],
+      ['session:title:24'],
+      1,
     ],
     [
       'a title-only note claiming open work',
@@ -335,15 +373,27 @@ describe('Writing a Work Review from prepared evidence', () => {
           notes: [{ kind: 'open', text: 'I still need to implement mobile reports.' }],
         },
       ],
+      ['session:example:24'],
+      1,
     ],
-  ])('rejects %s', async (_reason, notes) => {
-    const { write } = createWorkReviewWorker({
-      runModel: async () => JSON.stringify({ ...preparedOutput, notes }),
-    });
-    await expect(write!(prepared, signal)).rejects.toMatchObject({ code: 'invalid_output' });
-  });
+  ])(
+    'keeps only validated note groups when the draft contains %s',
+    async (_reason, notes, ids, noteGroups) => {
+      const { write } = createWorkReviewWorker({
+        runModel: async () => JSON.stringify({ ...preparedOutput, notes }),
+      });
+      const result = await write!(prepared, signal);
+      expect(result.notes.map(({ id }) => id)).toEqual(ids);
+      expect(result.omissions?.noteGroups).toBe(noteGroups);
+      expect(result.summary?.headline).toBeTruthy();
+      const claims = [result.summary!.ids, ...result.summary!.bullets.map(({ ids }) => ids)];
+      for (const id of ['session:example:24', 'session:title:24']) {
+        if (!ids.includes(id)) expect(claims.flat()).not.toContain(id);
+      }
+    },
+  );
 
-  it('requires compatible headline evidence from one perspective', async () => {
+  it('replaces a headline with incompatible citations with a validated bullet', async () => {
     const runModel = vi.fn(async () => JSON.stringify(preparedOutput));
     const { write } = createWorkReviewWorker({ runModel });
     const headline = preparedOutput.summary!;
@@ -358,8 +408,34 @@ describe('Writing a Work Review from prepared evidence', () => {
           summary: { ...headline, ids },
         }),
       );
-      await expect(write!(prepared, signal)).rejects.toMatchObject({ code: 'invalid_output' });
+      const result = await write!(prepared, signal);
+      expect(result.summary).toMatchObject({
+        headline: headline.bullets[0]!.text,
+        ids: ['github:example:42'],
+      });
+      expect(result.summary?.bullets.map(({ text }) => text)).not.toContain(
+        headline.bullets[0]!.text,
+      );
+      expect(result.omissions).toEqual({ noteGroups: 0, claims: 1 });
     }
+  });
+
+  it('fails when invalid notes leave no supported headline or bullet', async () => {
+    const { write } = createWorkReviewWorker({
+      runModel: async () =>
+        JSON.stringify({
+          summary: {
+            headline: 'I completed the mobile layout.',
+            ids: ['wr_4'],
+            bullets: [{ kind: 'open', text: 'I still need to confirm the layout.', ids: ['wr_4'] }],
+          },
+          notes: [{ id: 'wr_4', notes: [{ kind: 'open', text: 'I need to verify the layout.' }] }],
+        }),
+    });
+    await expect(write!(prepared, signal)).rejects.toMatchObject({
+      code: 'invalid_output',
+      outputIssue: 'session_notes',
+    });
   });
 
   it('limits cached topic notes to topic claims', async () => {

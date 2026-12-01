@@ -19,8 +19,7 @@ type WorkReviewOutputIssue =
   | 'codex_encoding'
   | 'session_notes'
   | 'empty_summary'
-  | 'headline'
-  | 'bullets';
+  | 'headline';
 
 export class WorkReviewWorkerError extends Error {
   readonly code: WorkReviewWorkerErrorCode;
