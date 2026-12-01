@@ -5,8 +5,9 @@ import type {
   PluginSidebarItemProps,
   PluginWorkspaceRowBadgeItemProps,
 } from '@getpaseo/plugin/client';
-import { useWorkspace } from '@getpaseo/plugin/client';
+import { useRpc, useSettings, useWorkspace } from '@getpaseo/plugin/client';
 import { SettingsAction, SidebarRow, WorkspaceRowBadge } from '@getpaseo/plugin/client/ui';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
   createLaunchRequests,
@@ -18,30 +19,61 @@ import { logbookIcon } from './client/logbook-icon.ts';
 import type { DashboardPage, DrillDown } from './client/native-reporting.tsx';
 import { NativeScreen } from './client/native-screen.tsx';
 import { ConfigureLauncher } from './client/settings.tsx';
+import {
+  dismissedReviewKey,
+  handoffSettings,
+  readWorkspaceHandoffs,
+  workflowActionKey,
+} from './shared/workspace-handoffs.ts';
 
 const launcherId = 'dashboard';
 const title = 'Agent HQ';
 const needsAnswer = 'Needs your answer';
 const actionNeeded = 'Action needed';
-const workflowActionKey = 'agent-productivity.action-needed';
 
-function hasWorkflowHandoff(workspace: PluginWorkspaceSnapshot) {
+function workspaceMetadata(workspace: PluginWorkspaceSnapshot, key: string) {
   // Workspace metadata is absent from snapshots on older Paseo clients.
   const metadata = 'metadata' in workspace ? workspace.metadata : undefined;
-  return (
-    typeof metadata === 'object' &&
-    metadata !== null &&
-    workflowActionKey in metadata &&
-    metadata[workflowActionKey] === true
+  return typeof metadata === 'object' && metadata !== null && key in metadata
+    ? (metadata as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function WorkspaceAnswerBadge(props: PluginWorkspaceRowBadgeItemProps) {
+  const { workspaceId } = props;
+  const label = useWorkspace(workspaceId, (workspace) => {
+    if (workspace.status === 'needs_input') return needsAnswer;
+    return workspaceMetadata(workspace, workflowActionKey) === true ? actionNeeded : '';
+  });
+  if (label === null) return null;
+  return label ? (
+    <WorkspaceRowBadge label={label} tone="warning" />
+  ) : (
+    <WorkflowAnswerBadge {...props} />
   );
 }
 
-function WorkspaceAnswerBadge({ workspaceId }: PluginWorkspaceRowBadgeItemProps) {
-  const label = useWorkspace(workspaceId, (workspace) => {
-    if (workspace.status === 'needs_input') return needsAnswer;
-    return hasWorkflowHandoff(workspace) ? actionNeeded : null;
+function WorkflowAnswerBadge({ host, workspaceId }: PluginWorkspaceRowBadgeItemProps) {
+  const read = useRpc(readWorkspaceHandoffs);
+  const settings = useSettings(handoffSettings);
+  const suggest = settings.status === 'ready' && settings.values.suggestFromReplies === true;
+  const dismissed = useWorkspace(workspaceId, (workspace) =>
+    workspaceMetadata(workspace, dismissedReviewKey),
+  );
+  const { data, isError } = useQuery({
+    queryKey: ['workspace-handoffs', host.id, suggest],
+    queryFn: () => read({}),
+    refetchInterval: 15_000,
+    staleTime: 15_000,
   });
-  return label ? <WorkspaceRowBadge label={label} tone="warning" /> : null;
+  if (!data || isError) return null;
+  if (data.pending.includes(workspaceId)) {
+    return <WorkspaceRowBadge label={actionNeeded} tone="warning" />;
+  }
+  const suggestion = suggest && data.suggestions.find((entry) => entry.workspaceId === workspaceId);
+  return suggestion && suggestion.stamp !== dismissed ? (
+    <WorkspaceRowBadge label="Review suggested" tone="info" />
+  ) : null;
 }
 
 function ProductivityScreen({
@@ -127,16 +159,32 @@ export default function contribute(client: PluginClientContext) {
   });
   const removeClearAction = client.addCommandCenterItem?.({
     id: 'clear-action-needed',
-    title: 'Clear action needed',
+    title: 'Clear workflow handoff',
     icon: 'Check',
     context: 'workspace',
     async onSelect({ workspace, paseo }) {
-      if (hasWorkflowHandoff(workspace)) {
+      if (workspaceMetadata(workspace, workflowActionKey) === true) {
         await paseo.workspaces.ref(workspace.ref).setMetadata({ [workflowActionKey]: null });
       }
     },
   });
+  const removeDismiss = client.addCommandCenterItem?.({
+    id: 'dismiss-review-suggestion',
+    title: 'Dismiss review suggestion',
+    icon: 'Check',
+    context: 'workspace',
+    async onSelect({ workspace, paseo, rpc }) {
+      const { suggestions } = await rpc(readWorkspaceHandoffs, {});
+      const suggestion = suggestions.find((entry) => entry.workspaceId === workspace.id);
+      if (suggestion) {
+        await paseo.workspaces
+          .ref(workspace.ref)
+          .setMetadata({ [dismissedReviewKey]: suggestion.stamp });
+      }
+    },
+  });
   return () => {
+    removeDismiss?.();
     removeClearAction?.();
     removeBadge?.();
     removeRow();

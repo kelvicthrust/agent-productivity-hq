@@ -190,6 +190,21 @@ If the parent agent is unmapped, the relationship is `unknown` (P-23: no fabrica
 
 **History limits.** The daemon is a live directory, not a ledger (R9; product evidence). The dashboard accumulates snapshots from first install onward. Agents archived before install are covered only if E3 shows they can be listed. Paseo coverage starts at the first successful snapshot ("Paseo agent metadata from <date>").
 
+### Workspace handoff badges
+
+The Paseo plugin shares a host-level badge request across the visible workspace rows.
+It uses the host's native status and explicit workspace flag first. For PDLC schema
+17, it queries the checkout-local project database in read-only mode. An exact
+provider and attached session ID match is required. The query returns only whether
+a question, gating review, or owner action is open. Inaccessible or unsupported
+databases supply no confirmed badge.
+
+The host must enable reply detection before the plugin fetches a chat timeline.
+The detector checks the latest conversational item in a bounded tail of an idle
+or closed chat for a final **Your actions** list or table. Reply text is inspected
+in memory. The response carries workspace IDs and opaque suggestion identifiers.
+Dismissing a suggestion stores its identifier in Paseo workspace metadata.
+
 ## Live roster (HQ)
 
 `GET /api/hq` ([local API](local-api.md)) answers from an in-memory roster of the coding agents running now, filled by three feeds that run only while someone is looking: Paseo's live listing, and the Claude Code and Codex transcripts that are being written ([the transcript feeds](#the-transcript-feeds)). When the owner has turned on [Claude Code's hooks](#claude-code-hooks-the-owners-opt-in-switch), their events are a fourth input: they arrive whether or not anyone is looking, are held in memory only, and are read when a roster is built. The Paseo feed is a second, separate use of the Paseo daemon: the 15-minute batch collector above is unchanged, stores what it stores, and shares only the failure classification (`collectors/paseo/errors.ts`) with the live feed. The transcript feeds read the same provider folders the batch importers read, in memory, and share their file and line readers. Nothing in the roster is written to SQLite.

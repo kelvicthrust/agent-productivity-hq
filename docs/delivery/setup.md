@@ -127,21 +127,38 @@ Setup again.
 Use the agent's native question tool when the owner can answer in chat. A pending
 question or approval shows **Needs your answer** under the workspace title.
 
-For an action handled outside chat, such as a PDLC review, the workflow can show
-**Action needed** beside Paseo's background activity indicator. After posting the
-request in its usual place, have the workflow call Paseo's `update_workspace` tool
-with this input for its own workspace. The workflow needs access to Paseo's workspace tools.
+**Action needed** appears beside Paseo's activity indicator when a connected
+PDLC project has a pending question, gating review, or recorded owner action.
+Agent HQ matches the attached PDLC harness session to the Paseo chat in the exact
+checkout. It reads those signals from the local PDLC 0.8.0 project database
+(schema 17) and removes the badge after PDLC records the resolution.
+
+Another workflow can post the same badge after sending a request in its usual
+place. Have it call Paseo's `update_workspace` tool with this input for its own
+workspace. The workflow needs access to Paseo's workspace tools.
 
 ```json
 { "metadata": { "agent-productivity.action-needed": true } }
 ```
 
 The workflow should send `null` for the same key once the request is resolved or
-withdrawn. You can also open the workspace and choose **Clear action needed** in
+withdrawn. You can also open the workspace and choose **Clear workflow handoff** in
 Paseo's Command Center. Paseo stores the flag in the workspace and Agent HQ reads
 it from Paseo's workspace updates. A native pending prompt takes priority if both
-signals are present. The sidebar's **Show → Needs your answer** controls this badge.
-Paseo 0.18.2 supports workflow flags in sidebar badges.
+signals are present. Paseo 0.18.2 supports workflow flags in sidebar badges.
+
+To catch handoffs in plain chat replies, open **Agent HQ → Launcher settings →
+Workspace badges** in Paseo and turn on **Suggest review from chat replies**.
+**Review suggested** appears when the latest completed reply in a workspace
+contains a final **Your actions** list or table with an action. This is a
+suggestion to review the chat. A later prompt or a newer reply without a
+handoff clears the suggestion. **Dismiss review suggestion** in the workspace's
+Command Center dismisses the current set of suggestions.
+
+The fallback is off by default. When enabled, the host reads the tail of
+eligible chats in memory and shares only the badge state with Paseo. The
+workspace stores an opaque identifier for a dismissed suggestion. The sidebar's
+**Show → Needs your answer** controls all Agent HQ workspace badges.
 
 ### Install from the release archive
 
