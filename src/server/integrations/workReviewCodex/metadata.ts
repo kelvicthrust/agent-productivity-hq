@@ -183,11 +183,11 @@ export function modelText(stdout: string, code: number | null): string {
     try {
       value = record(JSON.parse(line));
     } catch {
-      throw new WorkReviewWorkerError('invalid_output');
+      throw new WorkReviewWorkerError('invalid_output', 'codex_events');
     }
     const type = value?.['type'];
     if (type === 'turn.completed') {
-      if (completed) throw new WorkReviewWorkerError('invalid_output');
+      if (completed) throw new WorkReviewWorkerError('invalid_output', 'codex_events');
       completed = true;
     } else if (type === 'turn.failed') {
       const message = record(value?.['error'])?.['message'];
@@ -196,14 +196,15 @@ export function modelText(stdout: string, code: number | null): string {
       const item = record(value?.['item']);
       const kind = item?.['type'];
       if (kind !== 'agent_message' && kind !== 'reasoning' && kind !== 'error') {
-        throw new WorkReviewWorkerError('invalid_output');
+        throw new WorkReviewWorkerError('invalid_output', 'codex_events');
       }
       if (type === 'item.completed' && kind === 'agent_message') {
-        if (typeof item?.['text'] !== 'string') throw new WorkReviewWorkerError('invalid_output');
+        if (typeof item?.['text'] !== 'string')
+          throw new WorkReviewWorkerError('invalid_output', 'codex_events');
         text = item['text'];
       }
     } else if (type !== 'thread.started' && type !== 'turn.started' && type !== 'error') {
-      throw new WorkReviewWorkerError('invalid_output');
+      throw new WorkReviewWorkerError('invalid_output', 'codex_events');
     }
   }
 
@@ -219,6 +220,6 @@ export function modelText(stdout: string, code: number | null): string {
     }
     throw new WorkReviewWorkerError('unavailable');
   }
-  if (!completed || !text) throw new WorkReviewWorkerError('invalid_output');
+  if (!completed || !text) throw new WorkReviewWorkerError('invalid_output', 'codex_events');
   return text;
 }

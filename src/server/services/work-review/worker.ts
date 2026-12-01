@@ -147,16 +147,16 @@ function boundedInput(input: unknown, limit = MAX_WORK_REVIEW_REQUEST_BYTES): st
 
 function parseOutput<T>(raw: string, schema: z.ZodType<T>): T {
   if (Buffer.byteLength(raw) > MAX_OUTPUT_BYTES) {
-    throw new WorkReviewWorkerError('invalid_output');
+    throw new WorkReviewWorkerError('invalid_output', 'response_size');
   }
   let output: unknown;
   try {
     output = JSON.parse(raw);
   } catch {
-    throw new WorkReviewWorkerError('invalid_output');
+    throw new WorkReviewWorkerError('invalid_output', 'response_json');
   }
   const parsed = schema.safeParse(output);
-  if (!parsed.success) throw new WorkReviewWorkerError('invalid_output');
+  if (!parsed.success) throw new WorkReviewWorkerError('invalid_output', 'response_schema');
   return parsed.data;
 }
 
@@ -296,7 +296,7 @@ function validatePreparedOutput(
           (!item.turns.length && (kind !== 'progress' || !titleTopic(text))),
       )
     ) {
-      throw new WorkReviewWorkerError('invalid_output');
+      throw new WorkReviewWorkerError('invalid_output', 'session_notes');
     }
     notesById.set(id, notes);
   }
@@ -305,7 +305,7 @@ function validatePreparedOutput(
   const { summary } = output;
   if (!summary) {
     if (notesById.size !== items.length || notes.some(({ notes }) => notes.length !== 0)) {
-      throw new WorkReviewWorkerError('invalid_output');
+      throw new WorkReviewWorkerError('invalid_output', 'empty_summary');
     }
     return { summary: null, notes };
   }
@@ -336,7 +336,11 @@ function validatePreparedOutput(
         (id) =>
           supports(id, 'progress', summary.headline) || supports(id, 'shipped', summary.headline),
       )
-    ) ||
+    )
+  ) {
+    throw new WorkReviewWorkerError('invalid_output', 'headline');
+  }
+  if (
     summary.bullets.length > 6 ||
     summary.bullets.some(
       ({ kind, text, ids }) =>
@@ -344,7 +348,7 @@ function validatePreparedOutput(
         !references(ids, (id) => supports(id, kind, text)),
     )
   ) {
-    throw new WorkReviewWorkerError('invalid_output');
+    throw new WorkReviewWorkerError('invalid_output', 'bullets');
   }
   return {
     notes,

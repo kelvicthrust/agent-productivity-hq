@@ -16,6 +16,7 @@ import {
 import { workReviewKeyring } from '../../src/server/services/work-review/keyring.ts';
 import {
   createWorkReviewWorker,
+  WorkReviewWorkerError,
   type WorkReviewWorker,
 } from '../../src/server/services/work-review/worker.ts';
 import { createWorkReviewService } from '../../src/server/services/work-review/service.ts';
@@ -463,10 +464,14 @@ it('prepares a dense eight-day scope once and saves a cited review from one rest
     account: { status: 'connected' as const, message: null, account: null },
     connectionId: 'synthetic-sources-account',
   }));
+  const onFailure = vi.fn(() => {
+    throw new Error('Synthetic diagnostic sink failure');
+  });
   const service = createWorkReviewService({
     db,
     now: () => NOW,
     timezone: TZ,
+    onFailure,
     providers: [
       {
         provider: 'chatgpt',
@@ -513,7 +518,7 @@ it('prepares a dense eight-day scope once and saves a cited review from one rest
     write.mockImplementationOnce(async () => {
       revising.release();
       await finishRevision.promise;
-      throw new Error('Synthetic model failure');
+      throw new WorkReviewWorkerError('invalid_output', 'session_notes');
     });
     try {
       await service.requestGeneration(filters, true, 'chatgpt', 'sources', 1);
@@ -524,7 +529,13 @@ it('prepares a dense eight-day scope once and saves a cited review from one rest
       await service.idle();
       expect(service.read(filters)).toMatchObject({
         status: 'failed',
-        message: 'The review could not be completed. Try generating it again.',
+        message: 'HQ couldn’t validate the Work Review response. Try generating it again.',
+      });
+      expect(onFailure).toHaveBeenCalledExactlyOnceWith({
+        stage: 'write',
+        code: 'invalid_output',
+        outputIssue: 'session_notes',
+        elapsedMs: expect.any(Number),
       });
       expect(service.read(filters, 1)).toEqual(completed);
     } finally {

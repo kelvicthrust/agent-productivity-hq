@@ -10,12 +10,26 @@ export type WorkReviewWorkerErrorCode =
   | 'usage_limit'
   | 'unsupported';
 
+type WorkReviewOutputIssue =
+  | 'response_size'
+  | 'response_json'
+  | 'response_schema'
+  | 'codex_events'
+  | 'codex_protocol'
+  | 'codex_encoding'
+  | 'session_notes'
+  | 'empty_summary'
+  | 'headline'
+  | 'bullets';
+
 export class WorkReviewWorkerError extends Error {
   readonly code: WorkReviewWorkerErrorCode;
+  readonly outputIssue: WorkReviewOutputIssue | undefined;
 
-  constructor(code: WorkReviewWorkerErrorCode) {
+  constructor(code: WorkReviewWorkerErrorCode, outputIssue?: WorkReviewOutputIssue) {
     super(code);
     this.name = 'WorkReviewWorkerError';
     this.code = code;
+    this.outputIssue = outputIssue;
   }
 }

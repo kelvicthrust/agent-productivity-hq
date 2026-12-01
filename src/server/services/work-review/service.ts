@@ -26,7 +26,7 @@ import {
 import { resolveUsageScope } from '../usage.ts';
 import { collectWorkReviewEvidence, readWorkReviewTurns } from './evidence.ts';
 import { prepareWorkReview } from './prepared.ts';
-import { WorkReviewWorkerError } from './worker-error.ts';
+import { WorkReviewWorkerError, type WorkReviewWorkerErrorCode } from './worker-error.ts';
 import type { WorkReviewWorker } from './worker.ts';
 
 const WORKER_ERRORS: Record<string, string> = {
@@ -38,6 +38,7 @@ const WORKER_ERRORS: Record<string, string> = {
   unsupported: 'This connection cannot complete restricted Work Review requests.',
   timeout: 'The request to OpenAI timed out. You can retry this update.',
   unavailable: 'OpenAI could not complete the request. Check your connection and try again.',
+  invalid_output: 'HQ couldn’t validate the Work Review response. Try generating it again.',
 };
 const AUTOMATION_ENABLED = 'work_review_automatic_refresh';
 const WAITING_FOR_CONNECTION = 'waiting_for_connection';
@@ -74,8 +75,15 @@ interface ReviewRun {
 type WorkReviewTiming = 'scope' | 'account' | 'prepare' | 'write' | 'save' | 'generation';
 
 interface ReviewProgress {
-  phase: 'preparing' | 'writing';
+  stage: 'prepare' | 'write' | 'save';
   coverage: string[];
+}
+
+interface WorkReviewFailure {
+  stage: ReviewProgress['stage'] | 'legacy';
+  code: WorkReviewWorkerErrorCode | 'unexpected';
+  outputIssue?: NonNullable<WorkReviewWorkerError['outputIssue']>;
+  elapsedMs: number;
 }
 
 interface PendingGeneration {
@@ -95,6 +103,7 @@ interface Options {
   onAutomationEnabled?: () => void;
   providers?: readonly WorkReviewProviderPort[];
   onTiming?: (stage: WorkReviewTiming, elapsedMs: number) => void;
+  onFailure?: (failure: WorkReviewFailure) => void;
 }
 
 function citations(groups: WorkReviewEvidence[][]): WorkReviewEvidence[] {
@@ -195,6 +204,7 @@ export function createWorkReviewService({
   onAutomationEnabled,
   providers,
   onTiming,
+  onFailure,
 }: Options) {
   let active: {
     key: string;
@@ -291,7 +301,7 @@ export function createWorkReviewService({
       versions,
       changed: saved !== null && saved.hash !== fingerprint,
       ...(emptyResult ? { empty: true } : {}),
-      ...(progress ? { phase: progress.phase } : {}),
+      ...(progress ? { phase: progress.stage === 'prepare' ? 'preparing' : 'writing' } : {}),
       ...(coverage ? { coverage } : {}),
       locked: scope.end < todayIn(now(), timezone),
     };
@@ -314,13 +324,14 @@ export function createWorkReviewService({
     const { coverage } = prepared;
     progress.coverage = coverage;
 
-    progress.phase = 'writing';
+    progress.stage = 'write';
     const writing = performance.now();
     const result = prepared.input.items.length ? await write(prepared.input, run.signal) : null;
     timing('write', writing);
     const completedAt = now();
     run.check(completedAt);
 
+    progress.stage = 'save';
     const summary = result?.summary;
     const evaluated = new Map(result?.notes.map(({ id, notes }) => [id, notes] as const));
     const resolve = (ids: readonly string[], kind?: WorkReviewBullet['kind']) =>
@@ -527,7 +538,7 @@ export function createWorkReviewService({
     const days = evidence.sessionDays.length;
     const progress: ReviewProgress | undefined = write
       ? {
-          phase: 'preparing',
+          stage: 'prepare',
           coverage: [
             `${prs} merged ${prs === 1 ? 'PR' : 'PRs'} and ${days} ${days === 1 ? 'session-day' : 'session-days'} in this scope.`,
           ],
@@ -541,15 +552,25 @@ export function createWorkReviewService({
       )
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
-        const message =
-          typeof code === 'string' && Object.hasOwn(WORKER_ERRORS, code)
-            ? WORKER_ERRORS[code]!
-            : write
-              ? 'The review could not be completed. Try generating it again.'
-              : 'The review could not be completed. Try again to reuse the notes already prepared.';
+        const workerError = error instanceof WorkReviewWorkerError ? error : undefined;
+        const code = workerError?.code ?? 'unexpected';
+        const message = Object.hasOwn(WORKER_ERRORS, code)
+          ? WORKER_ERRORS[code]!
+          : write
+            ? 'The review could not be completed. Try generating it again.'
+            : 'The review could not be completed. Try again to reuse the notes already prepared.';
 
         failure = { key, message, ...(progress ? { coverage: progress.coverage } : {}) };
+        try {
+          onFailure?.({
+            stage: progress?.stage ?? 'legacy',
+            code,
+            ...(workerError?.outputIssue ? { outputIssue: workerError.outputIssue } : {}),
+            elapsedMs: Math.round(performance.now() - generationStart),
+          });
+        } catch {
+          // A failed log write must not reject the background generation promise.
+        }
       })
       .finally(() => {
         clearTimeout(timer);

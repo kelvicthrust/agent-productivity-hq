@@ -302,7 +302,10 @@ describe('Writing a Work Review from prepared evidence', () => {
           summary: { ...preparedOutput.summary, bullets: [bullet] },
         }),
     });
-    await expect(write!(prepared, signal)).rejects.toMatchObject({ code: 'invalid_output' });
+    await expect(write!(prepared, signal)).rejects.toMatchObject({
+      code: 'invalid_output',
+      outputIssue: 'bullets',
+    });
   });
 
   it.each([
