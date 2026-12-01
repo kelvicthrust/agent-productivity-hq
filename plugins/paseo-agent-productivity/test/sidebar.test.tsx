@@ -2,6 +2,7 @@ import type {
   PluginClientContext,
   PluginOpenScreenInput,
   PluginScreenProps,
+  PluginWorkspaceCommandContext,
 } from '@getpaseo/plugin/client';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -252,7 +253,7 @@ const readyHandoff = () => ({ ok: true, url: privateUrl, ticket, validForMs: 120
 const theme = { colors: {} } as PluginScreenProps['theme'];
 const layout = { compact: false, platform: 'web' } as const;
 
-it('marks a workspace that needs input until the pending request clears', () => {
+it('shows explicit workflow handoffs during background work and gives pending input priority', () => {
   const removeBadge = vi.fn();
   const addWorkspaceRowBadgeItem = vi.fn<PluginClientContext['addWorkspaceRowBadgeItem']>(
     () => removeBadge,
@@ -275,14 +276,72 @@ it('marks a workspace that needs input until the pending request clears', () => 
   rerender(row(workspaceId));
   expect(screen.getByText('Needs your answer').getAttribute('data-tone')).toBe('warning');
 
-  useWorkspace.mockImplementation((_, select) =>
-    select({ status: 'running', indicator: 'running' }),
+  const handoff = { 'agent-productivity.action-needed': true };
+  useWorkspace.mockImplementation((id, select) =>
+    id === workspaceId
+      ? select({ status: 'running', indicator: 'running', metadata: handoff })
+      : null,
   );
   rerender(row(workspaceId));
+  expect(screen.getByText('Action needed').getAttribute('data-tone')).toBe('warning');
   expect(screen.queryByText('Needs your answer')).toBeNull();
+
+  rerender(row('another-workspace'));
+  expect(screen.queryByText('Action needed')).toBeNull();
+
+  useWorkspace.mockImplementation((_, select) =>
+    select({ status: 'needs_input', metadata: handoff }),
+  );
+  rerender(row(workspaceId));
+  expect(screen.getByText('Needs your answer')).toBeTruthy();
+  expect(screen.queryByText('Action needed')).toBeNull();
+
+  useWorkspace.mockImplementation((_, select) => select({ status: 'running' }));
+  rerender(row(workspaceId));
+  expect(screen.queryByText('Needs your answer')).toBeNull();
+  expect(screen.queryByText('Action needed')).toBeNull();
+
+  useWorkspace.mockImplementation((_, select) =>
+    select({ status: 'running', metadata: { 'agent-productivity.action-needed': 'true' } }),
+  );
+  rerender(row(workspaceId));
+  expect(screen.queryByText('Action needed')).toBeNull();
 
   dispose?.();
   expect(removeBadge).toHaveBeenCalledOnce();
+});
+
+it('clears only the explicit handoff on the selected host and workspace', async () => {
+  const removeCommand = vi.fn();
+  const addCommandCenterItem = vi.fn<PluginClientContext['addCommandCenterItem']>(
+    () => removeCommand,
+  );
+  const dispose = contribute({
+    addSidebarHeaderItem: () => () => {},
+    addScreen: () => () => {},
+    addSettingsScreen: () => () => {},
+    addCommandCenterItem,
+  } as unknown as PluginClientContext);
+  const command = addCommandCenterItem.mock.calls[0]![0];
+  if (command.context !== 'workspace') throw new Error('Expected a workspace command');
+  const setMetadata = vi.fn();
+  const ref = vi.fn(() => ({ setMetadata }));
+  const workspaceRef = { hostId: host.id, id: workspaceId };
+  const context = {
+    workspace: {
+      ref: workspaceRef,
+      status: 'needs_input',
+      metadata: { 'agent-productivity.action-needed': true, 'another-plugin.flag': true },
+    },
+    paseo: { workspaces: { ref } },
+  } as unknown as PluginWorkspaceCommandContext;
+
+  await command.onSelect(context);
+  expect(ref).toHaveBeenCalledWith(workspaceRef);
+  expect(setMetadata).toHaveBeenCalledExactlyOnceWith({ 'agent-productivity.action-needed': null });
+
+  dispose?.();
+  expect(removeCommand).toHaveBeenCalledOnce();
 });
 
 type BrowserTarget = Parameters<

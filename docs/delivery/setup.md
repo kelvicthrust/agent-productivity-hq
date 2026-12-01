@@ -122,6 +122,27 @@ Under **Sources & repos**, choose **Open owner settings** and enter the Mac owne
 to reset HQ or change Claude Code settings. After a reset finishes, returning to HQ in Paseo opens
 Setup again.
 
+### Show workflow handoffs in the Paseo sidebar
+
+Use the agent's native question tool when the owner can answer in chat. A pending
+question or approval shows **Needs your answer** under the workspace title.
+
+For an action handled outside chat, such as a PDLC review, the workflow can show
+**Action needed** beside Paseo's background activity indicator. After posting the
+request in its usual place, have the workflow call Paseo's `update_workspace` tool
+with this input for its own workspace. The workflow needs access to Paseo's workspace tools.
+
+```json
+{ "metadata": { "agent-productivity.action-needed": true } }
+```
+
+The workflow should send `null` for the same key once the request is resolved or
+withdrawn. You can also open the workspace and choose **Clear action needed** in
+Paseo's Command Center. Paseo stores the flag in the workspace and Agent HQ reads
+it from Paseo's workspace updates. A native pending prompt takes priority if both
+signals are present. The sidebar's **Show → Needs your answer** controls this badge.
+Paseo 0.18.2 supports workflow flags in sidebar badges.
+
 ### Install from the release archive
 
 1. Use an Apple Silicon Mac for the daemon and Paseo 0.16.1 or later.

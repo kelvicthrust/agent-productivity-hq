@@ -1,3 +1,4 @@
+import type { PluginWorkspaceSnapshot } from '@getpaseo/plugin';
 import type {
   PluginClientContext,
   PluginScreenProps,
@@ -21,11 +22,26 @@ import { ConfigureLauncher } from './client/settings.tsx';
 const launcherId = 'dashboard';
 const title = 'Agent HQ';
 const needsAnswer = 'Needs your answer';
+const actionNeeded = 'Action needed';
+const workflowActionKey = 'agent-productivity.action-needed';
+
+function hasWorkflowHandoff(workspace: PluginWorkspaceSnapshot) {
+  // Workspace metadata is absent from snapshots on older Paseo clients.
+  const metadata = 'metadata' in workspace ? workspace.metadata : undefined;
+  return (
+    typeof metadata === 'object' &&
+    metadata !== null &&
+    workflowActionKey in metadata &&
+    metadata[workflowActionKey] === true
+  );
+}
 
 function WorkspaceAnswerBadge({ workspaceId }: PluginWorkspaceRowBadgeItemProps) {
-  // The daemon's status gives pending input priority over ongoing work.
-  const waiting = useWorkspace(workspaceId, (workspace) => workspace.status === 'needs_input');
-  return waiting ? <WorkspaceRowBadge label={needsAnswer} tone="warning" /> : null;
+  const label = useWorkspace(workspaceId, (workspace) => {
+    if (workspace.status === 'needs_input') return needsAnswer;
+    return hasWorkflowHandoff(workspace) ? actionNeeded : null;
+  });
+  return label ? <WorkspaceRowBadge label={label} tone="warning" /> : null;
 }
 
 function ProductivityScreen({
@@ -109,7 +125,19 @@ export default function contribute(client: PluginClientContext) {
     icon: 'MessageCircleQuestion',
     Component: WorkspaceAnswerBadge,
   });
+  const removeClearAction = client.addCommandCenterItem?.({
+    id: 'clear-action-needed',
+    title: 'Clear action needed',
+    icon: 'Check',
+    context: 'workspace',
+    async onSelect({ workspace, paseo }) {
+      if (hasWorkflowHandoff(workspace)) {
+        await paseo.workspaces.ref(workspace.ref).setMetadata({ [workflowActionKey]: null });
+      }
+    },
+  });
   return () => {
+    removeClearAction?.();
     removeBadge?.();
     removeRow();
     removeScreen();
