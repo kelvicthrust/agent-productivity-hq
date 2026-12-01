@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
+  readWorkReviewTranscriptBatch,
   readWorkReviewTurns,
   type ReviewTranscript,
 } from '../../../src/server/collectors/work-review/transcript.ts';
@@ -43,6 +44,57 @@ function codex(role: 'user' | 'assistant' | 'developer', text: string, timestamp
 const meta = (id: string) => ({ type: 'session_meta', payload: { id } });
 
 describe('explicit Work Review text collection', () => {
+  it('uses one verified file read for multiple scoped days and reports a separate limit', async () => {
+    const home = tempDir();
+    const root = join(home, '.codex', 'sessions');
+    const current = tracked(join(root, 'shared.jsonl'), [
+      meta('thread-1'),
+      codex('user', 'First day', inside),
+      codex('user', 'Second day', end),
+      codex('user', 'Outside scope', '2026-11-05T08:00:00.000Z'),
+    ]);
+    const skipped = tracked(join(root, 'skipped.jsonl'), [
+      meta('thread-2'),
+      codex('user', 'Must stay unread'),
+    ]);
+    const first: ReviewTranscript = {
+      provider: 'codex',
+      providerSessionId: 'thread-1',
+      fromMs: Date.parse(begin),
+      toMs: Date.parse(end),
+      files: [current],
+    };
+    const budget = {
+      files: 1,
+      decodedBytes: current.offset,
+      bytesPerFile: current.offset,
+      deadline: performance.now() + 1_000,
+    };
+    const results = await readWorkReviewTranscriptBatch(
+      [
+        { transcript: first },
+        {
+          transcript: {
+            ...first,
+            fromMs: first.toMs,
+            toMs: first.toMs + 86_400_000,
+          },
+        },
+        { transcript: { ...first, providerSessionId: 'thread-2', files: [skipped] } },
+      ],
+      { home, env: {} },
+      signal(),
+      budget,
+    );
+    expect(results).toEqual([
+      { turns: [{ role: 'user', text: 'First day' }], partial: false, limited: false },
+      { turns: [{ role: 'user', text: 'Second day' }], partial: false, limited: false },
+      { turns: [], partial: false, limited: true },
+    ]);
+    expect(budget.files).toBe(0);
+    expect(budget.decodedBytes).toBe(0);
+  });
+
   it.each([false, true])(
     'reads bounded same-day Codex turns through the imported prefix (compressed=%s)',
     async (compressed) => {

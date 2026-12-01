@@ -522,6 +522,8 @@ export interface WorkReviewVersion {
 
 export interface WorkReviewState {
   status: 'idle' | 'running' | 'failed';
+  phase?: 'preparing' | 'writing';
+  coverage?: string[];
   message: string | null;
   review: WorkReviewVersion | null;
   versions: number[];

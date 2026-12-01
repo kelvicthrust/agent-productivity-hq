@@ -65,16 +65,27 @@ vi.mock('react-native', () => ({
   ),
   Pressable: ({
     accessibilityLabel,
+    accessibilityRole,
+    accessibilityState,
     children,
     disabled,
     onPress,
   }: {
     accessibilityLabel?: string;
+    accessibilityRole?: 'button' | 'link' | 'radio';
+    accessibilityState?: { checked?: boolean; expanded?: boolean };
     children: ReactNode;
     disabled?: boolean;
     onPress(): void;
   }) => (
-    <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
+    <button
+      role={accessibilityRole}
+      aria-label={accessibilityLabel}
+      aria-expanded={accessibilityState?.expanded}
+      aria-checked={accessibilityState?.checked}
+      disabled={disabled}
+      onClick={onPress}
+    >
       {children}
     </button>
   ),
@@ -124,12 +135,12 @@ const account: WorkReviewAccount = {
 const themeColors = {} as PluginScreenProps['theme']['colors'];
 const layout = { compact: true, rail: false, web: false, width: 390 };
 
-function renderWorkReview(request: NativeRequest, preview = true) {
+function renderWorkReview(request: NativeRequest, preview = true, web = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const navigate = vi.fn();
   render(
     <QueryClientProvider client={client}>
-      <NativeAppearance colors={themeColors} layout={layout}>
+      <NativeAppearance colors={themeColors} layout={{ ...layout, web }}>
         <ReportingProvider
           hostId="test-mac"
           request={request}
@@ -156,12 +167,66 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('shows one scoped saved report with an expandable evidence disclosure and a compact history selector', async () => {
+  const session = {
+    kind: 'session' as const,
+    id: 'session-1',
+    label: 'Fixture session',
+    repo: null,
+    date: '2026-11-20',
+    notes: ['I checked the release package contents.'],
+  };
+  const request = vi.fn(async (operation: string, input?: { version?: number }) => {
+    if (operation === 'workReviewAccount') return account;
+    if (operation === 'workReviewAutomation') return { enabled: false };
+    return {
+      ...saved,
+      review: {
+        ...saved.review!,
+        version: input?.version ?? saved.review!.version,
+        headlineEvidence: [session],
+      },
+    };
+  });
+  renderWorkReview(request as NativeRequest, false, true);
+
+  expect(await screen.findByRole('heading', { name: 'Shipped the release tools.' })).toBeTruthy();
+  expect(screen.getAllByRole('heading', { name: 'Work Review', exact: true })).toHaveLength(1);
+  expect(
+    screen.getByText(/PRs: All repos · Authored by you · Sessions: This machine/),
+  ).toBeTruthy();
+  const disclosure = screen.getByRole('button', { name: 'Fixture session', expanded: false });
+  expect(screen.queryByText(session.notes[0]!)).toBeNull();
+  fireEvent.click(disclosure);
+  expect(screen.getByRole('button', { name: 'Fixture session', expanded: true })).toBeTruthy();
+  expect(screen.getByText(session.notes[0]!)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Manage accounts in Sources & repos' })).toBeTruthy();
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Review version' }), {
+    target: { value: '1' },
+  });
+  expect(await screen.findByText(/Version 1 · Saved/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Regenerate with ChatGPT' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Copy update' })).toBeTruthy();
+});
+
 it('chooses either provider in the anchored footer and shows inline consent in the scroll body', async () => {
   let current = idle;
+  const followUp = Promise.withResolvers<WorkReviewState>();
+  const readAfterGenerate = vi.fn(() => followUp.promise);
   const request = vi.fn(async (operation: string) => {
     if (operation === 'workReviewAccount') return account;
     if (operation === 'workReviewAutomation') return { enabled: false };
-    if (operation === 'workReviewGenerate') current = { ...idle, status: 'running' };
+    if (operation === 'workReviewGenerate') {
+      current = {
+        ...idle,
+        status: 'running',
+        phase: 'preparing',
+        coverage: ['Considered 4 merged PRs and 495 session-days.'],
+      };
+      return current;
+    }
+    if (operation === 'workReview' && current.status === 'running') return readAfterGenerate();
     return current;
   });
   const { navigate } = renderWorkReview(request as NativeRequest);
@@ -177,6 +242,9 @@ it('chooses either provider in the anchored footer and shows inline consent in t
   fireEvent.click(await dialog.findByRole('button', { name: 'Generate with Claude' }));
   expect(reportContent.getByRole('heading', { name: /Generate with Claude for/ })).toBeTruthy();
   expect(reportContent.getByText(/to Anthropic using your Claude plan allowance/)).toBeTruthy();
+  expect(
+    reportContent.getByText(/single request can include previously derived session notes/),
+  ).toBeTruthy();
   expect(scrollTo).toHaveBeenCalledWith({ y: 0, animated: false });
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   fireEvent.click(reportContent.getByRole('button', { name: 'Cancel' }));
@@ -195,28 +263,51 @@ it('chooses either provider in the anchored footer and shows inline consent in t
       consent: true,
     }),
   );
-  expect(await dialog.findByText('The review will appear here when it’s ready.')).toBeTruthy();
-  expect(dialog.getByRole('button', { name: 'Generate with Claude' })).toHaveProperty(
-    'disabled',
-    true,
-  );
-  expect(reportContent.queryByText('The review will appear here when it’s ready.')).toBeNull();
+  try {
+    await waitFor(() => expect(readAfterGenerate).toHaveBeenCalled());
+    expect(await dialog.findByText('Preparing evidence…')).toBeTruthy();
+    expect(reportContent.getByRole('heading', { name: 'Evidence coverage' })).toBeTruthy();
+    expect(reportContent.getByText(/Considered 4 merged PRs and 495 session-days/)).toBeTruthy();
+    expect(dialog.getByRole('button', { name: 'Generate with Claude' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(reportContent.queryByText('Preparing evidence…')).toBeNull();
+  } finally {
+    followUp.resolve({ ...current, phase: 'writing' });
+  }
+  expect(await dialog.findByText('Writing review…')).toBeTruthy();
   expect(navigate).not.toHaveBeenCalled();
 });
 
 it('keeps a saved review visible after a failed refresh and exposes clipboard fallback in the body', async () => {
   let fail = false;
+  let current: WorkReviewState = {
+    ...saved,
+    status: 'running',
+    phase: 'writing',
+    message:
+      'This review is taking longer than expected. You can keep using Agent HQ while it finishes.',
+    coverage: ['Included 4 merged PRs and 12 session-days.'],
+  };
   const request = vi.fn(async (operation: string) => {
     if (operation === 'workReviewAccount') return account;
     if (operation === 'workReviewAutomation') return { enabled: false };
     if (fail) throw new Error('Query failed');
-    return saved;
+    return current;
   });
   const { client } = renderWorkReview(request as NativeRequest);
   fireEvent.click(await screen.findByRole('button', { name: /Shipped the release tools/ }));
   const dialog = within(screen.getByRole('dialog'));
   const body = within(dialog.getByTestId('review-scroll-body'));
-  await dialog.findByRole('button', { name: 'Regenerate with ChatGPT' });
+  expect(await dialog.findByText(/^Writing review…/)).toBeTruthy();
+  expect(dialog.getByText(/This review is taking longer than expected/)).toBeTruthy();
+  expect(body.getByText(/Included 4 merged PRs and 12 session-days/)).toBeTruthy();
+  expect(body.getByRole('heading', { name: 'Shipped the release tools.' })).toBeTruthy();
+  expect(await dialog.findByRole('button', { name: 'Regenerate with ChatGPT' })).toHaveProperty(
+    'disabled',
+    true,
+  );
 
   fail = true;
   await act(() => client.invalidateQueries({ queryKey: ['agent-hq', 'test-mac', 'workReview'] }));
@@ -239,10 +330,32 @@ it('keeps a saved review visible after a failed refresh and exposes clipboard fa
   expect(body.queryByRole('button', { name: 'Copy update' })).toBeNull();
 
   fail = false;
+  current = saved;
   fireEvent.click(body.getByRole('button', { name: 'Try again' }));
   await dialog.findByRole('button', { name: 'Regenerate with ChatGPT' });
   expect(body.queryByRole('button', { name: 'Try again' })).toBeNull();
   expect(body.getByRole('heading', { name: 'Shipped the release tools.' })).toBeTruthy();
+});
+
+it('keeps evidence coverage visible when no review could be saved', async () => {
+  const message = 'There was work activity, but no usable evidence fit the review budget.';
+  const empty: WorkReviewState = {
+    ...idle,
+    empty: true,
+    message,
+    coverage: ['Considered 495 session-days.', '483 session-days were outside the review budget.'],
+  };
+  const request = vi.fn(async (operation: string) => {
+    if (operation === 'workReviewAccount') return account;
+    if (operation === 'workReviewAutomation') return { enabled: false };
+    return empty;
+  });
+  renderWorkReview(request as NativeRequest, false);
+
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Evidence coverage' })).toBeTruthy();
+  expect(screen.getByText(/483 session-days were outside the review budget/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Generate with ChatGPT' })).toBeNull();
 });
 
 it('shows the reconciled automatic setting when a saved write loses its response', async () => {

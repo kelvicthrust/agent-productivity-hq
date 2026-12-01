@@ -249,6 +249,7 @@ test('generates the first review in Paseo using an existing Sources sign-in @a11
     let status = 'disconnected';
     let generating = false;
     let ready = false;
+    let phase = 'preparing';
     const writes: unknown[] = [];
     const generations: unknown[] = [];
     const saved = {
@@ -266,6 +267,7 @@ test('generates the first review in Paseo using an existing Sources sign-in @a11
       changed: false,
       locked: false,
       message: null,
+      ...(generating && !ready ? { phase, coverage: ['495 session-days in this scope.'] } : {}),
     });
     await page.route(
       (url) => url.origin === origin && url.pathname === '/api/work-review',
@@ -344,7 +346,10 @@ test('generates the first review in Paseo using an existing Sources sign-in @a11
     expect(generations).toEqual([]);
     await generate.click();
     await disclosure.getByRole('button', { name: 'Generate with ChatGPT' }).click();
-    await expect(review).toContainText('The review will appear here when it’s ready.');
+    await expect(review).toContainText('Preparing evidence…');
+    await expect(review).toContainText('495 session-days in this scope.');
+    phase = 'writing';
+    await expect(review).toContainText('Writing review…');
     expect(generations).toEqual([{ consent: true, provider: 'chatgpt', source: 'sources' }]);
     ready = true;
     await expect(review.getByRole('heading', { name: saved.headline })).toBeVisible();

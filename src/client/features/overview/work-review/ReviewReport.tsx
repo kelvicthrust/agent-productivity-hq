@@ -1,17 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { reviewHighlights } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
+import {
+  reviewHighlights,
+  workReviewSections,
+} from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import type { WorkReviewVersion } from '../../../../shared/contracts/work-review';
 import { formatStarted } from '../../../lib/format';
 import { EvidenceList } from './Evidence';
 import { ReviewButton } from './ReviewButton';
-
-const SECTIONS = [
-  ['shipped', 'Shipped'],
-  ['team', 'Team merges'],
-  ['progress', 'Other progress'],
-  ['open', 'Still open'],
-] as const;
 
 export function CopyReview({
   review,
@@ -33,7 +29,7 @@ export function CopyReview({
   const plainText = [
     `Work Review · ${range}`,
     review.headline,
-    ...SECTIONS.flatMap(([kind, title]) => {
+    ...workReviewSections.flatMap(([kind, title]) => {
       const bullets = review.bullets.filter((bullet) => bullet.kind === kind);
       return bullets.length ? [[title, ...bullets.map(({ text }) => `- ${text}`)].join('\n')] : [];
     }),
@@ -75,6 +71,29 @@ export function CopyReview({
       <ReviewButton ref={actionRef} label="Copy update" onClick={() => void copyText()} />
       {feedbackContainer ? createPortal(feedback, feedbackContainer) : feedback}
     </>
+  );
+}
+
+export function ReviewEvidenceCoverage({
+  coverage,
+  headingLevel = 3,
+  className = '',
+}: {
+  coverage?: string[];
+  headingLevel?: 3 | 4;
+  className?: string;
+}) {
+  if (!coverage?.length) return null;
+  const Heading = headingLevel === 3 ? 'h3' : 'h4';
+  return (
+    <section className={`border-t border-border pt-3 [overflow-wrap:anywhere] ${className}`}>
+      <Heading className="text-label font-semibold text-ink">Evidence coverage</Heading>
+      <ul className="mt-1 list-disc space-y-1 ps-5 text-copy text-ink-muted">
+        {coverage.map((note, index) => (
+          <li key={index}>{note}</li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -130,7 +149,7 @@ export function ReviewReport({
             {highlights.map((bullet) => (
               <li key={bullet.text}>
                 <SectionHeading className="text-label font-semibold text-ink-muted">
-                  {SECTIONS.find(([kind]) => kind === bullet.kind)?.[1]}
+                  {workReviewSections.find(([kind]) => kind === bullet.kind)?.[1]}
                 </SectionHeading>
                 <p>{bullet.text}</p>
                 <EvidenceList evidence={bullet.evidence} />
@@ -139,7 +158,7 @@ export function ReviewReport({
           </ul>
         )}
       </header>
-      {SECTIONS.map(([kind, title]) => {
+      {workReviewSections.map(([kind, title]) => {
         const bullets = review.bullets.filter(
           (bullet) => bullet.kind === kind && !highlights.includes(bullet),
         );

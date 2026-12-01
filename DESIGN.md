@@ -20,9 +20,13 @@ This is the experience brief and artifact index for the MVP defined in [PRODUCT.
   by default. Show a Work Review shortcut beneath Delivery in the desktop sidebar and offer
   both sections within Delivery at every width.
   Show the same headline and highlights at the top of the Work Review report, with their evidence.
+  The Paseo plugin follows the remote browser's visual hierarchy. Put the scoped Work Review title
+  above the saved report card. Keep version metadata above the headline and compact outlined actions
+  at its trailing edge. Render evidence as purple disclosures with an inset detail panel. Indent
+  claims and their evidence together and use hairline dividers between report sections.
   A scope without a saved review leads with its date range and a right-aligned generation action in one panel.
   Name the connected provider on the button. Offer a choice when two providers qualify, and a
-  **Sources & repos** link when a connection is needed. Generation progress stays in the panel until the saved review appears.
+  **Sources & repos** link when a connection is needed. Progress stays in the panel until the saved review appears. Show **Preparing evidence** and **Writing review** for the Sources sign-in, with known evidence counts and a delayed status when generation exceeds 15 seconds. Keep the saved review visible while preparing an update. Show the selected coverage and source gaps beside the completed review.
   Manual generation asks for confirmation before sending data to OpenAI. In the management
   section, a separate **Keep this week up to date** setting explains the scope, cadence and
   ChatGPT allowance before the owner enables recurring generation. Place its status directly below its button. Keep a saved review readable

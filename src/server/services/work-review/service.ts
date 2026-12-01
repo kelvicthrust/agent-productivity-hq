@@ -13,7 +13,7 @@ import {
 import { todayIn, utcBounds } from '../../../shared/domain/periods.ts';
 import type { RawFilters } from '../../../shared/domain/scope.ts';
 import type { DiscoveryInput } from '../../collectors/discovery.ts';
-import type { Db } from '../../db/open.ts';
+import { inTransaction, type Db } from '../../db/open.ts';
 import { getMeta, setMeta } from '../../db/queries/meta.ts';
 import { readSetupState } from '../../db/queries/setup.ts';
 import {
@@ -25,6 +25,8 @@ import {
 } from '../../db/queries/work-review.ts';
 import { resolveUsageScope } from '../usage.ts';
 import { collectWorkReviewEvidence, readWorkReviewTurns } from './evidence.ts';
+import { prepareWorkReview } from './prepared.ts';
+import { WorkReviewWorkerError, type WorkReviewWorkerErrorCode } from './worker-error.ts';
 import type { WorkReviewWorker } from './worker.ts';
 
 const WORKER_ERRORS: Record<string, string> = {
@@ -36,6 +38,7 @@ const WORKER_ERRORS: Record<string, string> = {
   unsupported: 'This connection cannot complete restricted Work Review requests.',
   timeout: 'The request to OpenAI timed out. You can retry this update.',
   unavailable: 'OpenAI could not complete the request. Check your connection and try again.',
+  invalid_output: 'HQ couldn’t validate the Work Review response. Try generating it again.',
 };
 const AUTOMATION_ENABLED = 'work_review_automatic_refresh';
 const WAITING_FOR_CONNECTION = 'waiting_for_connection';
@@ -54,6 +57,7 @@ export interface WorkReviewProviderPort {
   source: WorkReviewConnectionSource;
   read(): Promise<{ account: AccountStatus; connectionId: string | null }>;
   worker(connectionId: string): WorkReviewWorker;
+  manualWorker?(): Promise<WorkReviewWorker | undefined>;
   invalidate?(): void;
 }
 
@@ -68,6 +72,27 @@ interface ReviewRun {
   signal: AbortSignal;
   check(at?: number): void;
 }
+type WorkReviewTiming = 'scope' | 'account' | 'prepare' | 'write' | 'save' | 'generation';
+
+interface ReviewProgress {
+  stage: 'prepare' | 'write' | 'save';
+  coverage: string[];
+}
+
+interface WorkReviewFailure {
+  stage: ReviewProgress['stage'] | 'legacy';
+  code: WorkReviewWorkerErrorCode | 'unexpected';
+  outputIssue?: NonNullable<WorkReviewWorkerError['outputIssue']>;
+  elapsedMs: number;
+}
+
+interface PendingGeneration {
+  scope: Scope;
+  key: string;
+  evidence: Evidence;
+  version: number;
+}
+
 interface Options {
   db: Db;
   timezone: string;
@@ -77,12 +102,14 @@ interface Options {
   accountStatus?: (() => WorkReviewAccount['status']) | undefined;
   onAutomationEnabled?: () => void;
   providers?: readonly WorkReviewProviderPort[];
+  onTiming?: (stage: WorkReviewTiming, elapsedMs: number) => void;
+  onFailure?: (failure: WorkReviewFailure) => void;
 }
 
-function citations(items: Item[]): WorkReviewEvidence[] {
+function citations(groups: WorkReviewEvidence[][]): WorkReviewEvidence[] {
   const result = new Map<string, WorkReviewEvidence>();
-  for (const item of items) {
-    for (const ref of item.evidence) {
+  for (const group of groups) {
+    for (const ref of group) {
       const key = JSON.stringify([ref.kind, ref.id, ref.date]);
       const earlier = result.get(key);
       result.set(
@@ -123,14 +150,14 @@ async function summarizeBatch(
       return item;
     });
   };
-  const headlineEvidence = citations(resolve(summary.ids));
+  const headlineEvidence = citations(resolve(summary.ids).map((item) => item.evidence));
   const bullets = summary.bullets.map((bullet) => {
     const sources = resolve(bullet.ids, bullet.kind);
     return {
       kind: bullet.kind,
       text: bullet.text,
       group: sources[0]!.group,
-      evidence: citations(sources),
+      evidence: citations(sources.map((item) => item.evidence)),
     };
   });
   return { headline: summary.headline, headlineEvidence, bullets };
@@ -176,6 +203,8 @@ export function createWorkReviewService({
   accountStatus,
   onAutomationEnabled,
   providers,
+  onTiming,
+  onFailure,
 }: Options) {
   let active: {
     key: string;
@@ -183,13 +212,21 @@ export function createWorkReviewService({
     source: WorkReviewConnectionSource;
     controller: AbortController;
     done: Promise<void>;
+    fingerprint: string;
+    started: number;
+    progress?: ReviewProgress;
   } | null = null;
-  let failure: { key: string; message: string } | null = null;
-  let empty: { key: string; fingerprint: string } | null = null;
+  let failure: { key: string; message: string; coverage?: string[] } | null = null;
+  let empty: { key: string; fingerprint: string; coverage?: string[]; message?: string } | null =
+    null;
   let closed = false;
   let accountChanges = 0;
   let consentRevision = 0;
   let accountRevision = 0;
+
+  function timing(stage: WorkReviewTiming, started: number) {
+    onTiming?.(stage, Math.round(performance.now() - started));
+  }
 
   function providerPort(provider: WorkReviewProvider, source: WorkReviewConnectionSource) {
     return providers?.find((port) => port.provider === provider && port.source === source);
@@ -241,26 +278,141 @@ export function createWorkReviewService({
     const saved = chosen === undefined ? null : readVersion(db, key, chosen);
     if (version !== undefined && !saved)
       throw new ApiError('not_found', 'This review version is unavailable.');
-    const running = active?.key === key;
-    const message = failure?.key === key ? failure.message : null;
+    const running = active?.key === key ? active : null;
+    const progress = version === undefined ? running?.progress : undefined;
+    const failed = version === undefined && failure?.key === key ? failure : null;
     const fingerprint =
-      saved || empty?.key === key
+      running?.fingerprint ??
+      (saved || empty?.key === key
         ? (inputs ?? collectWorkReviewEvidence(db, scope, now())).fingerprint
-        : undefined;
+        : undefined);
+    const emptyResult =
+      version === undefined && !running && empty?.key === key && empty.fingerprint === fingerprint
+        ? empty
+        : null;
+    const coverage = progress?.coverage ?? failed?.coverage ?? emptyResult?.coverage;
+    const slow = progress && running && performance.now() - running.started >= 15_000;
     return {
-      status: running ? 'running' : message ? 'failed' : 'idle',
-      message,
+      status: running && version === undefined ? 'running' : failed ? 'failed' : 'idle',
+      message: slow
+        ? 'This review is taking longer than expected. You can keep using Agent HQ while it finishes.'
+        : (failed?.message ?? emptyResult?.message ?? null),
       review: saved?.review ?? null,
       versions,
       changed: saved !== null && saved.hash !== fingerprint,
-      ...(version === undefined &&
-      !running &&
-      empty?.key === key &&
-      empty.fingerprint === fingerprint
-        ? { empty: true }
-        : {}),
+      ...(emptyResult ? { empty: true } : {}),
+      ...(progress ? { phase: progress.stage === 'prepare' ? 'preparing' : 'writing' } : {}),
+      ...(coverage ? { coverage } : {}),
       locked: scope.end < todayIn(now(), timezone),
     };
+  }
+
+  async function generatePreparedVersion(
+    write: NonNullable<WorkReviewWorker['write']>,
+    scope: Scope,
+    key: string,
+    evidence: Evidence,
+    version: number,
+    run: ReviewRun,
+    progress: ReviewProgress,
+  ) {
+    run.check();
+    const preparing = performance.now();
+    const prepared = await prepareWorkReview(db, scope, evidence, local, run.signal);
+    timing('prepare', preparing);
+    run.check();
+    const { coverage } = prepared;
+    progress.coverage = coverage;
+
+    progress.stage = 'write';
+    const writing = performance.now();
+    const result = prepared.input.items.length ? await write(prepared.input, run.signal) : null;
+    timing('write', writing);
+    const completedAt = now();
+    run.check(completedAt);
+
+    progress.stage = 'save';
+    if (result?.omissions) {
+      const { noteGroups, claims } = result.omissions;
+      const excluded = [
+        ...(claims ? [`${claims} draft ${claims === 1 ? 'claim' : 'claims'}`] : []),
+        ...(noteGroups
+          ? [`${noteGroups} session note ${noteGroups === 1 ? 'group' : 'groups'}`]
+          : []),
+      ];
+      coverage.push(`HQ omitted ${excluded.join(' and ')} during validation.`);
+    }
+    const summary = result?.summary;
+    const evaluated = new Map(result?.notes.map(({ id, notes }) => [id, notes] as const));
+    const resolve = (ids: readonly string[], kind?: WorkReviewBullet['kind']) =>
+      citations(
+        ids.map((id) => {
+          const refs = prepared.sources.get(id);
+          if (!refs?.length) throw new Error('Invalid Work Review citation');
+          const notes = evaluated
+            .get(id)
+            ?.filter((note) => kind === undefined || note.kind === kind);
+          return refs.map((ref) =>
+            ref.kind === 'session' && notes
+              ? { ...ref, notes: notes.map((note) => note.text) }
+              : ref,
+          );
+        }),
+      );
+    const review: WorkReviewVersion | null = summary
+      ? {
+          version,
+          createdAt: new Date(completedAt).toISOString(),
+          headline: summary.headline,
+          headlineEvidence: resolve(summary.ids),
+          bullets: summary.bullets.map(({ ids, kind, text }) => ({
+            kind,
+            text,
+            evidence: resolve(ids, kind),
+          })),
+          coverage,
+        }
+      : null;
+    const saving = performance.now();
+    inTransaction(db, () => {
+      for (const [id, notes] of evaluated) {
+        const fresh = prepared.fresh.get(id);
+        if (!fresh) throw new Error('Invalid Work Review session note');
+        if (!fresh.cacheable || (!notes.length && !fresh.cacheEmpty)) continue;
+        saveWorkNotes(
+          db,
+          fresh.cacheKey,
+          fresh.unit.fingerprint,
+          fresh.unit.sourceHash,
+          utcBounds(fresh.unit.date, timezone).start,
+          notes,
+          fresh.partial,
+        );
+      }
+      if (review)
+        saveVersion(db, key, utcBounds(scope.start, timezone).start, evidence.fingerprint, review);
+    });
+    timing('save', saving);
+    if (!summary && prepared.omitted) {
+      failure = {
+        key,
+        coverage,
+        message: 'HQ found activity, but no usable evidence fit the review limits.',
+      };
+    } else if (!summary && prepared.unavailable) {
+      failure = {
+        key,
+        coverage,
+        message: 'HQ found activity for these dates, but no usable evidence for a Work Review.',
+      };
+    } else if (!summary) {
+      empty = {
+        key,
+        fingerprint: evidence.fingerprint,
+        coverage,
+        message: 'The selected evidence did not contain a work update for these dates.',
+      };
+    }
   }
 
   async function generateVersion(
@@ -376,6 +528,7 @@ export function createWorkReviewService({
     automatic: boolean,
   ) {
     const controller = new AbortController();
+    const generationStart = performance.now();
     const deadline = automatic ? utcBounds(scope.end, timezone).end : null;
     const timer =
       deadline === null
@@ -390,39 +543,77 @@ export function createWorkReviewService({
     };
     failure = null;
     if (empty?.key === key) empty = null;
+    const write = source === 'sources' ? selectedWorker.write : undefined;
+    const prs = evidence.prs.length;
+    const days = evidence.sessionDays.length;
+    const progress: ReviewProgress | undefined = write
+      ? {
+          stage: 'prepare',
+          coverage: [
+            `${prs} merged ${prs === 1 ? 'PR' : 'PRs'} and ${days} ${days === 1 ? 'session-day' : 'session-days'} in this scope.`,
+          ],
+        }
+      : undefined;
     const done = Promise.resolve()
-      .then(() => generateVersion(selectedWorker, scope, key, evidence, version, run))
+      .then(() =>
+        write && progress
+          ? generatePreparedVersion(write, scope, key, evidence, version, run, progress)
+          : generateVersion(selectedWorker, scope, key, evidence, version, run),
+      )
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
-        const message =
-          typeof code === 'string' && Object.hasOwn(WORKER_ERRORS, code)
-            ? WORKER_ERRORS[code]!
+        const workerError = error instanceof WorkReviewWorkerError ? error : undefined;
+        const code = workerError?.code ?? 'unexpected';
+        const message = Object.hasOwn(WORKER_ERRORS, code)
+          ? WORKER_ERRORS[code]!
+          : write
+            ? 'The review could not be completed. Try generating it again.'
             : 'The review could not be completed. Try again to reuse the notes already prepared.';
 
-        failure = { key, message };
+        failure = { key, message, ...(progress ? { coverage: progress.coverage } : {}) };
+        try {
+          onFailure?.({
+            stage: progress?.stage ?? 'legacy',
+            code,
+            ...(workerError?.outputIssue ? { outputIssue: workerError.outputIssue } : {}),
+            elapsedMs: Math.round(performance.now() - generationStart),
+          });
+        } catch {
+          // A failed log write must not reject the background generation promise.
+        }
       })
       .finally(() => {
         clearTimeout(timer);
         active = null;
+        timing('generation', generationStart);
       });
-    active = { key, automatic, source, controller, done };
+    active = {
+      key,
+      automatic,
+      source,
+      controller,
+      done,
+      fingerprint: evidence.fingerprint,
+      started: generationStart,
+      ...(progress ? { progress } : {}),
+    };
     return done;
   }
 
-  function generate(
+  function assessGeneration(
     raw: RawFilters,
     revision: boolean,
     regenerateVersion?: number,
-    selectedWorker = accountStatus && accountStatus() !== 'connected' ? undefined : worker,
     source: WorkReviewConnectionSource = 'legacy',
-  ) {
+  ): PendingGeneration | WorkReviewState {
+    const started = performance.now();
     const { scope, key } = selection(raw);
     if (closed || !readSetupState(db).complete)
       throw new ApiError('invalid_input', 'Finish setup before generating a work review.');
     if (regenerateVersion === undefined && active?.key === key) return state(scope, key);
     const evidence = collectWorkReviewEvidence(db, scope, now());
     const current = state(scope, key, undefined, evidence);
+    timing('scope', started);
     if (regenerateVersion !== undefined) {
       if (!current.versions.includes(regenerateVersion))
         throw new ApiError('invalid_input', 'Select an existing review version to regenerate.');
@@ -444,18 +635,53 @@ export function createWorkReviewService({
         'refresh_running',
         'Wait for the Work Review connection to finish changing.',
       );
+    if (source === 'sources' && !evidence.prs.length && !evidence.sessionDays.length)
+      return emptyScope(scope, key, evidence);
+    return { scope, key, evidence, version: (current.versions[0] ?? 0) + 1 };
+  }
+
+  function emptyScope(scope: Scope, key: string, evidence: Evidence): WorkReviewState {
+    failure = null;
+    empty = { key, fingerprint: evidence.fingerprint };
+    return state(scope, key, undefined, evidence);
+  }
+
+  function beginGeneration(
+    request: PendingGeneration,
+    selectedWorker: WorkReviewWorker | undefined,
+    source: WorkReviewConnectionSource,
+  ): WorkReviewState {
     if (!selectedWorker)
       throw new ApiError(
         'upstream_unavailable',
         'Connect an eligible provider in Sources & repos before generating a Work Review.',
       );
-    if (evidence.prs.length === 0 && evidence.sessionDays.length === 0) {
-      failure = null;
-      empty = { key, fingerprint: evidence.fingerprint };
-      return state(scope, key, undefined, evidence);
+    const { scope, key, evidence, version } = request;
+    if (!evidence.prs.length && !evidence.sessionDays.length)
+      return emptyScope(scope, key, evidence);
+    void start(selectedWorker, source, scope, key, evidence, version, false);
+    return state(scope, key, undefined, evidence);
+  }
+
+  async function manualWorker(port: WorkReviewProviderPort | undefined) {
+    if (port?.manualWorker) {
+      try {
+        return await port.manualWorker();
+      } catch (error) {
+        if (error instanceof WorkReviewWorkerError && error.code === 'sign_in_required')
+          return undefined;
+        throw error;
+      }
     }
-    void start(selectedWorker, source, scope, key, evidence, (current.versions[0] ?? 0) + 1, false);
-    return { ...current, status: 'running' as const, message: null };
+    const connectionId = (await port?.read())?.connectionId;
+    return port && connectionId ? port.worker(connectionId) : undefined;
+  }
+
+  function generate(raw: RawFilters, revision: boolean, regenerateVersion?: number) {
+    const request = assessGeneration(raw, revision, regenerateVersion);
+    if (!('evidence' in request)) return request;
+    const selectedWorker = accountStatus && accountStatus() !== 'connected' ? undefined : worker;
+    return beginGeneration(request, selectedWorker, 'legacy');
   }
 
   async function requestGeneration(
@@ -468,16 +694,32 @@ export function createWorkReviewService({
     if (!providers) return generate(raw, revision, regenerateVersion);
     const port = providerPort(provider, source);
     const at = accountRevision;
-    const connectionId = (await port?.read())?.connectionId;
+    // Bind manual confirmation to the current native sign-in before scanning the scoped evidence.
+    // That binding only inspects local file metadata. Other connections are resolved when needed.
+    const capturing = performance.now();
+    const nativeBinding = port?.manualWorker !== undefined;
+    const boundWorker = nativeBinding ? await manualWorker(port) : undefined;
+    if (nativeBinding) timing('account', capturing);
+    let request = assessGeneration(raw, revision, regenerateVersion, source);
+    if (!('evidence' in request)) return request;
+    const checking = performance.now();
+    const selectedWorker = nativeBinding ? boundWorker : await manualWorker(port);
+    if (!nativeBinding) timing('account', checking);
     if (at !== accountRevision)
       throw new ApiError('refresh_running', 'The Work Review connection changed. Try again.');
-    return generate(
-      raw,
-      revision,
-      regenerateVersion,
-      port && connectionId ? port.worker(connectionId) : undefined,
-      source,
-    );
+    // Another request can complete during the account check, or setup can close.
+    if (
+      closed ||
+      active ||
+      accountChanges > 0 ||
+      !readSetupState(db).complete ||
+      selection(raw).key !== request.key ||
+      (reviewVersions(db, request.key)[0] ?? 0) + 1 !== request.version
+    ) {
+      request = assessGeneration(raw, revision, regenerateVersion, source);
+      if (!('evidence' in request)) return request;
+    }
+    return beginGeneration(request, selectedWorker, source);
   }
 
   function readConsent(): AutomationConsent | null {

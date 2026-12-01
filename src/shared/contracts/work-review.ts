@@ -30,6 +30,8 @@ export type WorkReviewVersion = z.infer<typeof WorkReviewVersion>;
 
 export const WorkReviewState = z.object({
   status: z.enum(['idle', 'running', 'failed']),
+  phase: z.enum(['preparing', 'writing']).optional(),
+  coverage: z.array(z.string()).optional(),
   message: z.string().nullable(),
   review: WorkReviewVersion.nullable(),
   versions: z.array(z.int().positive()),

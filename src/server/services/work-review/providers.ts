@@ -14,6 +14,7 @@ export interface WorkReviewCodexPort {
     | { status: 'sign_in_required' | 'unsupported' | 'unavailable' }
   >;
   worker(connectionId: string): WorkReviewWorker;
+  manualWorker?(): Promise<WorkReviewWorker>;
   invalidateStatus?(): void;
 }
 
@@ -29,6 +30,26 @@ export function sourcesReviewProvider(
   const checkConnection = () => {
     if (!allowed()) throw new WorkReviewWorkerError('sign_in_required');
   };
+  const manualWorker = codex.manualWorker;
+  function protect(worker: WorkReviewWorker): WorkReviewWorker {
+    const write = worker.write;
+    return {
+      extract(input, signal) {
+        checkConnection();
+        return worker.extract(input, signal);
+      },
+      summarize(input, signal) {
+        checkConnection();
+        return worker.summarize(input, signal);
+      },
+      ...(write && {
+        write(input, signal) {
+          checkConnection();
+          return write(input, signal);
+        },
+      }),
+    };
+  }
   return {
     provider: 'chatgpt',
     source: 'sources',
@@ -50,18 +71,13 @@ export function sourcesReviewProvider(
       return { account: { status: 'unavailable', account: null, message }, connectionId: null };
     },
     worker(connectionId) {
-      const worker = codex.worker(connectionId);
-      return {
-        extract(input, signal) {
-          checkConnection();
-          return worker.extract(input, signal);
-        },
-        summarize(input, signal) {
-          checkConnection();
-          return worker.summarize(input, signal);
-        },
-      };
+      return protect(codex.worker(connectionId));
     },
+    ...(manualWorker && {
+      async manualWorker() {
+        return allowed() ? protect(await manualWorker()) : undefined;
+      },
+    }),
   };
 }
 

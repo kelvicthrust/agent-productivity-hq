@@ -5,6 +5,7 @@ import {
   availableReviewConnections,
   reviewEmptyMessage,
   reviewHighlights,
+  reviewProgressLabel,
   reviewStartLabel,
 } from '../../../../../plugins/paseo-agent-productivity/shared/work-review-provider';
 import type { WorkReviewState } from '../../../../shared/contracts/work-review';
@@ -21,7 +22,7 @@ import {
 import { GenerateReview } from './GenerateReview';
 import { ReviewButton } from './ReviewButton';
 import { REVIEW_LINK, ReviewAccount } from './ReviewAccount';
-import { CopyReview, ReviewReport } from './ReviewReport';
+import { CopyReview, ReviewEvidenceCoverage, ReviewReport } from './ReviewReport';
 import { reviewScopeKey, useReviewAccount, useWorkReview } from './data';
 
 const CARD =
@@ -124,13 +125,13 @@ function PreviewContent({
   const summary =
     review?.headline ??
     (state?.status === 'running'
-      ? 'Generating the work review…'
+      ? reviewProgressLabel(state.phase)
       : state?.status === 'failed' || result.isError
         ? 'The work review couldn’t be loaded or generated.'
         : result.isPending
           ? 'Loading the work review…'
           : noEvidence
-            ? 'No work evidence for this period.'
+            ? (state.message ?? 'No work evidence for this period.')
             : `${startLabel} · ${range}`);
 
   return (
@@ -198,7 +199,7 @@ function PreviewContent({
               ) : null}
               {noEvidence && (
                 <p role="status" className="mb-3 text-copy text-ink-muted">
-                  {reviewEmptyMessage(Boolean(review))}
+                  {reviewEmptyMessage(Boolean(review), state.message)}
                 </p>
               )}
               {!review && !result.isError && (
@@ -218,6 +219,7 @@ function PreviewContent({
                   <ReviewAccount result={account} readOnly />
                 </div>
               )}
+              <ReviewEvidenceCoverage coverage={state?.coverage} className="mt-3 mb-3" />
               {review && (
                 <ReviewReport
                   review={review}

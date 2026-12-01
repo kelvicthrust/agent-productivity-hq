@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { recordComputedLinksSuccess } from '../../../src/server/db/queries/link-health.ts';
 import { setMeta } from '../../../src/server/db/queries/meta.ts';
 import { readWorkNotes, saveWorkNotes } from '../../../src/server/db/queries/work-review.ts';
-import { collectWorkReviewEvidence } from '../../../src/server/services/work-review/evidence.ts';
+import {
+  collectWorkReviewEvidence,
+  preparedWorkNoteKey,
+} from '../../../src/server/services/work-review/evidence.ts';
 import type { Scope } from '../../../src/shared/contracts/common.ts';
 import { NOW, TZ, memoryDb } from '../helpers.ts';
 import { addEvent, addRepo, addSession, at } from '../usage/helpers.ts';
@@ -112,45 +115,48 @@ describe('stored Work Review evidence', () => {
     }
   });
 
-  it('invalidates the changed activity day only and leaves cached notes reusable after transcript loss', () => {
-    const db = memoryDb();
-    try {
-      addRepo(db, repo);
-      addSession(db, { id: 1, repo, startedAt: at(date) });
-      addEvent(db, { session: 1, at: afterMidnightUtc });
-      addEvent(db, { session: 1, at: at('2026-11-04', '00:01') });
-      db.exec(`INSERT INTO source_file (id, source_id, path, size, mtime_ms, head_hash, read_offset, state)
+  it.each([false, true])(
+    'invalidates the changed day and reuses historical notes after transcript loss (prepared=%s)',
+    (prepared) => {
+      const db = memoryDb();
+      try {
+        addRepo(db, repo);
+        addSession(db, { id: 1, repo, startedAt: at(date) });
+        addEvent(db, { session: 1, at: afterMidnightUtc });
+        addEvent(db, { session: 1, at: at('2026-11-04', '00:01') });
+        db.exec(`INSERT INTO source_file (id, source_id, path, size, mtime_ms, head_hash, read_offset, state)
                VALUES (1, 'codex', '/does-not-exist/imported.jsonl', 10, 1, 'old', 10, 'ok');
                UPDATE usage_event SET source_file_id=1;`);
-      const before = collectWorkReviewEvidence(db, scope, NOW);
-      expect(before.sessionDays[0]?.transcript.files[0]).toMatchObject({ size: 10 });
-      for (const unit of before.sessionDays) {
-        saveWorkNotes(
-          db,
-          unit.cacheKey,
-          unit.fingerprint,
-          unit.sourceHash,
-          at(unit.date, '00:00'),
-          [],
-          false,
-        );
-      }
+        const before = collectWorkReviewEvidence(db, scope, NOW);
+        expect(before.sessionDays[0]?.transcript.files[0]).toMatchObject({ size: 10 });
+        for (const unit of before.sessionDays) {
+          saveWorkNotes(
+            db,
+            prepared ? preparedWorkNoteKey(unit.cacheKey) : unit.cacheKey,
+            unit.fingerprint,
+            unit.sourceHash,
+            at(unit.date, '00:00'),
+            [],
+            false,
+          );
+        }
 
-      db.exec(`UPDATE source_file SET size=100, mtime_ms=2, read_offset=100, head_hash='new';
+        db.exec(`UPDATE source_file SET size=100, mtime_ms=2, read_offset=100, head_hash='new';
                UPDATE source_file SET state='unreadable';`);
-      const afterLoss = collectWorkReviewEvidence(db, scope, NOW);
-      expect(afterLoss.fingerprint).toBe(before.fingerprint);
-      expect(afterLoss.sessionDays[0]?.transcript.files).toEqual([null]);
+        const afterLoss = collectWorkReviewEvidence(db, scope, NOW);
+        expect(afterLoss.fingerprint).toBe(before.fingerprint);
+        expect(afterLoss.sessionDays[0]?.transcript.files).toEqual([null]);
 
-      addEvent(db, { session: 1, at: at('2026-11-04', '01:01') });
-      const afterWork = collectWorkReviewEvidence(db, scope, NOW);
-      expect(afterWork.fingerprint).not.toBe(before.fingerprint);
-      expect(afterWork.sessionDays[0]?.fingerprint).toBe(before.sessionDays[0]?.fingerprint);
-      expect(afterWork.sessionDays[1]?.fingerprint).not.toBe(before.sessionDays[1]?.fingerprint);
-    } finally {
-      db.close();
-    }
-  });
+        addEvent(db, { session: 1, at: at('2026-11-04', '01:01') });
+        const afterWork = collectWorkReviewEvidence(db, scope, NOW);
+        expect(afterWork.fingerprint).not.toBe(before.fingerprint);
+        expect(afterWork.sessionDays[0]?.fingerprint).toBe(before.sessionDays[0]?.fingerprint);
+        expect(afterWork.sessionDays[1]?.fingerprint).not.toBe(before.sessionDays[1]?.fingerprint);
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   it('refreshes live or recovered source evidence without re-reading complete historical notes', () => {
     const db = memoryDb();

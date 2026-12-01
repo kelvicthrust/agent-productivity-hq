@@ -42,10 +42,13 @@ export function runCodexProcess(options: CodexProcessOptions): Promise<CodexProc
     let remaining = MAX_STDOUT_BYTES;
     let pending = '';
     let stopping = false;
-    let failure: WorkReviewWorkerErrorCode | undefined;
+    let failure: WorkReviewWorkerError | undefined;
 
-    function stop(error?: WorkReviewWorkerErrorCode) {
-      failure ??= error;
+    function stop(
+      code?: WorkReviewWorkerErrorCode,
+      outputIssue?: WorkReviewWorkerError['outputIssue'],
+    ) {
+      if (code) failure ??= new WorkReviewWorkerError(code, outputIssue);
       if (stopping) return;
       stopping = true;
       child.stdin.destroy();
@@ -72,7 +75,7 @@ export function runCodexProcess(options: CodexProcessOptions): Promise<CodexProc
       if (stopping) return;
       remaining -= chunk.byteLength;
       if (remaining < 0) {
-        stop('invalid_output');
+        stop('invalid_output', 'response_size');
         return;
       }
       if (!protocol) {
@@ -91,7 +94,7 @@ export function runCodexProcess(options: CodexProcessOptions): Promise<CodexProc
           protocol.line(line, send, stop);
         }
       } catch {
-        stop('invalid_output');
+        stop('invalid_output', 'codex_protocol');
       }
     });
     child.stdout.on('error', () => stop('unavailable'));
@@ -101,13 +104,13 @@ export function runCodexProcess(options: CodexProcessOptions): Promise<CodexProc
       clearTimeout(timer);
       signal.removeEventListener('abort', cancel);
       if (failure !== undefined) {
-        reject(new WorkReviewWorkerError(failure));
+        reject(failure);
         return;
       }
       try {
         resolve({ code, stdout: decoder.decode(Buffer.concat(chunks)) });
       } catch {
-        reject(new WorkReviewWorkerError('invalid_output'));
+        reject(new WorkReviewWorkerError('invalid_output', 'codex_encoding'));
       }
     });
 

@@ -2,14 +2,15 @@ import { Modal } from '@getpaseo/plugin/client/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
-import type { WorkReviewState } from '../shared/report-contracts.ts';
+import type { ReportInputs, WorkReviewState } from '../shared/report-contracts.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
-import { filtersQuery } from '../shared/reporting-filters.ts';
+import { filtersQuery, type Filters } from '../shared/reporting-filters.ts';
 import {
   availableReviewConnections,
   reviewAccountUnavailable,
   reviewDataDisclosure,
   reviewGenerationLabel,
+  reviewProgressLabel,
   reviewProviderName,
   waitingReviewConnection,
   type ReviewConnection,
@@ -20,16 +21,24 @@ import { hostQueryKey, useDashboard } from './native-reporting.tsx';
 import {
   NativeActions,
   NativeAppearance,
-  NativeButton,
   NativeCard,
   NativeProblem,
   NativeText,
   useColors,
   useDashboardLayout,
 } from './native-ui.tsx';
+import { NativeReviewButton, NativeReviewLink } from './native-work-review-ui.tsx';
 
 export const nativeReviewAccountKey = (hostId: string) =>
   [...hostQueryKey(hostId), 'workReviewAccount'] as const;
+
+export function nativeReviewScope(filters: Filters) {
+  const { start, end, repos, provider, author } = filtersQuery(filters);
+  return { start, end, ...(repos ? { repos } : {}), provider, author };
+}
+
+export const nativeReviewKey = (hostId: string, query: ReportInputs['workReview']) =>
+  [...hostQueryKey(hostId), 'workReview', query] as const;
 
 const nativeReviewAutomationKey = (hostId: string) =>
   [...hostQueryKey(hostId), 'workReviewAutomation', null] as const;
@@ -144,42 +153,50 @@ export function NativeReviewAccountGuide({
   )?.message;
 
   return (
-    <>
-      {account.isError ? (
-        <NativeProblem message="Couldn’t check which accounts can generate a Work Review." />
-      ) : account.isPending ? (
-        <NativeText announce>Checking which accounts can generate a Work Review…</NativeText>
-      ) : connections.length === 0 ? (
-        <NativeText announce>
-          {sourceMessage ?? 'Connect an eligible account in Sources & repos to generate a review.'}
-        </NativeText>
-      ) : (
-        connections.map(({ provider, source, account: name }) => (
-          <NativeText key={provider}>
-            {reviewProviderName(provider)} plan{name ? ` · ${name}` : ''}
-            {source === 'sources' ? ' · Existing sign-in' : ' · Work Review connection'}
+    <NativeReviewActionRow
+      buttons={
+        !account.isPending && (
+          <>
+            {retryAccount && (
+              <NativeReviewButton
+                label={account.isFetching ? 'Checking accounts…' : 'Retry account check'}
+                disabled={account.isFetching}
+                onPress={() => void account.refetch()}
+              />
+            )}
+            <NativeReviewLink
+              label={
+                connections.length ? 'Manage accounts in Sources & repos' : 'Open Sources & repos'
+              }
+              onPress={openSources}
+            />
+            {actions}
+          </>
+        )
+      }
+    >
+      <View style={{ gap: 4 }}>
+        {account.isError ? (
+          <NativeProblem message="Couldn’t check which accounts can generate a Work Review." />
+        ) : account.isPending ? (
+          <NativeText announce tone="foregroundMuted">
+            Checking which accounts can generate a Work Review…
           </NativeText>
-        ))
-      )}
-      <NativeActions>
-        {retryAccount && (
-          <NativeButton
-            label={account.isFetching ? 'Checking accounts…' : 'Retry account check'}
-            disabled={account.isFetching}
-            onPress={() => void account.refetch()}
-          />
+        ) : connections.length === 0 ? (
+          <NativeText announce tone="foregroundMuted">
+            {sourceMessage ??
+              'Connect an eligible account in Sources & repos to generate a review.'}
+          </NativeText>
+        ) : (
+          connections.map(({ provider, source, account: name }) => (
+            <NativeText key={provider} tone="foregroundMuted">
+              {reviewProviderName(provider)} plan{name ? ` · ${name}` : ''}
+              {source === 'sources' ? ' · Existing sign-in' : ' · Work Review connection'}
+            </NativeText>
+          ))
         )}
-        {!account.isPending && (
-          <NativeButton
-            label={
-              connections.length ? 'Manage accounts in Sources & repos' : 'Open Sources & repos'
-            }
-            onPress={openSources}
-          />
-        )}
-        {actions}
-      </NativeActions>
-    </>
+      </View>
+    </NativeReviewActionRow>
   );
 }
 
@@ -196,7 +213,7 @@ export function NativeReviewConnection({ settings }: { settings: NativeReviewSet
         actions={
           !account.isError &&
           account.data?.legacyGrant && (
-            <NativeButton
+            <NativeReviewButton
               label={disconnectBusy ? 'Disconnecting…' : 'Disconnect old Work Review sign-in'}
               disabled={disconnectBusy}
               onPress={settings.disconnect}
@@ -222,8 +239,16 @@ export function NativeReviewActionRow({
   return (
     <>
       {buttons ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}>
-          <View style={{ flexBasis: 220, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            alignItems: 'flex-start',
+            columnGap: 16,
+            rowGap: 8,
+          }}
+        >
+          <View style={{ flexBasis: 256, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
             {children}
           </View>
           <View style={{ marginStart: 'auto', maxWidth: '100%' }}>
@@ -233,7 +258,7 @@ export function NativeReviewActionRow({
       ) : (
         children
       )}
-      {feedback}
+      {feedback && <View style={{ alignItems: 'flex-end' }}>{feedback}</View>}
     </>
   );
 }
@@ -269,7 +294,7 @@ export function NativeReviewAutomation({ settings }: { settings: NativeReviewSet
   const controls = (
     <View style={{ alignItems: 'flex-end', gap: 4, maxWidth: '100%' }}>
       {choices.map((connection) => (
-        <NativeButton
+        <NativeReviewButton
           key={connection?.provider ?? 'waiting'}
           label={
             choices.length > 1 && connection
@@ -282,7 +307,7 @@ export function NativeReviewAutomation({ settings }: { settings: NativeReviewSet
         />
       ))}
       {enabled && (
-        <NativeButton
+        <NativeReviewButton
           label="Turn off automatic refresh"
           disabled={weeklyBusy}
           onPress={() => settings.toggleAutomation(false)}
@@ -296,9 +321,12 @@ export function NativeReviewAutomation({ settings }: { settings: NativeReviewSet
   );
 
   return (
-    <NativeCard title="Keep this week up to date">
+    <NativeCard style={{ gap: 12 }}>
       <NativeReviewActionRow buttons={controls}>
         <View style={{ gap: 8 }}>
+          <NativeText heading size={16}>
+            Keep this week up to date
+          </NativeText>
           <NativeText tone="foregroundMuted">
             HQ can refresh the current week’s review when evidence changes and HQ is running, at
             most once every 6 hours. The review covers My PRs, all repos and both agent providers.
@@ -323,7 +351,7 @@ export function NativeReviewAutomation({ settings }: { settings: NativeReviewSet
       <NativeProblem message={settings.weeklyProblem} />
       {automation.isError && (
         <NativeActions trailing>
-          <NativeButton
+          <NativeReviewButton
             label="Retry automatic refresh check"
             onPress={() => void automation.refetch()}
           />
@@ -343,7 +371,6 @@ export function NativeGenerateReview({
   state,
   connections,
   enabled = true,
-  onRequest,
   copyAction,
   renderActions,
   inlineConsent,
@@ -352,7 +379,6 @@ export function NativeGenerateReview({
   state: WorkReviewState;
   connections: ReviewConnection[];
   enabled?: boolean;
-  onRequest(): Promise<unknown>;
   copyAction?: ReactNode;
   renderActions(buttons: ReactNode, feedback: ReactNode, consent: ReactNode): ReactNode;
   inlineConsent?: boolean;
@@ -365,7 +391,7 @@ export function NativeGenerateReview({
   const action = useNativeAction();
   const displayedVersion = state.review?.version;
   const busy = enabled && (action.busy || state.status === 'running');
-  const { start, end, repos, provider, author } = filtersQuery(filters);
+  const scope = nativeReviewScope(filters);
 
   function confirmation(connection: ReviewConnection): PendingReview {
     return {
@@ -396,13 +422,10 @@ export function NativeGenerateReview({
   function confirm(selection: PendingReview) {
     void action.run(async () => {
       setSelected(null);
+      const queryKey = nativeReviewKey(hostId, scope);
       try {
-        await request('workReviewGenerate', {
-          start,
-          end,
-          ...(repos ? { repos } : {}),
-          provider,
-          author,
+        const nextState = await request('workReviewGenerate', {
+          ...scope,
           generationProvider: selection.connection.provider,
           source: selection.connection.source,
           consent: true,
@@ -413,18 +436,22 @@ export function NativeGenerateReview({
                 regenerateVersion: selection.regenerateVersion,
               }),
         });
+        await client.cancelQueries({ queryKey, exact: true });
+        client.setQueryData(queryKey, nextState);
       } catch (error) {
         void client.invalidateQueries({ queryKey: nativeReviewAccountKey(hostId), exact: true });
         throw error;
       } finally {
-        await onRequest();
+        // Reconcile a lost response by reading the original scope without repeating the write.
+        await client.invalidateQueries({ queryKey, exact: true });
       }
     });
   }
 
   const consentLabel =
     pending && reviewGenerationLabel(pending.connection, pending.regenerateVersion !== undefined);
-  const consentTitle = consentLabel && `${consentLabel} for ${formatRange(start, end)}?`;
+  const consentTitle =
+    consentLabel && `${consentLabel} for ${formatRange(scope.start, scope.end)}?`;
   const consent = pending && consentLabel && (
     <>
       <NativeText>
@@ -434,8 +461,8 @@ export function NativeGenerateReview({
           ' Regenerating saves a new version and keeps the previous review.'}
       </NativeText>
       <NativeActions trailing>
-        <NativeButton label="Cancel" onPress={() => setSelected(null)} />
-        <NativeButton
+        <NativeReviewButton label="Cancel" onPress={() => setSelected(null)} />
+        <NativeReviewButton
           label={consentLabel}
           disabled={busy || state.empty}
           onPress={() => confirm(pending)}
@@ -448,7 +475,7 @@ export function NativeGenerateReview({
     <>
       {showProviderActions &&
         connections.map((connection) => (
-          <NativeButton
+          <NativeReviewButton
             key={connection.provider}
             label={reviewGenerationLabel(connection, displayedVersion !== undefined)}
             disabled={busy || Boolean(pending)}
@@ -458,18 +485,17 @@ export function NativeGenerateReview({
       {copyAction}
     </>
   );
-  const feedback = (
-    <>
-      {busy && (
-        <NativeText announce>
-          {state.review
-            ? 'Generating the work review…'
-            : 'The review will appear here when it’s ready.'}
-        </NativeText>
+  const feedback = busy ? (
+    <NativeText announce tone="foregroundMuted" style={{ textAlign: 'right' }}>
+      {reviewProgressLabel(
+        state.phase,
+        state.review ? undefined : 'The review will appear here when it’s ready.',
       )}
-      {enabled && state.status === 'idle' && <NativeProblem message={action.problem} />}
-    </>
-  );
+      {state.status === 'running' && state.message && `\n${state.message}`}
+    </NativeText>
+  ) : enabled && state.status === 'idle' && action.problem ? (
+    <NativeProblem message={action.problem} />
+  ) : null;
 
   return (
     <>

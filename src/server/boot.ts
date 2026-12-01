@@ -720,6 +720,10 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         now,
         local: deps.local,
         onAutomationEnabled: () => requestAutomaticReview(),
+        onTiming: (stage, elapsedMs) =>
+          logger.debug('Work Review timing', { source: 'work_review', stage, elapsedMs }),
+        onFailure: (failure) =>
+          logger.warn('Work Review generation failed', { source: 'work_review', ...failure }),
         providers: reviewProviders,
       });
       workReview = review;

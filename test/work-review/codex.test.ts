@@ -236,6 +236,27 @@ describe('native Codex Work Review', () => {
     await expect(readdir(contexts[0]!.cwd)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('runs one bound account inspection for manual generation', async () => {
+    const { codexReview, rpc, prompts } = await fixture();
+    const worker = await codexReview.manualWorker();
+    expect(rpc).toEqual([]);
+    expect(await worker.extract(reviewInput, signal())).toEqual(JSON.parse(validNotes).notes);
+    expect(rpc.filter(({ method }) => method === 'account/read')).toEqual([
+      { method: 'account/read', params: { refreshToken: false } },
+    ]);
+    expect(prompts).toHaveLength(1);
+  });
+
+  it('keeps prescribed evidence local if the manual confirmation sign-in changes', async () => {
+    const { codexReview, nativeHome, prompts } = await fixture();
+    const worker = await codexReview.manualWorker();
+    await writeFile(join(nativeHome, 'auth.json'), 'a different synthetic sign-in');
+    await expect(worker.extract(reviewInput, signal())).rejects.toMatchObject({
+      code: 'sign_in_required',
+    });
+    expect(prompts).toEqual([]);
+  });
+
   it.each([
     { version: '0.169.2' },
     { authStore: 'auto' },

@@ -196,7 +196,7 @@ export function NativeCard({
   headingAccessory,
   style,
 }: {
-  title: string;
+  title?: string;
   children: ReactNode;
   headingAccessory?: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -217,20 +217,24 @@ export function NativeCard({
         style,
       ]}
     >
-      <View
-        style={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-        }}
-      >
-        <NativeText heading size={16}>
-          {title}
-        </NativeText>
-        {headingAccessory}
-      </View>
+      {(title || headingAccessory) && (
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          {title && (
+            <NativeText heading size={16}>
+              {title}
+            </NativeText>
+          )}
+          {headingAccessory}
+        </View>
+      )}
       {children}
     </View>
   );

@@ -31,11 +31,14 @@ Use the pinned versions and scripts in [package.json](package.json) and
 Tailwind + Astryx, Hono and SQLite. Follow the layer/import rules in [TECH.md](TECH.md).
 Generate theme files from `design-system/DESIGN.md`; never edit generated theme output by hand.
 
-Keep the main dashboard and the Paseo plugin in 1:1 feature and behavior parity.
+Keep the main dashboard and the Paseo plugin in 1:1 feature, behavior, and visual parity.
 For every main-dashboard feature or change, update the corresponding Paseo plugin
-experience in the same PR and verify both surfaces. Match the behavior, states,
-and actions using each surface’s native controls and documented access policy.
-For a shared web change, also check the remote dashboard opened from Paseo.
+experience in the same PR and verify both surfaces. The remote dashboard opened
+from Paseo is the visual reference for the plugin. Match layout, typography,
+spacing, action styles, and states while preserving host-owned controls and the
+documented access policy. Require the
+[rendered parity comparison](docs/tech/design-to-code.md#browser-and-paseo-visual-verification)
+in implementation verification and code review for UI changes.
 
 Every in-app action must be available and manageable from the surface where it
 is offered, using the app's existing authorized session. Never create a separate
