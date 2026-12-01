@@ -65,16 +65,27 @@ vi.mock('react-native', () => ({
   ),
   Pressable: ({
     accessibilityLabel,
+    accessibilityRole,
+    accessibilityState,
     children,
     disabled,
     onPress,
   }: {
     accessibilityLabel?: string;
+    accessibilityRole?: 'button' | 'link' | 'radio';
+    accessibilityState?: { checked?: boolean; expanded?: boolean };
     children: ReactNode;
     disabled?: boolean;
     onPress(): void;
   }) => (
-    <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
+    <button
+      role={accessibilityRole}
+      aria-label={accessibilityLabel}
+      aria-expanded={accessibilityState?.expanded}
+      aria-checked={accessibilityState?.checked}
+      disabled={disabled}
+      onClick={onPress}
+    >
       {children}
     </button>
   ),
@@ -124,12 +135,12 @@ const account: WorkReviewAccount = {
 const themeColors = {} as PluginScreenProps['theme']['colors'];
 const layout = { compact: true, rail: false, web: false, width: 390 };
 
-function renderWorkReview(request: NativeRequest, preview = true) {
+function renderWorkReview(request: NativeRequest, preview = true, web = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const navigate = vi.fn();
   render(
     <QueryClientProvider client={client}>
-      <NativeAppearance colors={themeColors} layout={layout}>
+      <NativeAppearance colors={themeColors} layout={{ ...layout, web }}>
         <ReportingProvider
           hostId="test-mac"
           request={request}
@@ -155,6 +166,49 @@ beforeEach(() => {
   scrollTo.mockReset();
 });
 afterEach(cleanup);
+
+it('shows one scoped saved report with an expandable evidence disclosure and a compact history selector', async () => {
+  const session = {
+    kind: 'session' as const,
+    id: 'session-1',
+    label: 'Fixture session',
+    repo: null,
+    date: '2026-11-20',
+    notes: ['I checked the release package contents.'],
+  };
+  const request = vi.fn(async (operation: string, input?: { version?: number }) => {
+    if (operation === 'workReviewAccount') return account;
+    if (operation === 'workReviewAutomation') return { enabled: false };
+    return {
+      ...saved,
+      review: {
+        ...saved.review!,
+        version: input?.version ?? saved.review!.version,
+        headlineEvidence: [session],
+      },
+    };
+  });
+  renderWorkReview(request as NativeRequest, false, true);
+
+  expect(await screen.findByRole('heading', { name: 'Shipped the release tools.' })).toBeTruthy();
+  expect(screen.getAllByRole('heading', { name: 'Work Review', exact: true })).toHaveLength(1);
+  expect(
+    screen.getByText(/PRs: All repos · Authored by you · Sessions: This machine/),
+  ).toBeTruthy();
+  const disclosure = screen.getByRole('button', { name: 'Fixture session', expanded: false });
+  expect(screen.queryByText(session.notes[0]!)).toBeNull();
+  fireEvent.click(disclosure);
+  expect(screen.getByRole('button', { name: 'Fixture session', expanded: true })).toBeTruthy();
+  expect(screen.getByText(session.notes[0]!)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Manage accounts in Sources & repos' })).toBeTruthy();
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Review version' }), {
+    target: { value: '1' },
+  });
+  expect(await screen.findByText(/Version 1 · Saved/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Regenerate with ChatGPT' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Copy update' })).toBeTruthy();
+});
 
 it('chooses either provider in the anchored footer and shows inline consent in the scroll body', async () => {
   let current = idle;

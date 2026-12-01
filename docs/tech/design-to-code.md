@@ -10,6 +10,27 @@ The T6 clarification compared historical M10 Setup captures against the prototyp
 [captures](../implementation/evidence/m10/README.md) illustrate the geometry from that candidate.
 The clarification added no new browser measurements.
 
+## Browser and Paseo visual verification
+
+Use the remote browser dashboard opened from Paseo as the visual reference for
+the corresponding plugin view. Before approving a UI change, render both surfaces
+at comparable content widths with the same theme, data, filters, and interaction
+state. Compare the captures side by side at desktop and narrow widths. Check
+layout, type hierarchy, spacing, surfaces, button dimensions and alignment, and
+the styling and interaction of links and disclosures. Check keyboard focus and
+touch targets on the supported surfaces.
+
+For Work Review, compare Delivery and the Overview dialog. Exercise first
+generation and consent, progress, saved reports, history and regeneration,
+evidence expansion, coverage, errors, and empty scopes as affected by the change.
+Use synthetic data for captures attached to PRs. Keep captures of live reports private.
+
+Attach the matched captures or a comparison artifact to the PR verification
+notes with the commit, viewports, states, and any host-owned visual affordances.
+Reviewers check them against the browser reference. Record any surface or state
+that could not be rendered. Behavior tests and compile checks supplement the
+visual comparison.
+
 ## Product follow-up
 
 The browser dashboard and Setup put an icon-only About button in the app bar. Its Astryx Dialog

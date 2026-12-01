@@ -48,6 +48,13 @@ export function reviewGenerationLabel(connection: ReviewConnection, hasReport: b
   return hasReport ? `Regenerate with ${name}` : `Generate with ${name}`;
 }
 
+export const workReviewSections = [
+  ['shipped', 'Shipped'],
+  ['team', 'Team merges'],
+  ['progress', 'Other progress'],
+  ['open', 'Still open'],
+] as const;
+
 export function reviewHighlights(review: WorkReviewVersion) {
   const normalize = (text: string) =>
     text

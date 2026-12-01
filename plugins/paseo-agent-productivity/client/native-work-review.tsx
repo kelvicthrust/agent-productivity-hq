@@ -12,24 +12,18 @@ import {
   reviewHighlights,
   reviewProgressLabel,
   reviewStartLabel,
+  workReviewSections,
 } from '../shared/work-review-provider.ts';
 import type { NativeRequest } from './native-api.ts';
 import { PullRequestTitle } from './native-delivery.tsx';
-import {
-  deliveryScope,
-  formatInstant,
-  ReportSegments,
-  usageScope,
-} from './native-report-details.tsx';
+import { deliveryScope, formatInstant, usageScope } from './native-report-details.tsx';
 import { hostQueryKey, ReportLoading, useDashboard } from './native-reporting.tsx';
 import {
   cardShadow,
   NativeActions,
   NativeAppearance,
-  NativeButton,
   NativeCard,
   NativeProblem,
-  NativeRow,
   NativeText,
   useColors,
   useDashboardLayout,
@@ -48,13 +42,13 @@ import {
   useNativeReviewSettings,
   type NativeReviewSettingsState,
 } from './native-work-review-actions.tsx';
-
-const sections = [
-  ['shipped', 'Shipped'],
-  ['team', 'Team merges'],
-  ['progress', 'Other progress'],
-  ['open', 'Still open'],
-] as const;
+import {
+  NativeReviewButton,
+  NativeReviewGroup,
+  NativeReviewLink,
+  NativeReviewListItem,
+  NativeReviewVersion,
+} from './native-work-review-ui.tsx';
 
 type EvidenceContext = { hostId: string; request: NativeRequest };
 
@@ -94,6 +88,7 @@ function useReview(version?: number) {
 
 function EvidenceRow({ item, context }: { item: WorkReviewEvidence; context: EvidenceContext }) {
   const [open, setOpen] = useState(false);
+  const { compact } = useDashboardLayout();
   const { hostId, request } = context;
   const pullRequest = useQuery({
     queryKey: [...hostQueryKey(hostId), 'prDetail', { prId: item.id }],
@@ -102,11 +97,59 @@ function EvidenceRow({ item, context }: { item: WorkReviewEvidence; context: Evi
     retry: false,
   });
   return (
-    <View style={{ gap: 4 }}>
-      <NativeButton label={item.label} expanded={open} onPress={() => setOpen(!open)} />
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={item.label}
+        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
+        onPress={() => setOpen((value) => !value)}
+        style={{
+          alignSelf: 'flex-start',
+          maxWidth: '100%',
+          minHeight: compact ? 44 : 26,
+          paddingVertical: compact ? 12 : 4,
+          borderRadius: 8,
+          flexDirection: 'row',
+          gap: 12,
+        }}
+      >
+        <View
+          style={{
+            marginTop: 5,
+            width: 0,
+            height: 0,
+            borderTopWidth: 4,
+            borderBottomWidth: 4,
+            borderLeftWidth: 7,
+            borderTopColor: 'transparent',
+            borderBottomColor: 'transparent',
+            borderLeftColor: colors.action,
+            transform: [{ rotate: open ? '90deg' : '0deg' }],
+          }}
+        />
+        <NativeText
+          tone="accent"
+          size={13}
+          style={{ flexShrink: 1, fontWeight: '600', lineHeight: 18 }}
+        >
+          {item.label}
+        </NativeText>
+      </Pressable>
       {open && (
-        <NativeRow>
-          <NativeText tone="foregroundMuted">
+        <View
+          style={{
+            marginStart: 16,
+            marginBottom: 4,
+            borderWidth: 1,
+            borderColor: colors.border,
+            borderRadius: 8,
+            backgroundColor: colors['surface-sunken'],
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+          }}
+        >
+          <NativeText tone="foregroundMuted" size={12}>
             {[
               item.kind === 'pr' ? 'Merged pull request' : 'Local session',
               item.repo,
@@ -115,9 +158,15 @@ function EvidenceRow({ item, context }: { item: WorkReviewEvidence; context: Evi
               .filter(Boolean)
               .join(' · ')}
           </NativeText>
-          {item.notes?.map((note, index) => (
-            <NativeText key={index}>• {note}</NativeText>
-          ))}
+          {item.notes && item.notes.length > 0 && (
+            <View style={{ marginTop: 4, gap: 4 }}>
+              {item.notes.map((note, index) => (
+                <NativeReviewListItem key={index}>
+                  <NativeText>{note}</NativeText>
+                </NativeReviewListItem>
+              ))}
+            </View>
+          )}
           {item.kind === 'pr' &&
             (pullRequest.data?.pr ? (
               <PullRequestTitle pr={pullRequest.data.pr} />
@@ -128,7 +177,7 @@ function EvidenceRow({ item, context }: { item: WorkReviewEvidence; context: Evi
                 retry={() => void pullRequest.refetch()}
               />
             ))}
-        </NativeRow>
+        </View>
       )}
     </View>
   );
@@ -149,53 +198,88 @@ function ReviewReport({
   const remaining = review.bullets.filter((bullet) => !highlights.includes(bullet));
 
   function evidence(items: WorkReviewEvidence[]) {
-    return items.map((item) => (
-      <EvidenceRow key={`${item.kind}-${item.id}-${item.date}`} item={item} context={context} />
-    ));
-  }
-
-  function claim(bullet: WorkReviewVersion['bullets'][number], index: number, showKind = false) {
+    if (!items.length) return null;
     return (
-      <View key={index} style={{ gap: 4 }}>
-        {showKind && (
-          <NativeText tone="foregroundMuted">
-            {sections.find(([kind]) => kind === bullet.kind)?.[1]}
-          </NativeText>
-        )}
-        <NativeText>• {bullet.text}</NativeText>
-        {evidence(bullet.evidence)}
+      <View style={{ marginTop: 8, gap: 4 }}>
+        {items.map((item) => (
+          <EvidenceRow key={`${item.kind}-${item.id}-${item.date}`} item={item} context={context} />
+        ))}
       </View>
     );
   }
 
-  const headline = <NativeText heading>{review.headline}</NativeText>;
+  function claim(bullet: WorkReviewVersion['bullets'][number], index: number, showKind = false) {
+    return (
+      <NativeReviewListItem key={index}>
+        {showKind && (
+          <NativeText heading tone="foregroundMuted" size={13} style={{ lineHeight: 18 }}>
+            {workReviewSections.find(([kind]) => kind === bullet.kind)?.[1]}
+          </NativeText>
+        )}
+        <NativeText>{bullet.text}</NativeText>
+        {evidence(bullet.evidence)}
+      </NativeReviewListItem>
+    );
+  }
+
+  const headline = (
+    <NativeText
+      heading
+      size={timezone ? 16 : 14}
+      style={timezone ? undefined : { fontWeight: '400' }}
+    >
+      {review.headline}
+    </NativeText>
+  );
   return (
-    <View style={{ gap: 12 }}>
-      {timezone && (
-        <NativeText tone="foregroundMuted">
-          Version {review.version} · Saved {formatInstant(review.createdAt, timezone)}
-        </NativeText>
-      )}
-      {renderHeadline ? renderHeadline(headline) : headline}
-      {evidence(review.headlineEvidence)}
-      {highlights.map((bullet, index) => claim(bullet, index, true))}
-      {sections.map(([kind, title]) => {
+    <View testID="work-review-report" style={{ gap: 12 }}>
+      <View>
+        {timezone && (
+          <NativeText tone="foregroundMuted" size={12} style={{ marginBottom: 4 }}>
+            Version {review.version} · Saved {formatInstant(review.createdAt, timezone)}
+          </NativeText>
+        )}
+        {renderHeadline ? renderHeadline(headline) : headline}
+        {evidence(review.headlineEvidence)}
+        {highlights.length > 0 && (
+          <View style={{ marginTop: 12, gap: 12 }}>
+            {highlights.map((bullet, index) => claim(bullet, index, true))}
+          </View>
+        )}
+      </View>
+      {workReviewSections.map(([kind, title]) => {
         const bullets = remaining.filter((bullet) => bullet.kind === kind);
         if (!bullets.length) return null;
         return (
-          <NativeRow key={kind}>
-            <NativeText heading>{title}</NativeText>
-            {bullets.map((bullet, index) => claim(bullet, index))}
-          </NativeRow>
+          <NativeReviewGroup key={kind} divided={Boolean(timezone)}>
+            <NativeText heading size={16}>
+              {title}
+            </NativeText>
+            <View style={{ gap: 12 }}>{bullets.map((bullet, index) => claim(bullet, index))}</View>
+          </NativeReviewGroup>
         );
       })}
       {review.coverage.length > 0 && (
-        <NativeRow>
-          <NativeText heading>Source coverage</NativeText>
-          {review.coverage.map((note, index) => (
-            <NativeText key={index}>• {note}</NativeText>
-          ))}
-        </NativeRow>
+        <NativeReviewGroup>
+          <NativeText
+            heading
+            size={16}
+            style={timezone ? undefined : { position: 'absolute', width: 1, height: 1, opacity: 0 }}
+          >
+            Source coverage
+          </NativeText>
+          {review.coverage.map((note, index) =>
+            timezone ? (
+              <NativeReviewListItem key={index}>
+                <NativeText tone="foregroundMuted">{note}</NativeText>
+              </NativeReviewListItem>
+            ) : (
+              <NativeText key={index} size={12} tone="foregroundMuted">
+                {note}
+              </NativeText>
+            ),
+          )}
+        </NativeReviewGroup>
       )}
     </View>
   );
@@ -208,7 +292,7 @@ function copyReviewText(review: WorkReviewVersion, range: string) {
   return [
     `Work Review · ${range}`,
     review.headline,
-    ...sections.flatMap(([kind, title]) => {
+    ...workReviewSections.flatMap(([kind, title]) => {
       const bullets = review.bullets.filter((bullet) => bullet.kind === kind);
       return bullets.length
         ? [[title, ...bullets.map((bullet) => `- ${bullet.text}`)].join('\n')]
@@ -259,7 +343,7 @@ function CopyReview({
 
   return (
     <View style={{ gap: 4 }}>
-      <NativeButton label="Copy update" onPress={() => void copyUpdate()} />
+      <NativeReviewButton label="Copy update" onPress={() => void copyUpdate()} />
       {!onFeedback && outcome && <CopyFeedback outcome={outcome} text={text} />}
     </View>
   );
@@ -296,11 +380,11 @@ function ReviewContent({
                 : 'Couldn’t load the work review.'
             }
           />
-          <NativeButton label="Try again" onPress={() => void result.refetch()} />
+          <NativeReviewButton label="Try again" onPress={() => void result.refetch()} />
         </View>
       ) : !state ? (
         <NativeText tone="foregroundMuted" announce>
-          Loading the work review…
+          Loading work review…
         </NativeText>
       ) : latest && state.status === 'failed' ? (
         <NativeProblem
@@ -309,14 +393,16 @@ function ReviewContent({
       ) : null}
       {beforeReport}
       {state?.coverage && state.coverage.length > 0 && (
-        <NativeRow>
-          <NativeText heading>Evidence coverage</NativeText>
+        <NativeReviewGroup>
+          <NativeText heading size={13}>
+            Evidence coverage
+          </NativeText>
           {state.coverage.map((note, index) => (
-            <NativeText key={index} tone="foregroundMuted">
-              • {note}
-            </NativeText>
+            <NativeReviewListItem key={index}>
+              <NativeText tone="foregroundMuted">{note}</NativeText>
+            </NativeReviewListItem>
           ))}
-        </NativeRow>
+        </NativeReviewGroup>
       )}
       {state?.review ? (
         <ReviewReport
@@ -394,7 +480,7 @@ function ReviewPreviewScope() {
           backgroundColor: pressed ? colors['surface-sunken'] : colors.surface,
           borderColor: colors.border,
           borderWidth: 1,
-          borderRadius: 8,
+          borderRadius: 14,
           padding: 16,
           flexDirection: 'row',
           alignItems: 'center',
@@ -474,7 +560,9 @@ function ReviewPreviewModal({
           consent={consent}
           feedback={copyFeedback?.version === review?.version ? copyFeedback : undefined}
         >
-          <NativeText tone="foregroundMuted">{range}</NativeText>
+          <NativeText tone="foregroundMuted" size={12}>
+            {range}
+          </NativeText>
           <ReviewContent
             result={result}
             context={context}
@@ -488,9 +576,8 @@ function ReviewPreviewModal({
                   </NativeText>
                 )}
                 {!review && !result.isError && (
-                  <NativeText tone="foregroundMuted">
-                    PRs · {deliveryScope(filters)}
-                    {'\n'}Sessions · {usageScope(filters)}
+                  <NativeText tone="foregroundMuted" size={12}>
+                    PRs · {deliveryScope(filters)}. Sessions · {usageScope(filters)}.
                   </NativeText>
                 )}
                 {needsAccount && (
@@ -520,7 +607,7 @@ function ReviewPreviewModal({
           <View
             style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}
           >
-            <NativeButton
+            <NativeReviewLink
               label="Manage review"
               onPress={() => {
                 close();
@@ -624,6 +711,14 @@ export function NativeWorkReview() {
   const settings = useNativeReviewSettings();
   return (
     <>
+      <View>
+        <NativeText heading size={16}>
+          Work Review
+        </NativeText>
+        <NativeText tone="foregroundMuted" size={12}>
+          PRs: {deliveryScope(filters)} · Sessions: {usageScope(filters)}
+        </NativeText>
+      </View>
       <ReviewScope key={JSON.stringify(nativeReviewScope(filters))} settings={settings} />
       <NativeReviewAutomation settings={settings} />
     </>
@@ -637,27 +732,25 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
   const result = useReview(version);
   const { review, versions = [], changed, status, locked, empty } = result.data ?? {};
   const options = versions.length ? versions : version === undefined ? [] : [version];
-  const firstReview = version === undefined && !review;
+  const firstReview = version === undefined && result.data?.review === null && !result.isError;
   const range = formatRange(filters.start, filters.end);
   const noEvidence = version === undefined && status === 'idle' && empty;
   const copyAction = review && <CopyReview key={review.version} review={review} range={range} />;
   const latestState = version === undefined ? result.data : undefined;
   const canGenerate = latestState && !result.isError && !noEvidence;
-  const scope = (
-    <NativeText tone="foregroundMuted">
-      PRs · {deliveryScope(filters)}
-      {'\n'}Sessions · {usageScope(filters)}
-    </NativeText>
-  );
-
   function renderReview(buttons: ReactNode, feedback?: ReactNode) {
     return (
       <>
-        {review ? (
-          scope
-        ) : (
+        {firstReview && (
           <NativeReviewActionRow buttons={buttons} feedback={feedback}>
-            {scope}
+            <View style={{ gap: 8 }}>
+              <NativeText heading size={16}>
+                Generate a work review
+              </NativeText>
+              <NativeText tone="foregroundMuted">
+                Summarize merged pull requests and local session progress for {range}.
+              </NativeText>
+            </View>
           </NativeReviewActionRow>
         )}
         {firstReview && <NativeReviewConnection settings={settings} />}
@@ -692,26 +785,9 @@ function ReviewScope({ settings }: { settings: NativeReviewSettingsState }) {
 
   return (
     <>
-      <NativeCard title={firstReview ? 'Generate a work review' : 'Work Review'}>
-        {firstReview && (
-          <>
-            <NativeText heading>{range}</NativeText>
-            <NativeText>
-              Summarize what shipped, what progressed, and what’s still open using merged PRs and
-              local agent sessions.
-            </NativeText>
-          </>
-        )}
+      <NativeCard style={{ gap: 12 }}>
         {(options.length > 1 || version !== undefined) && (
-          <ReportSegments
-            label="Review version"
-            value={version === undefined ? 'latest' : String(version)}
-            options={[
-              { value: 'latest', label: 'Latest version' },
-              ...options.map((value) => ({ value: String(value), label: `Version ${value}` })),
-            ]}
-            onChange={(value) => setVersion(value === 'latest' ? undefined : Number(value))}
-          />
+          <NativeReviewVersion version={version} options={options} onChange={setVersion} />
         )}
         {latestState ? (
           <NativeGenerateReview

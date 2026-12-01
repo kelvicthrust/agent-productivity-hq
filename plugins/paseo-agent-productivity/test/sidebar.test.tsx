@@ -148,7 +148,9 @@ vi.mock('react-native', () => {
       marginStart,
       minHeight,
       paddingHorizontal,
-    } = Object.assign({}, ...[style].flat()) as NativeStyle & { paddingHorizontal?: number };
+    } = Object.assign({}, ...[style].flat(Infinity)) as NativeStyle & {
+      paddingHorizontal?: number;
+    };
     return {
       display: flexDirection ? 'flex' : undefined,
       alignItems,
@@ -1153,12 +1155,14 @@ it('shows the saved review on launch, with evidence and versions accessible in P
   expect(copyText).toHaveBeenCalledWith(
     expect.stringContaining('Shipped the dashboard improvements.'),
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Manage review' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Manage review' }));
   await screen.findByText(
     'There’s no usable work evidence for an update. Showing your last saved review.',
   );
   expect(screen.queryByText(/New evidence is available/)).toBeNull();
-  fireEvent.click(await screen.findByRole('radio', { name: 'Version 1' }));
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Review version' }), {
+    target: { value: '1' },
+  });
   await screen.findByRole('heading', { name: 'Started the dashboard improvements.' });
   expect(launch).not.toHaveBeenCalled();
   expect(handoff).not.toHaveBeenCalled();
@@ -1209,14 +1213,13 @@ it('reuses a Sources sign-in for automatic and on-demand reviews in native Deliv
   fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
   fireEvent.click(await screen.findByRole('button', { name: /Work Review.*Set up Work Review/ }));
   const preview = within(await screen.findByRole('dialog', { name: 'Weekly work review' }));
-  expect(await preview.findByRole('button', { name: 'Open Sources & repos' })).toBeTruthy();
-  fireEvent.click(preview.getByRole('button', { name: 'Manage review' }));
-  const reportCard = () =>
-    within(
-      screen.getByRole('heading', { name: 'Generate a work review' }).parentElement!.parentElement!,
-    );
-  expect(await reportCard().findByText('Nov 16 – Nov 22, 2026')).toBeTruthy();
-  const sources = await reportCard().findByRole('button', { name: 'Open Sources & repos' });
+  expect(await preview.findByRole('link', { name: 'Open Sources & repos' })).toBeTruthy();
+  fireEvent.click(preview.getByRole('link', { name: 'Manage review' }));
+  await screen.findByRole('heading', { name: 'Generate a work review' });
+  expect(
+    await screen.findByText(/Summarize merged pull requests.*Nov 16 – Nov 22, 2026/),
+  ).toBeTruthy();
+  const sources = await screen.findByRole('link', { name: 'Open Sources & repos' });
   await screen.findByText('Off');
   const turnOn = await screen.findByRole('button', { name: 'Turn on automatic refresh' });
   expect(turnOn).toHaveProperty('disabled', false);
@@ -1232,20 +1235,20 @@ it('reuses a Sources sign-in for automatic and on-demand reviews in native Deliv
     operation: 'workReviewSetAutomation',
     parameters: { enabled: true, provider: 'chatgpt', source: 'sources' },
   });
-  expect(reportCard().queryByRole('button', { name: 'Continue with ChatGPT' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Continue with ChatGPT' })).toBeNull();
   fireEvent.click(sources);
   expect(await screen.findByRole('heading', { name: 'Sources & repos' })).toBeTruthy();
   status = 'connected';
   fireEvent.click(await screen.findByRole('tab', { name: 'Delivery' }));
   fireEvent.click(await screen.findByRole('radio', { name: 'Work Review' }));
-  await reportCard().findByRole('button', { name: 'Generate with ChatGPT' });
-  expect(reportCard().getByText('ChatGPT plan · Existing sign-in')).toBeTruthy();
+  await screen.findByRole('button', { name: 'Generate with ChatGPT' });
+  expect(screen.getByText('ChatGPT plan · Existing sign-in')).toBeTruthy();
   fireEvent.click(screen.getByRole('radio', { name: 'Today' }));
-  expect(reportCard().getByText('Nov 20, 2026')).toBeTruthy();
+  expect(await screen.findByText(/Summarize merged pull requests.*Nov 20, 2026/)).toBeTruthy();
   await screen.findByText('On', { exact: true });
   await screen.findByRole('button', { name: 'Turn off automatic refresh' });
 
-  fireEvent.click(reportCard().getByRole('button', { name: 'Generate with ChatGPT' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate with ChatGPT' }));
   const consent = screen.getByRole('dialog', { name: 'Generate with ChatGPT for Nov 20, 2026?' });
   expect(consent.textContent).toContain('HQ sends selected session excerpts');
   expect(consent.textContent).toContain('ChatGPT account signed into Codex at send time');
@@ -1255,7 +1258,7 @@ it('reuses a Sources sign-in for automatic and on-demand reviews in native Deliv
   expect(native.mock.calls.some(([input]) => input.operation === 'workReviewGenerate')).toBe(false);
   fireEvent.click(within(consent).getByRole('button', { name: 'Cancel' }));
   expect(native.mock.calls.some(([input]) => input.operation === 'workReviewGenerate')).toBe(false);
-  fireEvent.click(reportCard().getByRole('button', { name: 'Generate with ChatGPT' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate with ChatGPT' }));
   fireEvent.click(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Generate with ChatGPT' }),
   );
@@ -1273,12 +1276,10 @@ it('reuses a Sources sign-in for automatic and on-demand reviews in native Deliv
       },
     }),
   );
-  expect(
-    await reportCard().findByText('The review will appear here when it’s ready.'),
-  ).toBeTruthy();
+  expect(await screen.findByText('The review will appear here when it’s ready.')).toBeTruthy();
   reviewStatus = 'failed';
-  await reportCard().findByText('The review couldn’t be generated.', undefined, { timeout: 3_000 });
-  expect(reportCard().getByRole('button', { name: 'Generate with ChatGPT' })).toBeTruthy();
+  await screen.findByText('The review couldn’t be generated.', undefined, { timeout: 3_000 });
+  expect(screen.getByRole('button', { name: 'Generate with ChatGPT' })).toBeTruthy();
   expect(handoff).not.toHaveBeenCalled();
   expect(launch).not.toHaveBeenCalled();
 });
@@ -1435,11 +1436,11 @@ it('keeps the saved report and rechecks the account after failed regeneration', 
   } finally {
     finishAccountCheck();
   }
-  expect(await dialog.findByRole('button', { name: 'Open Sources & repos' })).toBeTruthy();
+  expect(await dialog.findByRole('link', { name: 'Open Sources & repos' })).toBeTruthy();
   expect(dialog.queryByRole('button', { name: 'Regenerate with ChatGPT' })).toBeNull();
   expect(dialog.getByRole('heading', { name: 'I finished the native dashboard.' })).toBeTruthy();
   expect(dialog.getByRole('button', { name: 'Copy update' })).toBeTruthy();
-  expect(dialog.getByRole('button', { name: 'Manage review' })).toBeTruthy();
+  expect(dialog.getByRole('link', { name: 'Manage review' })).toBeTruthy();
 });
 
 it.each([layout, { platform: 'ios', compact: true } as const])(
@@ -1537,13 +1538,9 @@ it.each([layout, { platform: 'ios', compact: true } as const])(
     expect(
       lastEvidence.compareDocumentPosition(actionGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(regenerate.style.minHeight).toBe(reviewLayout.compact ? '44px' : '30px');
-    const dialogButtons = [
-      regenerate,
-      copy,
-      dialog.getByRole('button', { name: 'Manage review' }),
-      dialog.getByRole('button', { name: 'Headline source' }),
-    ];
+    expect(regenerate.style.minHeight).toBe(reviewLayout.compact ? '44px' : '28px');
+    expect(dialog.getByRole('link', { name: 'Manage review' }).style.borderColor).toBe('');
+    expect(dialog.getByRole('button', { name: 'Headline source' }).style.borderColor).toBe('');
     for (const label of [
       'Headline source',
       'Matching headline source',
@@ -1560,18 +1557,43 @@ it.each([layout, { platform: 'ios', compact: true } as const])(
     expect(copyText).toHaveBeenCalledWith(
       expect.stringContaining('I still need to review the layout.'),
     );
-    fireEvent.click(dialog.getByRole('button', { name: 'Manage review' }));
+    fireEvent.click(dialog.getByRole('link', { name: 'Manage review' }));
     const weekly = await screen.findByRole('button', { name: 'Turn on automatic refresh' });
-    for (const button of dialogButtons) expect(button.style.cssText).toBe(weekly.style.cssText);
+    for (const button of [regenerate, copy])
+      expect(button.style.cssText).toBe(weekly.style.cssText);
 
-    fireEvent.click(await screen.findByRole('radio', { name: 'Version 1' }));
+    if (reviewLayout.platform === 'web') {
+      fireEvent.change(await screen.findByRole('combobox', { name: 'Review version' }), {
+        target: { value: '1' },
+      });
+    } else {
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Review version: Latest version' }),
+      );
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: 'Review version' })).getByRole('radio', {
+          name: 'Version 1',
+        }),
+      );
+    }
     expect(await screen.findByRole('heading', { name: 'I started the feature.' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Regenerate with ChatGPT' })).toBeNull();
     expect(native.mock.calls.some(([input]) => input.operation === 'workReviewGenerate')).toBe(
       false,
     );
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Latest version' }));
+    if (reviewLayout.platform === 'web') {
+      fireEvent.change(screen.getByRole('combobox', { name: 'Review version' }), {
+        target: { value: '' },
+      });
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Review version: Version 1' }));
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: 'Review version' })).getByRole('radio', {
+          name: 'Latest version',
+        }),
+      );
+    }
     const headline = await screen.findByRole('heading', { name: 'I finished the feature.' });
     expect(screen.getAllByText(/I shipped the native controls/)).toHaveLength(1);
     const trigger = await screen.findByRole('button', { name: 'Regenerate with ChatGPT' });
@@ -1672,7 +1694,7 @@ it('retries a failed account check and removes only an existing legacy Work Revi
   outcome = 'unavailable';
   fireEvent.click(retry);
   await preview.findByText('Could not check the Codex sign-in.');
-  fireEvent.click(preview.getByRole('button', { name: 'Open Sources & repos' }));
+  fireEvent.click(preview.getByRole('link', { name: 'Open Sources & repos' }));
   expect(await screen.findByRole('heading', { name: 'Sources & repos' })).toBeTruthy();
   expect(screen.queryByRole('dialog', { name: 'Weekly work review' })).toBeNull();
 
