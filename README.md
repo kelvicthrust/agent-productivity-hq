@@ -53,7 +53,10 @@ Install and open Agent Productivity HQ on the Mac that holds my agent activity. 
 The Terminal command opens HQ in your browser. If needed, copy the address it prints into your browser. [Downloadable releases](https://github.com/kelvicthrust/agent-productivity-hq/releases/latest)
 
 In Paseo, a fresh installation opens Setup. After setup, **Agent HQ** opens the illustrated HQ.
-Workspaces with pending input can show **Needs your answer** in the Paseo sidebar.
+The Paseo sidebar shows **Needs your answer** for pending questions or approvals and
+**Action needed** for workflow handoffs, including PDLC owner requests. The optional
+**Review suggested** badge flags replies with a final **Your actions** section.
+These badges can appear while background work continues. [Workspace badge setup](docs/delivery/setup.md#show-workflow-handoffs-in-the-paseo-sidebar)
 
 In Paseo, choose **Open full dashboard** to open HQ in your browser using the host owner's
 Tailscale account. Use **Sources & repos → Open owner settings** and the Mac owner's unlock code
