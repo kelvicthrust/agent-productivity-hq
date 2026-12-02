@@ -1,29 +1,26 @@
 import type { Provider } from '../../shared/contracts/common';
 import { cx } from '../lib/cx';
 
-// Agent buddies, drawn as the critters: Claude Code is a round orange fox curled into a bun (two small pointed ears, a pale muzzle and
-// a nose dot), Codex is a boxy teal owl with a yellow-tipped tuft and two ringed eyes, and an unknown agent is a neutral blob with a
-// dashed outline. These are the small, flat versions of HQ's hand-drawn critters (features/hq/art.tsx): clean shapes in the product's
-// own colours, no outline filter and no motion, so they stay crisp at 16 to 20px. Shape still says which provider (round with ears,
-// square with a tuft, dashed), so colour never carries the meaning alone. Decorative: aria-hidden, and always beside text that names
-// the provider.
+// The small, flat versions of HQ's critters. The fox has pointed ears, the owl has a tuft, the rabbit has long rounded ears,
+// and the unknown buddy has a dashed outline. The silhouettes stay distinct at 16 to 20px. The buddies are decorative and
+// appear beside text that names the provider.
 
 export type BuddyKind = Provider | 'antigravity' | 'unknown';
 export type BuddyMood = 'awake' | 'sleep' | 'dizzy';
 
-/** Where a critter's two eyes are in the 20x20 box: the fox's sit above its muzzle, the owl's fill its face. */
+/** Where each critter's eyes sit in the 20 × 20 view box. */
 const EYES = {
   claude: { y: 10.6, left: 6.9, right: 13.1 },
   codex: { y: 10.9, left: 6.7, right: 13.3 },
-  antigravity: { y: 10.5, left: 7.4, right: 12.6 },
+  antigravity: { y: 12.8, left: 7.3, right: 12.7 },
   unknown: { y: 11.4, left: 7.3, right: 12.7 },
 } as const satisfies Record<BuddyKind, { y: number; left: number; right: number }>;
 
-/** The ink a critter's closed or crossed eyes are drawn in: the neutral blob's own grey, the others' dark ink. */
+/** The stroke colour for each critter's closed or crossed eyes. */
 const MARK: Record<BuddyKind, string> = {
   claude: 'stroke-critter-ink',
   codex: 'stroke-critter-ink',
-  antigravity: 'stroke-action',
+  antigravity: 'stroke-on-action',
   unknown: 'stroke-series-neutral',
 };
 
@@ -65,12 +62,20 @@ function Body({ kind }: { kind: BuddyKind }) {
   }
   if (kind === 'antigravity') {
     return (
-      <path
-        className="fill-selection-surface stroke-action"
-        d="M10 2 Q12 2 13.3 5 L18 10 Q19 11 17.8 12.5 L12.3 17.4 Q10 19 7.7 17.4 L2.2 12.5 Q1 11 2 10 L6.7 5 Q8 2 10 2Z"
-        strokeWidth={1.35}
-        strokeLinejoin="round"
-      />
+      <>
+        <path
+          className="fill-action"
+          d="M5.4 10.7C3.4 7.4 3 2.1 4.9 1.4C6.8 .7 8.5 4.2 8.8 8.4C9.6 8.2 10.4 8.2 11.2 8.4C11.5 4.2 13.2 .7 15.1 1.4C17 2.1 16.6 7.4 14.6 10.7C16.4 12.1 17 13.5 16.9 15C16.8 17.6 13.8 19 10 19C6.2 19 3.2 17.6 3.1 15C3 13.5 3.6 12.1 5.4 10.7Z"
+        />
+        <path
+          className="fill-none stroke-selection-surface"
+          d="M6.7 8.2C5.9 6.8 5.4 5 5.6 3.8M13.3 8.2C14.1 6.8 14.6 5 14.4 3.8"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+        />
+        <ellipse className="fill-selection-surface" cx="10" cy="16.2" rx="2.6" ry="1.65" />
+        <circle className="fill-ink" cx="10" cy="15.7" r=".65" />
+      </>
     );
   }
   return (
@@ -123,7 +128,7 @@ function Eyes({ kind, mood }: { kind: BuddyKind; mood: BuddyMood }) {
     kind === 'unknown'
       ? 'fill-series-neutral'
       : kind === 'antigravity'
-        ? 'fill-action'
+        ? 'fill-on-action'
         : 'fill-critter-ink';
   return (
     <>
