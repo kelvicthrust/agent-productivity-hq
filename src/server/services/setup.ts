@@ -1,17 +1,12 @@
-import { access, constants, stat } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
 import type { z } from 'zod';
 import type {
+  AntigravityDiscovery,
   RefreshRun,
   SetupDiscoverResponse,
   SourceStatus,
 } from '../../shared/contracts/sources.ts';
 import type { GithubAccounts } from '../collectors/github/ports.ts';
-import {
-  checkLocalSources,
-  type DiscoveryEnv,
-  type DiscoveryInput,
-} from '../collectors/discovery.ts';
+import { checkLocalSources, type DiscoveryInput } from '../collectors/discovery.ts';
 import { DEFAULT_PASEO_URL, type PaseoAdapterOptions } from '../collectors/paseo/index.ts';
 import { openPaseoClient } from '../collectors/paseo/open.ts';
 import type { Runner } from '../collectors/runner.ts';
@@ -23,6 +18,7 @@ import {
   getSourceState,
   recordDiscovery,
 } from '../db/queries/sources.ts';
+import { findOnPath } from '../lib/findOnPath.ts';
 import type { Logger } from '../lib/logger.ts';
 import type { ChatgptAccounts } from './accounts.ts';
 import { finishResetStorage } from './reset.ts';
@@ -71,6 +67,7 @@ export interface SetupDeps {
    * say "there is no codex" without touching the machine.
    */
   codexOnPath?: (() => boolean | Promise<boolean>) | undefined;
+  antigravityDiscovery?: (() => Promise<AntigravityDiscovery>) | undefined;
   /** The GitHub card, as GET /api/sources shows it. Without it the answer has no GitHub entry (as in GET /api/sources). */
   github?: GithubAccounts | undefined;
   /** The ChatGPT card, as GET /api/sources shows it. Without it the answer has no ChatGPT entry. */
@@ -82,28 +79,6 @@ export interface SetupService {
   discover(): Promise<Discovery>;
   /** The run the owner lands on: the one just started, or, for a repeat, the one already going or the latest. */
   complete(): RefreshRun;
-}
-
-// ---- `codex` on the PATH -----------------------------------------------------------------------------------------------------
-
-/**
- * Whether a program called `name` is an executable file in one of the PATH folders. Only files are looked at: nothing is run, so
- * finding `codex` can never start it (the live launcher, collectors/chatgpt/live.ts, is the one place that starts it). A folder that
- * cannot be read, or an entry that is not a file, is skipped.
- */
-export async function findOnPath(name: string, env: DiscoveryEnv): Promise<boolean> {
-  const folders = (env['PATH'] ?? '').split(delimiter).filter((folder) => folder !== '');
-  for (const folder of new Set(folders)) {
-    const candidate = join(folder, name);
-    try {
-      if (!(await stat(candidate)).isFile()) continue;
-      await access(candidate, constants.X_OK);
-      return true;
-    } catch {
-      // Not here, or not runnable by this user: the next folder.
-    }
-  }
-  return false;
 }
 
 // ---- Paseo --------------------------------------------------------------------------------------------------------------------
@@ -191,7 +166,10 @@ export function createSetupService(deps: SetupDeps): SetupService {
 
   return {
     async discover() {
-      if (deps.local) await checkLocalSources(db, deps.local, deps.logger);
+      const [, antigravityDiscovery] = await Promise.all([
+        deps.local ? checkLocalSources(db, deps.local, deps.logger) : undefined,
+        deps.antigravityDiscovery?.(),
+      ]);
       if (deps.paseo) {
         const look = await lookAtPaseo(deps.paseo);
         recordPaseo(db, look, deps.paseo.url ?? DEFAULT_PASEO_URL);
@@ -211,7 +189,7 @@ export function createSetupService(deps: SetupDeps): SetupService {
       if (deps.github) accounts.push(await deps.github.status());
       const chatgpt = await chatgptCard();
       if (chatgpt) accounts.push(chatgpt);
-      return { sources, accounts };
+      return { sources, accounts, ...(antigravityDiscovery && { antigravityDiscovery }) };
     },
 
     complete() {

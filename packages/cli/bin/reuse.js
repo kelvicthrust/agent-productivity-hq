@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { childEnvironment } from '../runtime/app/src/server/lib/child-environment.js';
 import { contactControl, readControl } from './local-control.js';
 
 const exec = promisify(execFile);
@@ -10,7 +11,7 @@ async function filesHeldBy(pid, args) {
   const { stdout } = await exec(
     '/usr/sbin/lsof',
     ['-nP', '-a', '-p', String(pid), '-Fn', ...args],
-    { timeout: 2000, maxBuffer: 32_768 },
+    { env: childEnvironment(), timeout: 2000, maxBuffer: 32_768 },
   );
   return stdout.split('\n').filter((line) => line.startsWith('n'));
 }

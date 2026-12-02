@@ -201,7 +201,10 @@ function testLauncher(
           return { ticket: String(tickets).padStart(43, 'A'), expiresAt: 2_000_000_000_000 };
         },
         async native({ operation }) {
-          return { ok: true, data: { operation, paseo: await reader!({ kind: 'usage' }) } };
+          return {
+            ok: true,
+            data: { operation, paseo: await reader!({ kind: 'agents', options: {} }) },
+          };
         },
       };
     },
@@ -354,7 +357,7 @@ test('losing the live dashboard ends its owned Serve session and permits a fresh
 test('native starts one reusable child without Tailscale and survives loss of the browser share', async (t) => {
   const { launcher, inputs, counts, tailscaleChecks, cleanup, stopShare } = testLauncher();
   t.after(() => launcher.stop());
-  const ready = { ok: true, data: { operation: 'bootstrap', paseo: { kind: 'usage' } } };
+  const ready = { ok: true, data: { operation: 'bootstrap', paseo: { kind: 'agents' } } };
   assert.deepEqual(
     await Promise.all([
       launcher.native(inputs, bootstrap, readPaseo),

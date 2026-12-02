@@ -1,4 +1,5 @@
 import type { HqProvider } from '../../../shared/contracts/hq';
+import { BuddyShapes } from '../../components/Buddy';
 import {
   FoxAsleep,
   FoxBody,
@@ -133,9 +134,19 @@ function Blob({ pose }: { pose: Pose }) {
 }
 
 /** How tall each figure is at scale 1, for placing what hangs above it (the arrows and the bubble). */
-export const FIGURE_HEIGHT: Record<HqProvider, number> = { claude: 50, codex: 53, other: 44 };
+export const FIGURE_HEIGHT: Record<HqProvider, number> = {
+  claude: 50,
+  codex: 53,
+  antigravity: 43,
+  other: 44,
+};
 /** The scale each is drawn at, so a fox and an owl read as the same size of creature. */
-export const FIGURE_SCALE: Record<HqProvider, number> = { claude: 0.95, codex: 1.1, other: 1.05 };
+export const FIGURE_SCALE: Record<HqProvider, number> = {
+  claude: 0.95,
+  codex: 1.1,
+  antigravity: 1,
+  other: 1.05,
+};
 export const CAPTAIN_SCALE = 1.15;
 
 export function Character({
@@ -153,6 +164,13 @@ export function Character({
         <Fox pose={pose} />
       ) : provider === 'codex' ? (
         <Owl pose={pose} />
+      ) : provider === 'antigravity' ? (
+        <g transform="translate(-25 -47.5) scale(2.5)">
+          <BuddyShapes
+            kind="antigravity"
+            mood={pose === 'error' ? 'dizzy' : eyesOf(pose) === 'closed' ? 'sleep' : 'awake'}
+          />
+        </g>
       ) : (
         <Blob pose={pose} />
       )}

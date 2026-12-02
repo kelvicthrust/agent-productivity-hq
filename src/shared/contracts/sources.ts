@@ -129,6 +129,21 @@ export const RefreshRequest = z.object({
   sources: z.array(z.enum(['codex', 'claude', 'paseo', 'github', 'chatgpt_account'])).optional(),
 });
 
+export const AntigravityTranscriptLocation = z.object({
+  transcripts: Int.min(0),
+  incomplete: z.boolean(),
+});
+export const AntigravityDiscovery = z.object({
+  cliOnPath: z.boolean(),
+  checkedAt: Instant,
+  surfaces: z.object({
+    cli: AntigravityTranscriptLocation,
+    app: AntigravityTranscriptLocation,
+    ide: AntigravityTranscriptLocation,
+  }),
+});
+export type AntigravityDiscovery = z.infer<typeof AntigravityDiscovery>;
+
 export const SourcesResponse = z.object({
   chatgptCoverage: z
     .object({
@@ -143,9 +158,11 @@ export const SourcesResponse = z.object({
   sources: z.array(SourceStatus).optional(),
   accounts: z.array(AccountStatus).optional(),
   running: Int.nullable().optional(),
+  antigravityDiscovery: AntigravityDiscovery.optional(),
 });
 
 export const SetupDiscoverResponse = z.object({
   sources: z.array(SourceStatus).optional(),
   accounts: z.array(AccountStatus).optional(),
+  antigravityDiscovery: AntigravityDiscovery.optional(),
 });

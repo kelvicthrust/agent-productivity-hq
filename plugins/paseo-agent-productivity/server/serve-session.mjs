@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import console from 'node:console';
 import process from 'node:process';
 import { setTimeout } from 'node:timers';
+import { childEnvironment } from './child-environment.mjs';
 
 // The CLI owns a foreground Serve session. It does not watch its parent, so this
 // IPC child terminates the CLI when Paseo reloads or the launcher loses its parent.
@@ -10,6 +11,7 @@ if (!process.connected) process.exit(1);
 
 const serve = spawn(binary, ['serve', '--bg=false', `--https=${port}`, target], {
   detached: true,
+  env: childEnvironment(),
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 

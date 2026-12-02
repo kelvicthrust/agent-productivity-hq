@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import {
   RefreshRun,
   SetupDiscoverResponse,
+  type SourcesResponse,
   type SourceStatus,
 } from '../../shared/contracts/sources';
 import { apiSend } from './api';
@@ -52,7 +53,14 @@ export function useSetupDiscovery() {
   const client = useQueryClient();
   return useMutation<Discovery, unknown, void>({
     mutationFn: discoverSetup,
-    onSuccess: () => void refresh(client),
+    onSuccess: ({ antigravityDiscovery }) => {
+      if (antigravityDiscovery) {
+        client.setQueryData<z.infer<typeof SourcesResponse>>(queryKeys.sources, (current) =>
+          current ? { ...current, antigravityDiscovery } : current,
+        );
+      }
+      void refresh(client);
+    },
   });
 }
 

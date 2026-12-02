@@ -31,10 +31,13 @@ Reviewers check them against the browser reference. Record any surface or state
 that could not be rendered. Behavior tests and compile checks supplement the
 visual comparison.
 
+For Antigravity, compare the Setup and Sources discovery row, including unreadable and absent
+locations, and the HQ roster and scene with a reported agent. Use the same recorded model and
+thinking option on each surface. Both render the same shared roster copy and diamond-shaped buddy.
+
 The workspace badges live in Paseo's own sidebar. They use the host's
 `WorkspaceRowBadge` and leave the activity indicator to Paseo. Native input
-and confirmed handoffs use the warning tone. Inferred review suggestions
-use the info tone and an explicit label.
+and confirmed handoffs use the warning tone.
 
 ## Product follow-up
 

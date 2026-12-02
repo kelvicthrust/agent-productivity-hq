@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { childEnvironment } from '../../lib/child-environment.ts';
 import type { AppServerProcess, LaunchAppServer, NextLine } from './ports.ts';
 
 // The LIVE side of the app-server port (collectors/chatgpt/ports.ts): `codex app-server` started for real. `pnpm start` hands this to
@@ -107,7 +108,7 @@ export function createLiveLauncher(options: LiveOptions = {}): LaunchAppServer {
       const child = spawn(program, [...args], {
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
-        ...(options.env === undefined ? {} : { env: options.env }),
+        env: childEnvironment(options.env),
       });
       let settled = false;
       // Not installed (ENOENT) is a state of the machine; any other failure to start is an error.

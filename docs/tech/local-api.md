@@ -14,9 +14,8 @@ available daily token span.
 
 The managed Paseo session reports its mode in `/api/bootstrap` and serves weekly subscription
 readings at `/api/paseo-quota`. This cache is independent of the roster and local token history.
-The explicit per-provider action rechecks Paseo and uses the local provider sign-in only if Paseo
-lacks a current general weekly reading for that provider. Ordinary managed refreshes leave direct
-checks to that action.
+The explicit per-provider action uses the selected Codex or Claude Code sign-in. Managed
+installations bypass the host-wide Paseo usage RPC because it can invoke unrelated providers.
 
 ### Native Paseo reports
 
@@ -309,7 +308,7 @@ components:
               resetsAt: { type: [string, "null"], format: date-time }
               refreshedAt: { type: [string, "null"], format: date-time }
               stale: { type: boolean }
-              canCheck: { type: boolean, description: Paseo lacks a current general weekly reading for this provider }
+              canCheck: { type: boolean, description: The selected provider can be checked directly }
               windows:
                 type: array
                 description: Weekly windows scoped to a model, feature, or surface
@@ -371,6 +370,26 @@ components:
             codex: { $ref: "#/components/schemas/UsageCoverage" }
             claude: { $ref: "#/components/schemas/UsageCoverage" }
             rail: { $ref: "#/components/schemas/UsageCoverage" }
+    AntigravityDiscovery:
+      description: Passive discovery of the executable on PATH and readable files in the three default transcript locations.
+      type: object
+      required: [cliOnPath, checkedAt, surfaces]
+      properties:
+        cliOnPath: { type: boolean }
+        checkedAt: { type: string, format: date-time }
+        surfaces:
+          type: object
+          required: [cli, app, ide]
+          properties:
+            cli: { $ref: "#/components/schemas/AntigravityTranscriptLocation" }
+            app: { $ref: "#/components/schemas/AntigravityTranscriptLocation" }
+            ide: { $ref: "#/components/schemas/AntigravityTranscriptLocation" }
+    AntigravityTranscriptLocation:
+      type: object
+      required: [transcripts, incomplete]
+      properties:
+        transcripts: { type: integer, minimum: 0 }
+        incomplete: { type: boolean, description: Some entries or locations could not be checked }
     SourceStatus:
       type: object
       required: [id, name, status]
@@ -584,7 +603,9 @@ components:
             stale: { type: boolean }
         backgroundSubagent: { type: boolean, description: The parent's recent snapshot includes this subagent }
         confirmedEmpty: { type: boolean, description: empty thread retained to link its descendants }
-        provider: { type: string, enum: [codex, claude, other] }
+        provider: { type: string, enum: [codex, claude, antigravity, other] }
+        model: { type: string, description: Antigravity model recorded in a Paseo snapshot }
+        thinking: { type: string, description: Antigravity thinking option recorded in a Paseo snapshot }
         kind: { type: string, enum: [root, child] }
         parentId: { type: [string, "null"] }
         parentBasis: { type: [string, "null"], enum: [native, paseo, null], description: where the parent link came from }
@@ -763,7 +784,7 @@ paths:
                   lookbackStart: { type: string, format: date, description: today minus 365 days }
                   githubLogin: { type: [string, "null"] }
                   greetingName: { type: [string, "null"], description: GitHub profile name's first word if set, else null (UI then greets without a name) }
-                  paseoManaged: { const: true, description: The session uses Paseo provider quota reports }
+                  paseoManaged: { const: true, description: The session is managed by Paseo }
                   version: { type: string, description: Dashboard version for a Paseo-managed session }
                   issues: { type: array, items: { type: object, properties: { kind: { type: string, enum: [source, account, repo] }, id: { type: string }, label: { type: string } } } }
   /api/work-review/automation:
@@ -867,13 +888,13 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
   /api/paseo-quota:
     get:
-      description: Read the managed Paseo session's weekly subscription percentages, independent of local token counts and roster availability. A passive read uses the daemon or retains the result of a prior explicit check.
+      description: Read the managed Paseo session's weekly subscription percentages, independent of local token counts and roster availability. A passive read returns the current result of a prior explicit check when available.
       responses:
         "200": { description: Codex and Claude quota readings, content: { application/json: { schema: { $ref: "#/components/schemas/PaseoQuotaResponse" } } } }
         "404": { $ref: "#/components/responses/Error" }
   /api/paseo-quota/{provider}/check:
     post:
-      description: Recheck Paseo and use the selected provider's existing sign-in for a direct limits check only when Paseo has no usable general weekly reading.
+      description: Use the selected provider's existing sign-in for an explicit limits check.
       parameters: [ { name: provider, in: path, required: true, schema: { $ref: "#/components/schemas/Provider" } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       responses:
         "200": { description: Updated quota readings, content: { application/json: { schema: { $ref: "#/components/schemas/PaseoQuotaResponse" } } } }
@@ -954,7 +975,7 @@ paths:
   /api/sources:
     get:
       responses:
-        "200": { description: Source and account status, content: { application/json: { schema: { type: object, properties: { sources: { type: array, items: { $ref: "#/components/schemas/SourceStatus" } }, accounts: { type: array, items: { $ref: "#/components/schemas/AccountStatus" } }, chatgptCoverage: {type: object, required: [unit], properties: {unit: {type: string, enum: [percent, tokens]}, stale: {type: boolean}, bucketSpan: {type: [object, "null"], properties: {start: {type: string, format: date}, end: {type: string, format: date}}}}}, running: { type: [integer, "null"], description: active refresh run id } } } } } }
+        "200": { description: Source and account status, content: { application/json: { schema: { type: object, properties: { sources: { type: array, items: { $ref: "#/components/schemas/SourceStatus" } }, accounts: { type: array, items: { $ref: "#/components/schemas/AccountStatus" } }, antigravityDiscovery: { $ref: "#/components/schemas/AntigravityDiscovery" }, chatgptCoverage: {type: object, required: [unit], properties: {unit: {type: string, enum: [percent, tokens]}, stale: {type: boolean}, bucketSpan: {type: [object, "null"], properties: {start: {type: string, format: date}, end: {type: string, format: date}}}}}, running: { type: [integer, "null"], description: active refresh run id } } } } } }
   /api/hq:
     get:
       description: >
@@ -1255,7 +1276,7 @@ paths:
     post:
       description: "First-launch discovery (M10 delta). Only looks. It records each source's status and location on its row, imports nothing, reads no transcript and never takes a path from the client (the body is empty)."
       parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
-      responses: { "200": { description: Discovery results (no import yet), content: { application/json: { schema: { type: object, properties: { sources: { type: array, items: { $ref: "#/components/schemas/SourceStatus" } }, accounts: { type: array, items: { $ref: "#/components/schemas/AccountStatus" } } } } } } } }
+      responses: { "200": { description: Discovery results (no import yet), content: { application/json: { schema: { type: object, properties: { sources: { type: array, items: { $ref: "#/components/schemas/SourceStatus" } }, accounts: { type: array, items: { $ref: "#/components/schemas/AccountStatus" } }, antigravityDiscovery: { $ref: "#/components/schemas/AntigravityDiscovery" } } } } } } }
   /api/setup/complete:
     post:
       description: "Marks setup complete (with the report timezone, in one transaction) and starts the first full refresh (202 with run). Allowed with zero repos and zero sources. A repeat changes nothing and starts no second run (M10 delta)."
@@ -1302,4 +1323,5 @@ ModelShare:
 - **Undo (P-26).** The client's Undo calls `DELETE` (for confirm, reject and add) or re-`PUT`s the previous decision (for remove), using the toast's captured prior state.
 - **Refresh concurrency.** Per-source locks run inside one run. Polling `GET /api/refresh/{id}` every 1 s while `running` is the only push mechanism. There is no SSE or WebSocket in MVP.
 - **Claude Code hooks (HQ).** The switch is the one place the app changes a provider's settings, and only when the owner presses it. `GET /api/hq/claude-hooks` is the preview and never writes. `PUT` adds (or removes) one entry for each of five events (`PermissionRequest`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`) in the user-level `settings.json` of each existing Claude Code folder, as the shape `hooks.<Event>[] = { hooks: [{ type: "command", command, timeout: 3 }] }`. The separate background-reporting switch uses HQ's private settings and can add a bounded task snapshot to `Stop` events. The ingest route is mounted on the loopback listener only. Its answers carry no event details, and a wrong token is not logged. The route and its token are described in data-and-sources › Claude Code hooks.
+- **Antigravity discovery.** Setup and Sources expose passive diagnostics when the process can inspect the local machine. Counts describe readable transcript files only. The Setup discovery POST repeats the filesystem check. The Sources GET can reuse a check for 30 seconds.
 - **Live roster (HQ).** `GET /api/hq` answers from an in-memory roster and never writes SQLite. The HQ page polls it every 2 s while the tab is visible, and every 10 s after a failed request; there is no SSE or WebSocket. A process with no live feeder answers 200 with all three feeds `unavailable`, no agents and `truncated: false`. The payload carries state words, a coarse activity category, timestamps, opaque ids and the title, repo and workspace labels; it never carries a prompt, response, tool name or argument, permission detail or error text. `exactPrompts` says whether the owner's Claude Code hooks switch is on; an agent whose hook reported that it waits has `confidence: reported`.

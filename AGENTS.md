@@ -55,6 +55,10 @@ check action or an explicit **Refresh** or **Refresh all** action for a previous
 Legacy status-line settings are restored by their owner. Do not introduce API keys or
 broader access to make setup work.
 
+For Antigravity and Gemini Neon work, follow the [ACP-only boundary](docs/tech/data-and-sources.md#antigravity-integration-boundary)
+in implementation, setup, verification and any operation delegated to Paseo. See the
+[support scope](docs/product/antigravity-support.md) and [implementation plan](docs/implementation/antigravity-plan.md).
+
 Merge and production release require separate authority.
 
 ## Check the affected work

@@ -80,6 +80,7 @@ const iconPaths = {
   minus: 'M4 8h8',
   circle: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM5 8h6',
   alert: 'M8 2 1.5 13h13L8 2Zm0 4v3m0 2h.01',
+  info: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2ZM8 7.3v3.9m0-6h.01',
   close: 'm5 5 6 6m0-6-6 6',
   dot: 'M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z',
   suggested: 'M8 3a5 5 0 1 0 0 10A5 5 0 0 0 8 3Z',

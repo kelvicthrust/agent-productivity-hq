@@ -1,6 +1,8 @@
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { boot, type ListenFn, type RunningServer } from '../../src/server/boot.ts';
-import { SetupDiscoverResponse } from '../../src/shared/contracts/sources.ts';
+import { SetupDiscoverResponse, SourcesResponse } from '../../src/shared/contracts/sources.ts';
 import { CAN_DENY, makeSetupHome, type SetupHome } from '../e2e/helpers/homes.ts';
 import { HOST, NOW, PORT, TZ, WRITE, memoryLogger, tempConfig } from './helpers.ts';
 
@@ -106,6 +108,14 @@ describe('discovery through the real app', () => {
   it('reports a provider that was never run as Not found, and a source that is not found is not a failure', async () => {
     const server = await start(machine({ claude: 'absent', codex: 'absent' }));
     const answer = await discover(server);
+    expect(answer.antigravityDiscovery).toMatchObject({
+      cliOnPath: false,
+      surfaces: {
+        cli: { transcripts: 0, incomplete: false },
+        app: { transcripts: 0, incomplete: false },
+        ide: { transcripts: 0, incomplete: false },
+      },
+    });
     expect(answer.sources?.map((s) => [s.id, s.status])).toEqual([
       ['codex', 'notfound'],
       ['claude', 'notfound'],
@@ -114,6 +124,87 @@ describe('discovery through the real app', () => {
       expect(source).toMatchObject({ lastAttemptResult: null, consecutiveFailures: 0 });
     }
   });
+
+  it('looks for Antigravity transcripts on each surface and never launches the executable', async () => {
+    const home = machine();
+    const bin = join(home.home, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'agy'), '#!/bin/sh\nprintf invoked > "$0".launched\n', { mode: 0o700 });
+    home.env['PATH'] = bin;
+    const cli = join(
+      home.home,
+      '.gemini/antigravity-cli/brain/example/.system_generated/logs/transcript.jsonl',
+    );
+    const app = join(
+      home.home,
+      '.gemini/antigravity/brain/example/.system_generated/logs/transcript.jsonl',
+    );
+    for (const file of [cli, app]) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, 'not a transcript; discovery only checks the file');
+    }
+    const symlink = join(home.home, '.gemini/antigravity-ide/brain/example');
+    mkdirSync(dirname(symlink), { recursive: true });
+    symlinkSync(dirname(dirname(dirname(cli))), symlink, 'dir');
+    const server = await start(home);
+    const expected = {
+      cliOnPath: true,
+      checkedAt: new Date(NOW).toISOString(),
+      surfaces: {
+        cli: { transcripts: 1, incomplete: false },
+        app: { transcripts: 1, incomplete: false },
+        ide: { transcripts: 0, incomplete: false },
+      },
+    };
+    const readSources = async () =>
+      SourcesResponse.parse(
+        await (await server.app.request(url('/api/sources'), { headers: HOST })).json(),
+      );
+    expect((await readSources()).antigravityDiscovery).toEqual(expected);
+    expect((await discover(server)).antigravityDiscovery).toEqual(expected);
+    expect((await readSources()).antigravityDiscovery).toEqual(expected);
+    expect(existsSync(join(bin, 'agy.launched'))).toBe(false);
+    expect(count(server, 'usage_event')).toBe(0);
+    expect(count(server, 'session')).toBe(0);
+  });
+
+  it('marks an Antigravity surface incomplete when its root points outside the home', async () => {
+    const home = machine();
+    const external = join(home.home, 'unrelated', 'brain', 'example');
+    const file = join(external, '.system_generated', 'logs', 'transcript.jsonl');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'outside the provider root');
+    mkdirSync(join(home.home, '.gemini'), { recursive: true });
+    symlinkSync(join(home.home, 'unrelated'), join(home.home, '.gemini/antigravity-cli'), 'dir');
+    const server = await start(home);
+    expect((await discover(server)).antigravityDiscovery?.surfaces.cli).toEqual({
+      transcripts: 0,
+      incomplete: true,
+    });
+  });
+
+  it.skipIf(!CAN_DENY)(
+    'reports a partial Antigravity scan and checks again after access is restored',
+    async () => {
+      const home = machine();
+      const brain = join(home.home, '.gemini/antigravity-cli/brain');
+      mkdirSync(brain, { recursive: true });
+      chmodSync(brain, 0o000);
+      const server = await start(home);
+      try {
+        expect((await discover(server)).antigravityDiscovery?.surfaces.cli).toEqual({
+          transcripts: 0,
+          incomplete: true,
+        });
+      } finally {
+        chmodSync(brain, 0o700);
+      }
+      expect((await discover(server)).antigravityDiscovery?.surfaces.cli).toEqual({
+        transcripts: 0,
+        incomplete: false,
+      });
+    },
+  );
 
   it.skipIf(!CAN_DENY)('reports a folder macOS keeps closed as Access denied', async () => {
     const home = machine({ claude: 'denied' });
@@ -175,6 +266,7 @@ describe('a process with no machine', () => {
       )
       .run();
     const answer = await discover(server);
+    expect(answer.antigravityDiscovery).toBeUndefined();
     expect(answer.sources?.map((s) => [s.id, s.status, s.location])).toEqual([
       ['codex', 'ok', '/synthetic/codex'],
     ]);

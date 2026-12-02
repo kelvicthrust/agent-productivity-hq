@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { NativeAccount } from './native-accounts.tsx';
+import { NativeAntigravityDiscovery } from './native-antigravity-discovery.tsx';
 import { useNativeAction } from './native-api.ts';
 import { formatDay, formatInstant, int } from './native-report-details.tsx';
 import { NativeRepos } from './native-repos.tsx';
@@ -530,6 +531,7 @@ export function NativeSources({
   const { request, bootstrap } = useDashboard();
   const invalidate = useRefreshDashboardData();
   const discover = useNativeAction();
+  const checkAntigravity = useNativeAction();
   const { data, error, refetch } = refresh.sources;
   const roster = useDashboardQuery('roster');
   const github = data?.accounts?.find((account) => account.id === 'github');
@@ -564,11 +566,31 @@ export function NativeSources({
               />
             ))}
           </View>
-        ) : (
+        ) : !data.antigravityDiscovery ? (
           <ReportText muted>
             Nothing has been checked yet. Use Refresh all to look for records on this machine.
           </ReportText>
+        ) : null}
+        {data.antigravityDiscovery && (
+          <NativeAntigravityDiscovery
+            discovery={data.antigravityDiscovery}
+            action={
+              <NativeButton
+                label="Check again"
+                accessibilityLabel="Check again for Antigravity records"
+                icon="RefreshCw"
+                disabled={checkAntigravity.busy}
+                onPress={() =>
+                  void checkAntigravity.run(async (signal) => {
+                    await request('discover');
+                    if (!signal.aborted) await invalidate();
+                  })
+                }
+              />
+            }
+          />
         )}
+        <NativeProblem message={checkAntigravity.problem} />
       </NativeCard>
       <NativeCard title="Know when Claude Code needs you">
         <ReportText size={12} muted>

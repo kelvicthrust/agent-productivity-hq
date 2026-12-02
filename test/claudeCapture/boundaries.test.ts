@@ -57,7 +57,12 @@ describe('the capture module (src/server/integrations/claudeCapture)', () => {
 
   it('never mentions Claude’s credentials, the Keychain or Anthropic’s endpoints in code', () => {
     for (const file of capture) {
-      expect(file.code, file.name).not.toMatch(
+      // The standalone hook names these variables solely to exclude them from its child.
+      const code =
+        file.name === 'assets/claude-statusline.mjs'
+          ? file.code.replace(/\b(?:GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_OAUTH)\b/g, '')
+          : file.code;
+      expect(code, file.name).not.toMatch(
         /credentials|keychain|keyring|api\.anthropic|oauth|accessToken|security find-/i,
       );
     }

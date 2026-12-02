@@ -207,6 +207,12 @@ export interface SourceStatus {
   retentionNote?: string | null | undefined;
 }
 
+export interface AntigravityDiscovery {
+  cliOnPath: boolean;
+  checkedAt: string;
+  surfaces: Record<'cli' | 'app' | 'ide', { transcripts: number; incomplete: boolean }>;
+}
+
 export interface AccountReport {
   account: 'chatgpt' | 'claude';
   unit: 'tokens' | 'percent';

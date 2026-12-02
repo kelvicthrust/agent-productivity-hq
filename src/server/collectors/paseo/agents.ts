@@ -83,7 +83,8 @@ export function toAgentInput(entry: PaseoListEntry, now: number): PaseoAgentInpu
     id: agent.id,
     title: text(agent.title),
     provider: normaliseProvider(agent.provider),
-    providerSessionId: text(agent.runtimeInfo?.sessionId),
+    // Antigravity has no batch session join yet. Don't retain its opaque plugin handle.
+    providerSessionId: agent.provider === 'antigravity' ? null : text(agent.runtimeInfo?.sessionId),
     parentAgentId: text(agent.labels?.[PARENT_LABEL]),
     workspaceId: text(agent.workspaceId),
     workspaceLabel: text(project?.workspaceName),

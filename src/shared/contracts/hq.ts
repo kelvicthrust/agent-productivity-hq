@@ -5,7 +5,7 @@ import { Instant } from './common.ts';
 // held in memory and polled (docs/tech/local-api.md, GET /api/hq); nothing here is stored. By design no prompt, response,
 // tool name or argument, permission detail or error text is part of it: `activity` is a coarse category, never a tool name.
 
-export const HqProvider = z.enum(['codex', 'claude', 'other']);
+export const HqProvider = z.enum(['codex', 'claude', 'antigravity', 'other']);
 export const HqState = z.enum(['starting', 'working', 'waiting', 'idle', 'error', 'finished']);
 export const HqActivity = z.enum([
   'thinking',
@@ -44,6 +44,9 @@ export const HqAgent = z.object({
   /** An empty thread retained in the roster to link descendants. */
   confirmedEmpty: z.boolean().optional(),
   provider: HqProvider,
+  /** Recorded Paseo model selection, available for Antigravity. */
+  model: z.string().optional(),
+  thinking: z.string().optional(),
   kind: z.enum(['root', 'child']),
   /** Only when the parent is on this roster; see `parentAway`. */
   parentId: z.string().nullable(),

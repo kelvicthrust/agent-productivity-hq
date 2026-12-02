@@ -14,6 +14,7 @@ import { hasBackgroundWork, type AgentNode, type Session } from './sessions';
 const BUDDY_KIND: Record<HqAgent['provider'], BuddyKind> = {
   codex: 'codex',
   claude: 'claude',
+  antigravity: 'antigravity',
   other: 'unknown',
 };
 

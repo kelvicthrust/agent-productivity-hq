@@ -1,4 +1,4 @@
-// An inbound allowlist for the live feed's connection (data-and-sources › Live roster (HQ)).
+// A transport allowlist for the live feed's connection (data-and-sources › Live roster (HQ)).
 //
 // HQ asks the daemon one question: the plain agent listing. The SDK, though, parses and keeps what a daemon pushes on its own. A
 // daemon that advertises background workspaces without owned subscriptions (or without workspace multiplicity) makes SDK 0.15.3
@@ -107,24 +107,27 @@ function serverInfoFrame(payload: Record<string, unknown>): string | undefined {
   });
 }
 
-/** The id of a session request the SDK is sending, if it is a listing request. Anything else HQ sends has no answer to let in. */
-function listingRequestId(frame: unknown): string | undefined {
+/** Permit only the handshake, keep-alive and a plain listing. Return the id to match a listing response. */
+function outgoing(frame: unknown): { requestId?: string } | undefined {
   if (typeof frame !== 'string') return undefined;
   try {
     const parsed: unknown = JSON.parse(frame);
-    if (!isRecord(parsed) || parsed.type !== 'session' || !isRecord(parsed.message))
-      return undefined;
-    const { type, requestId } = parsed.message;
-    return type === 'fetch_agents_request' && typeof requestId === 'string' ? requestId : undefined;
+    if (!isRecord(parsed)) return undefined;
+    if (parsed.type === 'hello' || parsed.type === 'ping') return {};
+    if (parsed.type !== 'session' || !isRecord(parsed.message)) return undefined;
+    const { type, requestId, subscribe } = parsed.message;
+    return type === 'fetch_agents_request' &&
+      typeof requestId === 'string' &&
+      subscribe === undefined
+      ? { requestId }
+      : undefined;
   } catch {
     return undefined;
   }
 }
 
 /**
- * Wraps `factory` so each transport it makes only delivers the allowlisted frames (see the top of this file). Outbound frames are
- * passed on untouched; only the listing request ids in them are noted. The set of open ids belongs to one transport, so a new
- * connection starts with none.
+ * Wraps each transport to admit only allowlisted outbound and inbound frames. The set of open listing IDs belongs to one connection.
  */
 export function allowlistTransport<Options, Transport extends FilterableTransport>(
   factory: (options: Options) => Transport,
@@ -162,8 +165,9 @@ export function allowlistTransport<Options, Transport extends FilterableTranspor
       get(target, property) {
         if (property === 'send')
           return (data: Parameters<Transport['send']>[0]) => {
-            const id = listingRequestId(data);
-            if (id !== undefined) open.add(id);
+            const frame = outgoing(data);
+            if (frame === undefined) return;
+            if (frame.requestId !== undefined) open.add(frame.requestId);
             return target.send(data);
           };
         if (property === 'onMessage')

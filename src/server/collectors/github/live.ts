@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { Entry } from '@napi-rs/keyring';
+import { childEnvironment } from '../../lib/child-environment.ts';
 import { createNet } from '../../lib/net.ts';
 import type { GhRunner, GithubDeps, Keyring } from './ports.ts';
 
@@ -46,7 +47,13 @@ const runProgram: RunProgram = (program, args) =>
     execFile(
       program,
       [...args],
-      { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_OUTPUT, windowsHide: true, encoding: 'utf8' },
+      {
+        env: childEnvironment(),
+        timeout: GH_TIMEOUT_MS,
+        maxBuffer: GH_MAX_OUTPUT,
+        windowsHide: true,
+        encoding: 'utf8',
+      },
       (error, stdout) => resolve(error ? null : stdout),
     );
   });

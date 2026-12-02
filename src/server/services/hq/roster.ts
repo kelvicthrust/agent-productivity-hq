@@ -4,7 +4,7 @@ import { liveTime } from '../../lib/liveTime.ts';
 import { MAX_LIVE_TITLE_CHARS, clipped } from '../../lib/liveText.ts';
 import { normaliseProvider } from '../../collectors/paseo/agents.ts';
 import { claudeSubagentSessionId } from '../../collectors/claude/files.ts';
-import type { LiveAgent } from '../../collectors/paseo/liveAgent.ts';
+import { liveProvider, type LiveAgent } from '../../collectors/paseo/liveAgent.ts';
 import { mapLiveState, type LiveState } from '../../collectors/paseo/liveState.ts';
 import type { TranscriptAgent, TranscriptParent } from '../../collectors/live/feed.ts';
 import { DROP_AFTER_MS, FINISHED_VISIBLE_MS } from '../../collectors/live/heuristics.ts';
@@ -341,11 +341,9 @@ export function buildRoster(input: RosterInput): Roster {
   const expired: Array<{ agent: LiveAgent; sessionKey: string | null }> = [];
   const groups = new Map<string, Visible[]>();
   for (const agent of paseoAgents) {
-    const provider = normaliseProvider(agent.provider);
+    const provider = liveProvider(agent.provider);
     const sessionKey =
-      agent.sessionId !== null && provider !== 'other'
-        ? liveSessionKey(provider, agent.sessionId)
-        : null;
+      agent.sessionId !== null && provider !== 'other' ? `${provider}:${agent.sessionId}` : null;
     const live = mapLiveState(agent, now);
     if (live === null) {
       if (!agent.archived) expired.push({ agent, sessionKey });
@@ -774,11 +772,11 @@ export function buildRoster(input: RosterInput): Roster {
     const { paseo, transcript, hook } = entity;
     const provider =
       paseo !== null
-        ? normaliseProvider(paseo.provider)
+        ? liveProvider(paseo.provider)
         : (transcript?.provider ?? (hook === null ? 'other' : 'claude'));
     const sessionId = transcript?.sessionId ?? paseo?.sessionId ?? hook?.sessionId ?? null;
     const label: LiveSessionLabel | undefined =
-      sessionId !== null && provider !== 'other'
+      sessionId !== null && (provider === 'codex' || provider === 'claude')
         ? labels.get(liveSessionKey(provider, sessionId))
         : undefined;
     const cwd = paseo?.cwd ?? transcript?.cwd ?? hook?.cwd ?? null;
@@ -788,7 +786,9 @@ export function buildRoster(input: RosterInput): Roster {
       (paseo === null && transcript === null && hook?.kind === 'start' ? hook.at : null);
     return {
       id: idOf.get(entity) ?? keyId(entity.sortKey),
-      ...(input.includePaseoAgentIds && paseo ? { paseoAgentId: paseo.id } : {}),
+      ...(input.includePaseoAgentIds && paseo && provider !== 'antigravity'
+        ? { paseoAgentId: paseo.id }
+        : {}),
       ...(entity.shown.reviewPending !== undefined && {
         reviewPending: entity.shown.reviewPending,
       }),
@@ -799,6 +799,8 @@ export function buildRoster(input: RosterInput): Roster {
       ...(entity.shown.backgroundSubagent && { backgroundSubagent: true }),
       ...(entity.shown.confirmedEmpty && { confirmedEmpty: true }),
       provider,
+      ...(provider === 'antigravity' && paseo?.model && { model: paseo.model }),
+      ...(provider === 'antigravity' && paseo?.thinking && { thinking: paseo.thinking }),
       kind: hasClaim ? 'child' : 'root',
       parentId: linked ? (idOf.get(parent) ?? null) : null,
       parentBasis: hasClaim ? claim.basis : null,

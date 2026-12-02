@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TranscriptAgent, TranscriptFeed } from '../../../src/server/collectors/live/feed.ts';
-import type { LiveAgent } from '../../../src/server/collectors/paseo/liveAgent.ts';
+import { readLiveAgent, type LiveAgent } from '../../../src/server/collectors/paseo/liveAgent.ts';
 import type { PaseoLiveFeed } from '../../../src/server/collectors/paseo/live.ts';
 import type { LiveSessionLabel } from '../../../src/server/db/queries/hq.ts';
 import { buildRoster } from '../../../src/server/services/hq/roster.ts';
@@ -29,6 +29,58 @@ const transcript = (over: Partial<TranscriptAgent> & { sessionId: string }): Tra
 });
 
 describe('the roster is total', () => {
+  it('reports an Antigravity snapshot, recognizes its session wrapper and keeps unknown wrappers unmatched', () => {
+    const sessionId = 'a8d5d66f-5408-4bef-a9cb-dd8d008fb0cd';
+    const snapshot = (handle: string, provider = 'antigravity', thinkingOptionId?: string | null) =>
+      readLiveAgent(
+        {
+          agent: {
+            id: 'paseo-neon',
+            provider: 'antigravity',
+            status: 'running',
+            runtimeInfo: {
+              sessionId: handle,
+              provider,
+              model: 'gemini-4-neon-medium',
+              thinkingOptionId,
+            },
+            model: 'gemini-4-neon',
+            thinkingOptionId: 'low',
+            effectiveThinkingOptionId: 'medium',
+            config: { prompt: 'private' },
+            pendingPermissions: [{ kind: 'tool', description: 'private' }],
+          },
+        },
+        NOW,
+      );
+    const handle = `plugin:${JSON.stringify({ version: 1, data: { sessionId } })}`;
+    const agent = snapshot(handle)!;
+    expect(agent.sessionId).toBe(sessionId);
+    expect(snapshot(handle, 'claude')).toMatchObject({
+      sessionId: null,
+      model: 'gemini-4-neon',
+      thinking: 'low',
+    });
+    expect(snapshot(handle, 'antigravity', null)).not.toHaveProperty('thinking');
+    const invalid = snapshot(`plugin:${JSON.stringify({ version: 2, data: { sessionId } })}`)!;
+    expect(invalid.sessionId).toBeNull();
+    const ambiguous = snapshot(
+      `plugin:${JSON.stringify({ version: 1, data: { sessionId, conversationId: 'other' } })}`,
+    )!;
+    expect(ambiguous.sessionId).toBeNull();
+    const roster = buildRoster({ now: NOW, agents: [agent], includePaseoAgentIds: true });
+    expect(roster.agents[0]).toMatchObject({
+      provider: 'antigravity',
+      model: 'gemini-4-neon-medium',
+      thinking: 'medium',
+      confidence: 'reported',
+      waitReason: 'permission',
+      seenBy: { paseo: true, transcript: false },
+    });
+    expect(roster.agents[0]).not.toHaveProperty('paseoAgentId');
+    expect(JSON.stringify(roster)).not.toMatch(/private|a8d5d66f/);
+  });
+
   it.each(BAD_TIMES)(
     'a Paseo agent with the time %s everywhere is shown, with times that serialise',
     (bad) => {

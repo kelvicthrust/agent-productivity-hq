@@ -8,13 +8,14 @@ import { cx } from '../lib/cx';
 // square with a tuft, dashed), so colour never carries the meaning alone. Decorative: aria-hidden, and always beside text that names
 // the provider.
 
-export type BuddyKind = Provider | 'unknown';
+export type BuddyKind = Provider | 'antigravity' | 'unknown';
 export type BuddyMood = 'awake' | 'sleep' | 'dizzy';
 
 /** Where a critter's two eyes are in the 20x20 box: the fox's sit above its muzzle, the owl's fill its face. */
 const EYES = {
   claude: { y: 10.6, left: 6.9, right: 13.1 },
   codex: { y: 10.9, left: 6.7, right: 13.3 },
+  antigravity: { y: 10.5, left: 7.4, right: 12.6 },
   unknown: { y: 11.4, left: 7.3, right: 12.7 },
 } as const satisfies Record<BuddyKind, { y: number; left: number; right: number }>;
 
@@ -22,6 +23,7 @@ const EYES = {
 const MARK: Record<BuddyKind, string> = {
   claude: 'stroke-critter-ink',
   codex: 'stroke-critter-ink',
+  antigravity: 'stroke-action',
   unknown: 'stroke-series-neutral',
 };
 
@@ -59,6 +61,16 @@ function Body({ kind }: { kind: BuddyKind }) {
         />
         <rect className="fill-series-codex" x="2.6" y="5" width="14.8" height="13.2" rx="3.4" />
       </>
+    );
+  }
+  if (kind === 'antigravity') {
+    return (
+      <path
+        className="fill-selection-surface stroke-action"
+        d="M10 2 Q12 2 13.3 5 L18 10 Q19 11 17.8 12.5 L12.3 17.4 Q10 19 7.7 17.4 L2.2 12.5 Q1 11 2 10 L6.7 5 Q8 2 10 2Z"
+        strokeWidth={1.35}
+        strokeLinejoin="round"
+      />
     );
   }
   return (
@@ -107,7 +119,12 @@ function Eyes({ kind, mood }: { kind: BuddyKind; mood: BuddyMood }) {
       </>
     );
   }
-  const className = kind === 'unknown' ? 'fill-series-neutral' : 'fill-critter-ink';
+  const className =
+    kind === 'unknown'
+      ? 'fill-series-neutral'
+      : kind === 'antigravity'
+        ? 'fill-action'
+        : 'fill-critter-ink';
   return (
     <>
       <circle className={className} cx={left} cy={y} r="1.3" />

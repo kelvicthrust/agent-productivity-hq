@@ -1,5 +1,6 @@
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
 import { z } from 'zod';
+import { antigravityConversationId } from '../shared/antigravity-session.ts';
 import type { JsonValue, PaseoRead } from '../shared/native.ts';
 
 const agentOptions = z.object({
@@ -16,31 +17,22 @@ const agentOptions = z.object({
 const parentLabel = 'paseo.parent-agent-id';
 const json = (value: unknown): JsonValue => z.json().parse(JSON.parse(JSON.stringify(value)));
 
+function sessionHandle(
+  provider: string,
+  value: string | null,
+  runtimeProvider?: string,
+): string | null | undefined {
+  if (provider !== 'antigravity' || value === null) return value;
+  if (runtimeProvider !== undefined && runtimeProvider !== provider) return undefined;
+  const sessionId = antigravityConversationId(value);
+  return sessionId === null
+    ? undefined
+    : `plugin:${JSON.stringify({ version: 1, data: { sessionId } })}`;
+}
+
 /** Borrow the daemon's client and send only the fields HQ's collectors read. */
 export function paseoSource(paseo: PluginHandlerContext['paseo']): PaseoRead {
   return async (request) => {
-    if (request.kind === 'usage') {
-      const result = await paseo.providers.listUsage();
-      return json({
-        fetchedAt: result.fetchedAt,
-        providers: result.providers
-          .filter(({ providerId }) => providerId === 'codex' || providerId === 'claude')
-          .map(({ providerId, status, fetchedAt, nextRefreshAt, windows }) => ({
-            providerId,
-            status,
-            fetchedAt,
-            nextRefreshAt,
-            windows: windows.map(({ id, label, usedPct, remainingPct, resetsAt }) => ({
-              id,
-              label,
-              usedPct,
-              remainingPct,
-              resetsAt,
-            })),
-          })),
-      });
-    }
-
     const { filter, sort, page } = agentOptions.parse(request.options);
     const result = await paseo.agents.list({
       filter: { ...filter, includeBackground: true },
@@ -52,11 +44,27 @@ export function paseoSource(paseo: PluginHandlerContext['paseo']): PaseoRead {
         agent: {
           id: agent.id,
           provider: agent.provider,
+          ...(agent.provider === 'antigravity' && {
+            model: agent.model,
+            thinkingOptionId: agent.thinkingOptionId,
+            effectiveThinkingOptionId: agent.effectiveThinkingOptionId,
+          }),
           title: agent.title,
           workspaceId: agent.workspaceId,
           cwd: agent.cwd,
           labels: { [parentLabel]: agent.labels?.[parentLabel] },
-          runtimeInfo: agent.runtimeInfo && { sessionId: agent.runtimeInfo.sessionId },
+          runtimeInfo: agent.runtimeInfo && {
+            sessionId: sessionHandle(
+              agent.provider,
+              agent.runtimeInfo.sessionId,
+              agent.runtimeInfo.provider,
+            ),
+            ...(agent.provider === 'antigravity' && {
+              provider: agent.runtimeInfo.provider,
+              model: agent.runtimeInfo.model,
+              thinkingOptionId: agent.runtimeInfo.thinkingOptionId,
+            }),
+          },
           lastUserMessageAt: agent.lastUserMessageAt,
           persistence: agent.persistence && { provider: agent.persistence.provider },
           archivedAt: agent.archivedAt,

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { childEnvironment } from '../../lib/child-environment.ts';
 import {
   WorkReviewWorkerError,
   type WorkReviewWorkerErrorCode,
@@ -33,7 +34,7 @@ export function runCodexProcess(options: CodexProcessOptions): Promise<CodexProc
   return new Promise((resolve, reject) => {
     const child = spawn(program, [...args], {
       cwd,
-      env,
+      env: childEnvironment(env),
       detached: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     });

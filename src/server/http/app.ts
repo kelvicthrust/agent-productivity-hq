@@ -1,5 +1,6 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import { PASEO_HANDOFF_PATH } from '../../shared/contracts/browser-handoff.ts';
+import { createAntigravityDiscovery } from '../collectors/antigravity/discovery.ts';
 import type { DiscoveryInput } from '../collectors/discovery.ts';
 import type { GithubAccounts } from '../collectors/github/ports.ts';
 import type { PaseoAdapterOptions } from '../collectors/paseo/index.ts';
@@ -148,6 +149,9 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
   app.onError(errorHandler(deps.logger));
 
   const workReview = deps.workReview ?? createWorkReviewService(deps);
+  const antigravityDiscovery = deps.setup?.local
+    ? createAntigravityDiscovery(deps.setup.local, deps.now)
+    : undefined;
   const reset =
     deps.reset ??
     createResetService({
@@ -213,6 +217,7 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
       github: deps.github,
       chatgpt: deps.chatgpt,
       claude: deps.claude,
+      antigravityDiscovery,
     }),
   );
   app.route(
@@ -255,6 +260,7 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
       local: deps.setup?.local,
       paseo: deps.setup?.paseo,
       codexOnPath: deps.setup?.codexOnPath,
+      antigravityDiscovery: antigravityDiscovery && (() => antigravityDiscovery(true)),
       github: deps.github,
       chatgpt: deps.chatgpt,
       logger: deps.logger,

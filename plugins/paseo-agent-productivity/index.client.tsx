@@ -5,7 +5,7 @@ import type {
   PluginSidebarItemProps,
   PluginWorkspaceRowBadgeItemProps,
 } from '@getpaseo/plugin/client';
-import { useRpc, useSettings, useWorkspace } from '@getpaseo/plugin/client';
+import { useRpc, useWorkspace } from '@getpaseo/plugin/client';
 import { SettingsAction, SidebarRow, WorkspaceRowBadge } from '@getpaseo/plugin/client/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -19,12 +19,7 @@ import { logbookIcon } from './client/logbook-icon.ts';
 import type { DashboardPage, DrillDown } from './client/native-reporting.tsx';
 import { NativeScreen } from './client/native-screen.tsx';
 import { ConfigureLauncher } from './client/settings.tsx';
-import {
-  dismissedReviewKey,
-  handoffSettings,
-  readWorkspaceHandoffs,
-  workflowActionKey,
-} from './shared/workspace-handoffs.ts';
+import { readWorkspaceHandoffs, workflowActionKey } from './shared/workspace-handoffs.ts';
 
 const launcherId = 'dashboard';
 const title = 'Agent HQ';
@@ -55,13 +50,8 @@ function WorkspaceAnswerBadge(props: PluginWorkspaceRowBadgeItemProps) {
 
 function WorkflowAnswerBadge({ host, workspaceId }: PluginWorkspaceRowBadgeItemProps) {
   const read = useRpc(readWorkspaceHandoffs);
-  const settings = useSettings(handoffSettings);
-  const suggest = settings.status === 'ready' && settings.values.suggestFromReplies === true;
-  const dismissed = useWorkspace(workspaceId, (workspace) =>
-    workspaceMetadata(workspace, dismissedReviewKey),
-  );
   const { data, isError } = useQuery({
-    queryKey: ['workspace-handoffs', host.id, suggest],
+    queryKey: ['workspace-handoffs', host.id],
     queryFn: () => read({}),
     refetchInterval: 15_000,
     staleTime: 15_000,
@@ -70,10 +60,7 @@ function WorkflowAnswerBadge({ host, workspaceId }: PluginWorkspaceRowBadgeItemP
   if (data.pending.includes(workspaceId)) {
     return <WorkspaceRowBadge label={actionNeeded} tone="warning" />;
   }
-  const suggestion = suggest && data.suggestions.find((entry) => entry.workspaceId === workspaceId);
-  return suggestion && suggestion.stamp !== dismissed ? (
-    <WorkspaceRowBadge label="Review suggested" tone="info" />
-  ) : null;
+  return null;
 }
 
 function ProductivityScreen({
@@ -168,23 +155,7 @@ export default function contribute(client: PluginClientContext) {
       }
     },
   });
-  const removeDismiss = client.addCommandCenterItem?.({
-    id: 'dismiss-review-suggestion',
-    title: 'Dismiss review suggestion',
-    icon: 'Check',
-    context: 'workspace',
-    async onSelect({ workspace, paseo, rpc }) {
-      const { suggestions } = await rpc(readWorkspaceHandoffs, {});
-      const suggestion = suggestions.find((entry) => entry.workspaceId === workspace.id);
-      if (suggestion) {
-        await paseo.workspaces
-          .ref(workspace.ref)
-          .setMetadata({ [dismissedReviewKey]: suggestion.stamp });
-      }
-    },
-  });
   return () => {
-    removeDismiss?.();
     removeClearAction?.();
     removeBadge?.();
     removeRow();

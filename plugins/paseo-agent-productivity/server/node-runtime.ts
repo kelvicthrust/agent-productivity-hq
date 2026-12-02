@@ -19,6 +19,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { promisify } from 'node:util';
+import { childEnvironment } from './child-environment.mjs';
 import { LaunchError, runtimeInstallFailed, runtimeRequired } from './errors.ts';
 
 const execute = promisify(execFile);
@@ -39,7 +40,7 @@ export function isSupportedNodeVersion(version: string): boolean {
 }
 
 export function nodeEnvironment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+  const env = childEnvironment();
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
   return env;

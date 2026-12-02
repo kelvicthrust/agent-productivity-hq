@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CHAIN_TIMEOUT_MS,
   compactLine,
@@ -17,6 +17,10 @@ import {
   sanitizeSnapshot,
   type HookSnapshot,
 } from '../../src/server/integrations/claudeCapture/assets/claude-statusline.mjs';
+import {
+  checkChildEnvironmentInShell,
+  excludedChildEnvironment,
+} from '../fixtures/child-environment.ts';
 import {
   ASSET,
   SENTINEL,
@@ -322,6 +326,22 @@ describe('chaining the owner’s own status line', () => {
     expect(run.stdout.equals(stdin)).toBe(true);
   });
 
+  it('filters the inherited environment before chaining the owner’s status line', async () => {
+    const { dataDir } = rig();
+    installHookFiles(
+      dataDir,
+      `${checkChildEnvironmentInShell} && printf '%s' "$CLAUDE_CONFIG_DIR"`,
+    );
+    const env = { ...excludedChildEnvironment, CLAUDE_CONFIG_DIR: '/fixture/claude' };
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    try {
+      const run = await runHookScript(dataDir, fixtureBytes('stdin', 'full.json'));
+      expect(run.stdout.toString('utf8')).toBe('/fixture/claude');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('adds nothing of its own when a previous status line exists, even with both windows present', async () => {
     const { dataDir } = rig();
     installHookFiles(dataDir, 'echo SENTINEL_CHAIN_OUTPUT');
@@ -439,7 +459,8 @@ describe('the script itself', () => {
     expect(source).not.toMatch(
       /\bfetch\s*\(|node:https?|node:net|node:dgram|node:tls|XMLHttpRequest|WebSocket/,
     );
-    expect(source).not.toMatch(/process\.env/);
+    expect(source).toContain('Object.entries(process.env).filter(');
+    expect(source.match(/process\.env/g)).toEqual(['process.env']);
   });
 
   it('adds well under the 100 ms budget in-process (Node start-up is the rest of the cost)', async () => {

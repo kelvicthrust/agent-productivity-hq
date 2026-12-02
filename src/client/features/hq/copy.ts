@@ -71,6 +71,7 @@ export function agentDisplayTitle(agent: Pick<HqAgent, 'id' | 'kind' | 'title'>)
 
 /** "Claude Code", "Codex", "Other agent". */
 export function providerName(provider: HqProvider): string {
+  if (provider === 'antigravity') return 'Antigravity';
   return provider === 'other' ? HQ_COPY.otherProvider : PROVIDER_NAMES[provider];
 }
 
@@ -167,12 +168,19 @@ function foregroundWords(agent: StateAgent, nowMs: number): string {
   }
 }
 
-/** The line under an agent's name: provider, then where it works. */
+/** The line under an agent's name: provider, recorded model, then where it works. */
 export function agentMeta(
-  agent: Pick<HqAgent, 'provider' | 'repo' | 'workspace' | 'parentAway' | 'title'>,
+  agent: Pick<
+    HqAgent,
+    'provider' | 'model' | 'thinking' | 'repo' | 'workspace' | 'parentAway' | 'title'
+  >,
 ) {
+  const neon = agent.model && /^gemini-4-neon(?:-(low|medium|high|xhigh))?$/.exec(agent.model);
+  const effort = (neon && neon[1]) || agent.thinking;
+  const model = neon ? 'Gemini 4 Neon' : agent.model;
   return dotJoin([
     providerName(agent.provider),
+    model && (effort ? `${model} (${effort})` : model),
     agent.repo ?? (agent.workspace === agent.title ? null : agent.workspace),
     agent.parentAway && HQ_COPY.parentAway,
   ]);

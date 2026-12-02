@@ -1,4 +1,5 @@
 import type {
+  AntigravityDiscovery,
   AccountReport,
   AccountStatus as ReportAccount,
   SourceStatus as ReportSource,
@@ -44,6 +45,7 @@ export interface SourceReport {
   accounts?: AccountStatus[];
   chatgptCoverage?: Pick<AccountReport, 'unit' | 'bucketSpan' | 'stale'>;
   running?: number | null;
+  antigravityDiscovery?: AntigravityDiscovery;
 }
 
 export interface ConnectResponse {
@@ -63,7 +65,9 @@ export interface ConnectPollResponse {
 export interface RosterAgent {
   id: string;
   paseoAgentId?: string;
-  provider: 'codex' | 'claude' | 'other';
+  provider: 'codex' | 'claude' | 'antigravity' | 'other';
+  model?: string | undefined;
+  thinking?: string | undefined;
   kind: 'root' | 'child';
   parentId: string | null;
   parentAway: boolean;
