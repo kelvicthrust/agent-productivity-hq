@@ -8,6 +8,7 @@
 
 import type { Page } from '@playwright/test';
 import { Hono } from 'hono';
+import { createAntigravityDiscovery } from '../../../src/server/collectors/antigravity/discovery.ts';
 import type { PaseoOpen } from '../../../src/server/collectors/paseo/index.ts';
 import { createRunner, type Runner } from '../../../src/server/collectors/runner.ts';
 import { correlation, errorHandler, type HttpEnv } from '../../../src/server/http/errors.ts';
@@ -145,6 +146,10 @@ export async function mountSetup(
   api.use('*', hostGuard(WORLD_PORT, logger));
   api.use('*', csrfGuard(logger));
   api.onError(errorHandler(logger));
+  const antigravityDiscovery = createAntigravityDiscovery(
+    { env: home.env, home: home.home },
+    () => FIXED_NOW,
+  );
   api.route(
     '/',
     setupRoutes({
@@ -153,6 +158,7 @@ export async function mountSetup(
       now: () => FIXED_NOW,
       timezone: FIXED_TIMEZONE,
       local: { env: home.env, home: home.home },
+      antigravityDiscovery: () => antigravityDiscovery(true),
       paseo: paseo === 'absent' ? undefined : { open: daemon(paseo, calls) },
       codexOnPath: () => {
         calls.codexChecks += 1;

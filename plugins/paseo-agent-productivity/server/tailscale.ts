@@ -5,6 +5,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { isTailnetHttpsOrigin } from '../shared/dashboard.ts';
+import { childEnvironment } from './child-environment.mjs';
 import { LaunchError, routeConflict, tailscaleUnavailable } from './errors.ts';
 
 export const dashboardHttpsPort = 4317;
@@ -249,6 +250,7 @@ export async function readTailscaleJson(
 ): Promise<unknown> {
   try {
     const { stdout } = await executeFile(binary, args, {
+      env: childEnvironment(),
       signal,
       timeout: 5_000,
       maxBuffer: 4 * 1024 * 1024,

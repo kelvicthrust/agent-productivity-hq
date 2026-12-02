@@ -52,10 +52,7 @@ const commandReply = z.object({
 const paseoRead = z.strictObject({
   type: z.literal('paseo-read'),
   id,
-  request: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('agents'), options: z.json() }),
-    z.strictObject({ kind: z.literal('usage') }),
-  ]),
+  request: z.strictObject({ kind: z.literal('agents'), options: z.json() }),
 });
 const dashboardError = z.object({
   type: z.literal('error'),

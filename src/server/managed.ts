@@ -110,7 +110,7 @@ let nextReadId = 0;
 const readPaseo: PaseoRead = (request) =>
   new Promise((resolve, reject) => {
     const readId = ++nextReadId;
-    const timer = setTimeout(() => finish(), request.kind === 'usage' ? 24_000 : 8_000).unref();
+    const timer = setTimeout(() => finish(), 8_000).unref();
     function finish(result?: z.infer<typeof readResult>) {
       clearTimeout(timer);
       pendingReads.delete(readId);

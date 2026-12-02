@@ -7,6 +7,7 @@ import type { AdapterReport } from '../../src/server/collectors/types.ts';
 import { migrate } from '../../src/server/db/migrate.ts';
 import { openDatabase } from '../../src/server/db/open.ts';
 import { readSessionFigures } from '../../src/server/db/queries/ingest.ts';
+import { childEnvironment } from '../../src/server/lib/child-environment.ts';
 import type { Logger } from '../../src/server/lib/logger.ts';
 import {
   diagnose,
@@ -72,7 +73,7 @@ function ccusageReport(
     execFile(
       source.program,
       args,
-      { env, timeout: 180_000, maxBuffer: 512 * 1024 * 1024 },
+      { env: childEnvironment(env), timeout: 180_000, maxBuffer: 512 * 1024 * 1024 },
       (error, stdout) => {
         if (error) {
           const code = (error as NodeJS.ErrnoException).code;

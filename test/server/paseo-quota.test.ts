@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { paseoBootDeps } from '../../src/server/paseo-native.ts';
 import type { ClaudeAccounts } from '../../src/server/services/claude-account.ts';
 import { createPaseoQuotaService } from '../../src/server/services/paseo-quota.ts';
 import type { AccountReport } from '../../src/shared/contracts/accounts.ts';
@@ -62,6 +63,48 @@ function setup(host: unknown = report([])) {
 }
 
 describe('Paseo weekly quotas', () => {
+  it('keeps managed quota reads passive and explicit checks scoped to one provider', async () => {
+    const readPaseo = vi.fn(async () => ({ entries: [] }));
+    const { paseoUsage } = paseoBootDeps(readPaseo);
+    const checkCodex = vi.fn(async (): Promise<AccountReport> => ({
+      account: 'chatgpt',
+      unit: 'percent',
+      scopeLabel: 'ChatGPT subscription plan limits',
+      refreshedAt: FETCHED,
+      rateLimits: [{ limitId: 'weekly', windowMinutes: 10_080, usedPercent: 42, resetsAt: RESET }],
+    }));
+    const checkClaude = vi.fn(async () => directClaude);
+    const quota = createPaseoQuotaService({
+      listUsage: paseoUsage!,
+      checkCodex,
+      checkClaude,
+      now: () => NOW,
+    });
+
+    expect((await quota.read()).providers).toMatchObject([
+      { provider: 'codex', source: null, canCheck: true },
+      { provider: 'claude', source: null, canCheck: true },
+    ]);
+    expect(checkCodex).not.toHaveBeenCalled();
+    expect(checkClaude).not.toHaveBeenCalled();
+
+    expect((await quota.check('claude')).providers[1]).toMatchObject({
+      provider: 'claude',
+      source: 'direct',
+      usedPercent: 23.4,
+    });
+    expect(checkClaude).toHaveBeenCalledTimes(1);
+    expect(checkCodex).not.toHaveBeenCalled();
+    expect((await quota.check('codex')).providers[0]).toMatchObject({
+      provider: 'codex',
+      source: 'direct',
+      usedPercent: 42,
+    });
+    expect(checkCodex).toHaveBeenCalledTimes(1);
+    expect(checkClaude).toHaveBeenCalledTimes(1);
+    expect(readPaseo).not.toHaveBeenCalled();
+  });
+
   it('uses only explicit general weekly limits, preserving each scoped weekly limit and its freshness', async () => {
     const { quota, listUsage, checkCodex, checkClaude } = setup(
       report([

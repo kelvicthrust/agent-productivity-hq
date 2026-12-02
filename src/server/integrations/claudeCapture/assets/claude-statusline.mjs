@@ -193,6 +193,10 @@ function activeSnapshotPath(dir) {
 
 const NOTHING = { out: Buffer.alloc(0), err: Buffer.alloc(0) };
 
+// The installed hook is a single file. Keep this aligned with lib/child-environment.ts.
+const excludedPrefix =
+  /^(?:(?:ANTIGRAVITY|GEMINI|GOOGLE_CLOUD|GOOGLE_OAUTH|VERTEX|GCLOUD|CLOUDSDK)_|GOOGLE_GENAI|GOOGLE_GENERATIVE_AI)/;
+
 /**
  * Runs the owner's status line in a shell with the same stdin. Its stdout is returned untouched and its stderr is handed back to
  * be forwarded; its exit code is deliberately not read (the hook exits 0 whatever it was). All three streams are pipes of its
@@ -203,7 +207,15 @@ function chain(command, stdin, timeoutMs) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn('/bin/sh', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) =>
+            name !== 'GOOGLE_API_KEY' &&
+            name !== 'GOOGLE_APPLICATION_CREDENTIALS' &&
+            !excludedPrefix.test(name),
+        ),
+      );
+      child = spawn('/bin/sh', ['-c', command], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch {
       resolve(NOTHING);
       return;

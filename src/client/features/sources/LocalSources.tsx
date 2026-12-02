@@ -2,12 +2,14 @@ import { Button } from '@astryxdesign/core/Button';
 import type { ReactNode } from 'react';
 import type { SourceStatus } from '../../../shared/contracts/sources';
 import { formatDayLong } from '../../../shared/domain/periods';
+import { AntigravityDiscoveryRow } from '../../components/AntigravityDiscoveryRow';
 import { Icon } from '../../components/Icon';
 import { useRefresh, useServerRun, useSources } from '../../components/RefreshBanner';
 import { StatusTag } from '../../components/StatusTag';
 import { useBootstrap } from '../../lib/bootstrap';
 import { REFRESH_COPY, SOURCES_COPY, STATUS_TEXT } from '../../lib/copy';
 import { formatWhen, upperFirst } from '../../lib/format';
+import { useSetupDiscovery } from '../../lib/setup';
 import { sourceRefreshFailed, sourceTag } from '../../lib/sourceStatus';
 
 // "On this machine": one row for each local source (Codex, Claude Code, Paseo) with what it found, when it last worked and
@@ -139,8 +141,10 @@ export function LocalSources() {
   const sources = useSources();
   const serverRun = useServerRun();
   const bootstrap = useBootstrap().data;
+  const discovery = useSetupDiscovery();
   // The GitHub sync has a row of its own (banner, Retry, issue count) but is listed under GitHub, not under this machine.
   const rows = (sources.data?.sources ?? []).filter((source) => source.id !== 'github');
+  const antigravity = sources.data?.antigravityDiscovery;
   return (
     <section
       aria-labelledby="src-local-title"
@@ -160,7 +164,7 @@ export function LocalSources() {
         <p role="status" className="text-copy text-ink-muted">
           {COPY.loading}
         </p>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !antigravity ? (
         <p className="text-copy text-ink-muted">{COPY.nothingChecked}</p>
       ) : (
         <ul className="flex flex-col">
@@ -173,7 +177,32 @@ export function LocalSources() {
               entry={serverRun?.sources[source.id]}
             />
           ))}
+          {antigravity && (
+            <AntigravityDiscoveryRow
+              discovery={antigravity}
+              action={
+                <Button
+                  label={REFRESH_COPY.checkAgain}
+                  aria-label="Check again for Antigravity records"
+                  icon={<Icon name="refresh" />}
+                  size="sm"
+                  variant="secondary"
+                  aria-busy={discovery.isPending || undefined}
+                  aria-disabled={discovery.isPending || undefined}
+                  className="max-[719px]:min-h-11 aria-disabled:cursor-default aria-disabled:opacity-70"
+                  onClick={() => {
+                    if (!discovery.isPending) discovery.mutate();
+                  }}
+                />
+              }
+            />
+          )}
         </ul>
+      )}
+      {discovery.isError && (
+        <p role="alert" className="text-caption text-danger">
+          Couldn’t check local records. Try again.
+        </p>
       )}
     </section>
   );

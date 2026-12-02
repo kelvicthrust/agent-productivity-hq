@@ -1,4 +1,5 @@
 import { Button } from '@astryxdesign/core/Button';
+import { AntigravityDiscoveryRow } from '../../components/AntigravityDiscoveryRow';
 import { Icon } from '../../components/Icon';
 import { PROVIDER_NAMES } from '../../lib/copy';
 import type { Discovery } from '../../lib/setup';
@@ -36,6 +37,10 @@ export function SourcesStep({
   // any answer all three rows say "Looking…".
   const rows = answer === null ? ROWS : ROWS.filter((row) => answered.some((s) => s.id === row.id));
   const found = answered.filter((s) => s.status === 'ok' || s.status === 'partial').length;
+  const antigravity = answer?.antigravityDiscovery;
+  const antigravityFiles = antigravity
+    ? Object.values(antigravity.surfaces).some((surface) => surface.transcripts > 0)
+    : false;
 
   return (
     <StepCard id="setup-step-sources" title={copy.title} scope={copy.scope}>
@@ -72,6 +77,26 @@ export function SourcesStep({
               />
             );
           })}
+          {antigravity && (
+            <AntigravityDiscoveryRow
+              discovery={antigravity}
+              action={
+                <Button
+                  label={copy.checkAgain}
+                  aria-label="Check again for Antigravity records"
+                  icon={<Icon name="refresh" />}
+                  size="sm"
+                  variant="secondary"
+                  aria-busy={looking || undefined}
+                  aria-disabled={looking || undefined}
+                  className={BUTTON}
+                  onClick={() => {
+                    if (!looking) onLookAgain();
+                  }}
+                />
+              }
+            />
+          )}
         </ul>
       )}
       {/* One live region for the whole look: "Looking for records…" turns into the summary, and that is what is announced. */}
@@ -83,7 +108,7 @@ export function SourcesStep({
         ) : found > 0 ? (
           <Notice tone="info">{copy.someFound(found, answered.length)}</Notice>
         ) : (
-          <Notice tone="warn">{copy.noneFound}</Notice>
+          <Notice tone="warn">{antigravityFiles ? copy.noneImportable : copy.noneFound}</Notice>
         )}
       </div>
     </StepCard>

@@ -112,6 +112,37 @@ test.describe('HQ', () => {
     await expect(sessions(page)).toHaveCount(0);
   });
 
+  for (const width of [1280, 390]) {
+    test(`shows a reported Antigravity agent and its recorded Neon model at ${width}px`, async ({
+      page,
+    }) => {
+      const world = await openHq(page, width, 'office');
+      const next = officeRoster(FIXED_NOW);
+      next.agents = [
+        {
+          ...agent(FIXED_NOW, {
+            id: 'neon',
+            provider: 'antigravity',
+            title: 'Review the release notes',
+            state: 'waiting',
+            waitReason: 'permission',
+          }),
+          model: 'gemini-4-neon',
+          thinking: 'high',
+        },
+      ];
+      world.hq!.set(next);
+      const card = sessionCards(page).first();
+      await expect(card).toContainText('Review the release notes');
+      await expect(card).toContainText('Antigravity · Gemini 4 Neon (high)');
+      await expect(card).toContainText('Needs you: permission');
+      await expect(scene(page)).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+    });
+  }
+
   test('says when Paseo is not running, and still lists what the other feeds see', async ({
     page,
   }) => {

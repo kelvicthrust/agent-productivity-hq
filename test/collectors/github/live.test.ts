@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -8,12 +8,34 @@ import {
 } from '../../../src/server/collectors/github/live.ts';
 import { KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE } from '../../../src/server/collectors/github/ports.ts';
 import { abortableSleep } from '../../../src/server/lib/sleep.ts';
+import {
+  checkChildEnvironmentInShell,
+  excludedChildEnvironment,
+} from '../../fixtures/child-environment.ts';
 import { mintToken } from '../../fixtures/github/scripted-github.ts';
+import { tempDir } from '../../server/helpers.ts';
 
 // The live ports (collectors/github/live.ts) on stand-ins: the real Keychain, the real `gh` and the real network are E6, on the
 // owner's Mac. What can be proved here is what the wrappers ask for and what they refuse to pass on.
 
 describe('the gh runner', () => {
+  it('filters the inherited environment while keeping gh sign-in configuration', async () => {
+    const bin = tempDir();
+    const token = mintToken('gho');
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\n${checkChildEnvironmentInShell} && [ "$GH_CONFIG_DIR" = /fixture/gh ] || exit 1\nprintf '%s\\n' ${token}\n`,
+      { mode: 0o700 },
+    );
+    const env = { ...excludedChildEnvironment, PATH: bin, GH_CONFIG_DIR: '/fixture/gh' };
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    try {
+      expect(await createGhRunner()()).toBe(token);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('asks for `gh auth token --hostname github.com` as an argument array, and trims the answer', async () => {
     const token = mintToken('gho');
     const run = vi.fn(async () => `${token}\n`);

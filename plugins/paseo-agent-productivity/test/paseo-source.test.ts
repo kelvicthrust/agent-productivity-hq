@@ -34,6 +34,22 @@ test('passes the priority and attention filters and projects only the allowed wo
             },
             { agent: { id: 'empty', lastUserMessageAt: null, persistence: null } },
             { agent: { id: 'unknown' } },
+            {
+              agent: {
+                id: 'neon',
+                provider: 'antigravity',
+                model: 'gemini-4-neon',
+                thinkingOptionId: 'high',
+                effectiveThinkingOptionId: 'xhigh',
+                config: { prompt: 'private' },
+                runtimeInfo: {
+                  provider: 'antigravity',
+                  model: 'gemini-4-neon-xhigh',
+                  sessionId:
+                    'plugin:{"version":1,"data":{"sessionId":"5dfbf742-d5bd-4510-a293-1bfa6b49e2e7","prompt":"private"}}',
+                },
+              },
+            },
           ],
           pageInfo,
         };
@@ -56,6 +72,22 @@ test('passes the priority and attention filters and projects only the allowed wo
       },
       { agent: { id: 'empty', lastUserMessageAt: null, persistence: null, labels: {} } },
       { agent: { id: 'unknown', labels: {} } },
+      {
+        agent: {
+          id: 'neon',
+          provider: 'antigravity',
+          model: 'gemini-4-neon',
+          thinkingOptionId: 'high',
+          effectiveThinkingOptionId: 'xhigh',
+          runtimeInfo: {
+            provider: 'antigravity',
+            model: 'gemini-4-neon-xhigh',
+            sessionId:
+              'plugin:{"version":1,"data":{"sessionId":"5dfbf742-d5bd-4510-a293-1bfa6b49e2e7"}}',
+          },
+          labels: {},
+        },
+      },
     ],
     pageInfo,
   });

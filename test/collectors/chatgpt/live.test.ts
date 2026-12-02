@@ -1,6 +1,6 @@
 import { chmodSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createChatgptAdapter } from '../../../src/server/collectors/chatgpt/collector.ts';
 import { createLiveLauncher } from '../../../src/server/collectors/chatgpt/live.ts';
 import { openSession } from '../../../src/server/collectors/chatgpt/rpc.ts';
@@ -9,6 +9,10 @@ import {
   readAccountSnapshot,
   readDailyTokenSpan,
 } from '../../../src/server/db/queries/accounts.ts';
+import {
+  childEnvironmentProbe,
+  excludedChildEnvironment,
+} from '../../fixtures/child-environment.ts';
 import { tempDir } from '../../server/helpers.ts';
 import { SENTINEL, codexSession, everything, nameOf, world } from './helpers.ts';
 
@@ -34,6 +38,34 @@ function withLive(scenario: string, options: { callTimeoutMs?: number } = {}) {
 }
 
 describe('the live launcher over a real child process', () => {
+  it.each(['inherited', 'supplied'] as const)(
+    'filters the %s environment before starting the child',
+    async (source) => {
+      const env = { ...excludedChildEnvironment, CODEX_HOME: '/fixture/codex' };
+      if (source === 'inherited') {
+        for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+      }
+      try {
+        const child = await createLiveLauncher({
+          program: process.execPath,
+          args: ['-e', childEnvironmentProbe],
+          ...(source === 'supplied' ? { env } : {}),
+        })();
+        if (!child) throw new Error('Fixture child did not start');
+        try {
+          expect(await child.nextLine(5000)).toEqual({
+            kind: 'line',
+            line: JSON.stringify({ excluded: [], codexHome: '/fixture/codex' }),
+          });
+        } finally {
+          child.kill();
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('reads a whole account through real pipes and stores what the scripted read stores', async () => {
     const { w, refresh } = withLive('chatgpt-with-threads');
     const id = codexSession(w.db, 'codex-thread-aaa');

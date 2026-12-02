@@ -1,8 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { findSecrets } from '../../scripts/experiments/lib/secrets.ts';
+import {
+  checkChildEnvironmentInShell,
+  excludedChildEnvironment,
+} from '../fixtures/child-environment.ts';
 import { tempDir } from '../server/helpers.ts';
 
 // `node scripts/reconcile-usage.ts` as the owner runs it, as a child process: its exit codes and what it prints. The home is a temp
@@ -54,6 +58,31 @@ describe('node scripts/reconcile-usage.ts', () => {
     expect(err).toBe('');
     expect(code).toBe(0);
     expect(out.match(/RESULT: 0-token difference on all 3 compared sessions\./g)).toHaveLength(2);
+  });
+
+  it('filters the inherited environment before starting the offline oracle', () => {
+    const binary = join(tempDir(), 'ccusage');
+    const oracle = JSON.stringify(join(FIXTURES, 'claude/oracle.json'));
+    writeFileSync(
+      binary,
+      `#!/bin/sh\n${checkChildEnvironmentInShell} && [ "$CCUSAGE_TEST_ENV" = kept ] || exit 1\n/bin/cat ${oracle}\n`,
+      { mode: 0o700 },
+    );
+    const result = run(
+      [
+        '--home',
+        home(),
+        '--ccusage',
+        binary,
+        '--codex-oracle',
+        join(FIXTURES, 'codex/oracle.json'),
+      ],
+      { ...excludedChildEnvironment, CCUSAGE_TEST_ENV: 'kept' },
+    );
+    expect(result.code).toBe(0);
+    expect(
+      result.out.match(/RESULT: 0-token difference on all 3 compared sessions\./g),
+    ).toHaveLength(2);
   });
 
   it('exits 1 when a session is one token off, and names the category', () => {

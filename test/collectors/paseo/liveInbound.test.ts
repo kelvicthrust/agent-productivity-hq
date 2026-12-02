@@ -207,12 +207,19 @@ describe('allowlistTransport', () => {
     expect(seen).toEqual([]);
   });
 
-  it('does not count a request that is not a listing as one an answer is waited for', () => {
-    const { seen, inbound, ask } = fakeTransport();
+  it('blocks delegated operations and listings that request a subscription', () => {
+    const { wrapped, seen, sent, inbound, ask } = fakeTransport();
     ask('r1', 'fetch_agent_request');
+    wrapped.send(
+      JSON.stringify(
+        session({ type: 'fetch_agents_request', requestId: 'r2', subscribe: { id: 's' } }),
+      ),
+    );
     inbound(answer('r1'));
     inbound(failure('r1'));
+    inbound(answer('r2'));
     expect(seen).toEqual([]);
+    expect(sent).toEqual([]);
   });
 
   it('passes what HQ sends through untouched and keeps the transport members live', () => {

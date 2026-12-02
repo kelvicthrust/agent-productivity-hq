@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  agentMeta,
   buildSessions,
   groupSessions,
   layoutScene,
@@ -30,6 +31,15 @@ function agent(id: string, changes: Partial<RosterAgent> = {}): RosterAgent {
     ...changes,
   };
 }
+
+test('the generated native roster labels Antigravity and a recorded Neon selection', () => {
+  const neon = agent('neon', {
+    provider: 'antigravity',
+    model: 'gemini-4-neon',
+    thinking: 'high',
+  });
+  assert.equal(agentMeta(neon), 'Antigravity · Gemini 4 Neon (high) · owner/hq');
+});
 
 test('the native scene retains room slots when the sessions reorder and a helper stays with its parent', () => {
   const lead = agent('a');

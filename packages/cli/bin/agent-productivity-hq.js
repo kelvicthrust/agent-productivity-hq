@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { childEnvironment } from '../runtime/app/src/server/lib/child-environment.js';
 import { loadConfig } from '../runtime/app/src/server/lib/config.js';
 import { contactControl, readControl } from './local-control.js';
 import { existingDashboard } from './reuse.js';
@@ -83,11 +84,11 @@ async function installedService() {
 }
 
 async function launch(service, config) {
-  const env = {
+  const env = childEnvironment({
     ...process.env,
     AGENT_PRODUCTIVITY_DATA_DIR: config.dataDir,
     AGENT_PRODUCTIVITY_PORT: String(config.port),
-  };
+  });
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
   const child = fork(service, [], {
@@ -159,7 +160,7 @@ try {
     const url = await openOrStart(config);
     console.log(url);
     if (args[0] !== '--no-open') {
-      await exec('/usr/bin/open', [url], { timeout: 3000 }).catch(() =>
+      await exec('/usr/bin/open', [url], { env: childEnvironment(), timeout: 3000 }).catch(() =>
         console.error('Could not open the browser automatically. Open the URL above.'),
       );
     }

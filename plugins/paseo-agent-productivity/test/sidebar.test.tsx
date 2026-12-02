@@ -14,7 +14,6 @@ import contribute from '../index.client.tsx';
 
 const {
   mockUseSettings,
-  mockUseHandoffSettings,
   launch,
   handoff,
   installRuntime,
@@ -28,7 +27,6 @@ const {
   copyText,
 } = vi.hoisted(() => ({
   mockUseSettings: vi.fn(),
-  mockUseHandoffSettings: vi.fn(),
   launch: vi.fn(),
   handoff: vi.fn(),
   installRuntime: vi.fn(),
@@ -44,7 +42,7 @@ const {
 vi.mock('@getpaseo/plugin/client', () => ({
   useSettings: (definition: { id: string }) => {
     if (definition.id === 'display') return { status: 'ready', values: { darkMode: false } };
-    return definition.id === 'handoffs' ? mockUseHandoffSettings() : mockUseSettings();
+    return mockUseSettings();
   },
   useRpc: ({ name }: { name: string }) => {
     switch (name) {
@@ -367,7 +365,7 @@ it('clears only the explicit handoff on the selected host and workspace', async 
   expect(removeCommand).toHaveBeenCalledOnce();
 });
 
-it('gives recorded PDLC input priority and shows a suggestion only with consent', async () => {
+it('shows a recorded PDLC request only for its workspace', async () => {
   const addWorkspaceRowBadgeItem = vi.fn<PluginClientContext['addWorkspaceRowBadgeItem']>(
     () => () => {},
   );
@@ -392,14 +390,7 @@ it('gives recorded PDLC input priority and shows a suggestion only with consent'
   rerender(row(workspaceId));
   expect(screen.queryByText('Review suggested')).toBeNull();
 
-  mockUseHandoffSettings.mockReturnValue({ status: 'ready', values: { suggestFromReplies: true } });
-  rerender(row(workspaceId));
-  expect((await screen.findByText('Review suggested')).getAttribute('data-tone')).toBe('info');
-  useWorkspace.mockImplementation((_, select) =>
-    select({ status: 'running', metadata: { 'agent-productivity.dismissed-review': 'turn' } }),
-  );
-  rerender(row(workspaceId));
-  expect(screen.queryByText('Review suggested')).toBeNull();
+  expect(screen.queryByText('Action needed')).toBeNull();
 });
 
 type BrowserTarget = Parameters<
@@ -511,10 +502,6 @@ function openDashboard() {
 
 beforeEach(() => {
   handoffs.mockReset().mockResolvedValue({ pending: [], suggestions: [] });
-  mockUseHandoffSettings.mockReset().mockReturnValue({
-    status: 'ready',
-    values: { suggestFromReplies: false },
-  });
   copyText.mockReset().mockResolvedValue(undefined);
   native.mockReset().mockImplementation(async ({ operation }) => {
     if (operation === 'bootstrap') return ok({ setupComplete: true });
@@ -992,17 +979,29 @@ it('discovers sources, connects both providers, tracks and removes a repo, then 
   const githubPoll = Promise.withResolvers<ReturnType<typeof ok>>();
   const chatgptPoll = Promise.withResolvers<ReturnType<typeof ok>>();
   let setupComplete = false;
+  let transcriptCount = 0;
+  const antigravityDiscovery = () => ({
+    cliOnPath: true,
+    checkedAt: '2026-12-01T00:00:00.000Z',
+    surfaces: {
+      cli: { transcripts: transcriptCount, incomplete: false },
+      app: { transcripts: 0, incomplete: false },
+      ide: { transcripts: 0, incomplete: true },
+    },
+  });
   native.mockImplementation(async ({ operation, parameters }) => {
     switch (operation) {
       case 'bootstrap':
         return ok({ setupComplete });
       case 'discover':
+        transcriptCount += 1;
         return ok({
           sources: [{ id: 'codex', name: 'Codex', status: 'ok', location: '~/.codex/sessions' }],
           accounts: [github, chatgpt],
+          antigravityDiscovery: antigravityDiscovery(),
         });
       case 'sources':
-        return ok({ accounts: [github, chatgpt] });
+        return ok({ accounts: [github, chatgpt], antigravityDiscovery: antigravityDiscovery() });
       case 'githubApp':
         return ok({ ...github, status: 'notconnected', appClientIdSaved: true });
       case 'githubConnect':
@@ -1061,6 +1060,10 @@ it('discovers sources, connects both providers, tracks and removes a repo, then 
 
   fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
   await screen.findByText('~/.codex/sessions');
+  await screen.findByText('CLI · 1 transcript file');
+  expect(screen.getByText('Plan limits unavailable')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Check again for Antigravity records' }));
+  await screen.findByText('CLI · 2 transcript files');
   expect(screen.getByText('Local sources')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
   await screen.findByText(/Paseo already reports Codex weekly quota/);
@@ -1097,6 +1100,10 @@ it('discovers sources, connects both providers, tracks and removes a repo, then 
   );
   fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }));
   await screen.findByText('A quiet one. No agents are running right now.');
+  fireEvent.click(screen.getByRole('tab', { name: /^Sources & repos/ }));
+  await screen.findByText('CLI · 2 transcript files');
+  fireEvent.click(screen.getByRole('button', { name: 'Check again for Antigravity records' }));
+  await screen.findByText('CLI · 3 transcript files');
   expect(native).toHaveBeenCalledWith({
     operation: 'githubApp',
     parameters: { clientId: 'Iv.123' },

@@ -54,8 +54,7 @@ The Terminal command opens HQ in your browser. If needed, copy the address it pr
 
 In Paseo, a fresh installation opens Setup. After setup, **Agent HQ** opens the illustrated HQ.
 The Paseo sidebar shows **Needs your answer** for pending questions or approvals and
-**Action needed** for workflow handoffs, including PDLC owner requests. The optional
-**Review suggested** badge flags replies with a final **Your actions** section.
+**Action needed** for explicit workflow handoffs and recorded PDLC owner requests.
 These badges can appear while background work continues. [Workspace badge setup](docs/delivery/setup.md#show-workflow-handoffs-in-the-paseo-sidebar)
 
 In Paseo, choose **Open full dashboard** to open HQ in your browser using the host owner's
@@ -110,11 +109,12 @@ To refresh the current week automatically, turn on **Keep this week up to date**
 
 **Session links.** A session that names a pull request or commit supplies evidence. A session active in the same repository in the 48 hours before a merge may appear as a suggestion. You can confirm or correct the match and use **Undo** to reverse it.
 
-**Optional account reports.** In Paseo, HQ uses the selected Mac’s Paseo quota reports when available.
-If a weekly report is unavailable, HQ can offer **Check Codex directly** or **Check Claude Code directly**.
+**Optional account reports.** In Paseo, choose **Check Codex directly** or **Check Claude Code directly** to read weekly limits on the selected Mac using the provider’s existing sign-in.
 In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Claude plan limits**
 to use your existing Claude Code sign-in. After the first successful Claude check, **Refresh** and
 **Refresh all** also update those limits. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
+
+**Antigravity.** Setup and Sources check for Antigravity transcript files. HQ identifies Antigravity agents and their recorded models from the Paseo roster. Historical token totals and plan limits are unavailable. [Antigravity support](docs/product/antigravity-support.md)
 
 ### Node compatibility
 

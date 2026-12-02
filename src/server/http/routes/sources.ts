@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import type { AntigravityDiscovery } from '../../../shared/contracts/sources.ts';
 import type { GithubAccounts } from '../../collectors/github/ports.ts';
 import type { Db } from '../../db/open.ts';
 import { buildChatgptReport, type ChatgptAccounts } from '../../services/accounts.ts';
@@ -18,6 +19,7 @@ export function sourcesRoutes(deps: {
   github?: GithubAccounts | undefined;
   chatgpt?: ChatgptAccounts | undefined;
   claude?: ClaudeAccounts | undefined;
+  antigravityDiscovery?: (() => Promise<AntigravityDiscovery>) | undefined;
 }): Hono<HttpEnv> {
   const app = new Hono<HttpEnv>();
   app.get('/api/sources', async (c) => {
@@ -28,9 +30,11 @@ export function sourcesRoutes(deps: {
       ...(deps.claude ? [await deps.claude.status()] : []),
     ];
     const report = deps.chatgpt ? buildChatgptReport(deps.db) : null;
+    const antigravityDiscovery = await deps.antigravityDiscovery?.();
     return c.json({
       ...sources,
       ...(accounts.length ? { accounts } : {}),
+      ...(antigravityDiscovery && { antigravityDiscovery }),
       ...(report
         ? {
             chatgptCoverage: {

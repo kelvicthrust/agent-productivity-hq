@@ -18,6 +18,7 @@ function section(file: string, start: string, end?: string): string {
 
 const chart = 'src/client/components/AlignedChart';
 const output = {
+  'antigravity-session.ts': source('src/shared/domain/antigravity-session.ts'),
   '../client/native-nunito.generated.ts': `export const nunito = '${readFileSync(
     resolve(root, 'src/client/theme/fonts/nunito-latin-wght.woff2'),
   ).toString('base64')}';\n`,

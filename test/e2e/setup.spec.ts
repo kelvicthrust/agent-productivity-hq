@@ -9,11 +9,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import type { Hono } from 'hono';
 import type { HttpEnv } from '../../src/server/http/errors.ts';
-import { findOnPath } from '../../src/server/services/setup.ts';
+import { findOnPath } from '../../src/server/lib/findOnPath.ts';
 import { UNTRACKED_REPO } from '../fixtures/github/world.ts';
 import { gate } from '../fixtures/scripted-adapters/scripted.ts';
 import { FIXED_NOW } from '../fixtures/seed.ts';
@@ -194,7 +194,11 @@ test.describe('a first launch', () => {
     await expect(card(page, SOURCES_CARD)).toContainText(
       '3 of 3 sources found. History starts where each source’s records start.',
     );
-    await expect(card(page, SOURCES_CARD).getByRole('button')).toHaveCount(0);
+    const antigravity = sourceRow(page, 'Antigravity');
+    await expect(antigravity.getByText('Discovery only')).toBeVisible();
+    await expect(antigravity.getByText('History and token totals unavailable')).toBeVisible();
+    await expect(antigravity.getByText('Plan limits unavailable')).toBeVisible();
+    await expect(antigravity.getByText('CLI · 0 transcript files')).toBeVisible();
     expect(await fields(page)).toEqual([]);
 
     // Discovery only looked (G10_1): it wrote each source's word and place and nothing else. No attempt, no usage, no session, and the
@@ -214,6 +218,15 @@ test.describe('a first launch', () => {
       ['codex', 'ok', null],
       ['paseo', 'ok', null],
     ]);
+    const transcript = join(
+      machine.home.home,
+      '.gemini/antigravity-cli/brain/example/.system_generated/logs/transcript.jsonl',
+    );
+    mkdirSync(dirname(transcript), { recursive: true });
+    writeFileSync(transcript, 'this is a synthetic transcript');
+    await antigravity.getByRole('button', { name: 'Check again for Antigravity records' }).click();
+    await expect(antigravity.getByText('CLI · 1 transcript file', { exact: true })).toBeVisible();
+    expect(count(world, 'session')).toBe(0);
   });
 
   test('finds them at the provider’s own override variable too, as P-39 asks, and still asks for nothing', async ({
@@ -371,7 +384,7 @@ test.describe('when there is nothing to find', () => {
       'No local agent records found on this machine. You can still connect accounts for account-reported usage and track repos for merged PRs.',
     );
     await expect(card(page, SOURCES_CARD).getByRole('button', { name: 'Check again' })).toHaveCount(
-      3,
+      4,
     );
     // The crew looks around instead of waking: nothing to wake.
     expect(machine.calls.paseoLists).toBe(0);
@@ -417,7 +430,8 @@ test.describe('when there is nothing to find', () => {
     await mountSetup(page, world, { paseo: 'absent' });
     await openFirstLaunch(page);
     await lookDone(page);
-    await expect(card(page, SOURCES_CARD).getByRole('listitem')).toHaveCount(2);
+    await expect(card(page, SOURCES_CARD).getByRole('listitem')).toHaveCount(3);
+    await expect(sourceRow(page, 'Antigravity').getByText('Discovery only')).toBeVisible();
     await expect(sourceRow(page, 'Paseo')).toHaveCount(0);
     await expect(card(page, SOURCES_CARD)).toContainText('2 of 2 sources found.');
   });

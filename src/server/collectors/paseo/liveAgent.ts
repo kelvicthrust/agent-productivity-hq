@@ -1,4 +1,6 @@
 import { liveTime } from '../../lib/liveTime.ts';
+import type { HqProvider } from '../../../shared/contracts/hq.ts';
+import { antigravityConversationId } from '../../../shared/domain/antigravity-session.ts';
 import {
   MAX_LIVE_ID_CHARS,
   MAX_LIVE_PATH_CHARS,
@@ -6,6 +8,7 @@ import {
   clipped,
   fits,
 } from '../../lib/liveText.ts';
+import { normaliseProvider } from './agents.ts';
 
 // What the live feed keeps of one Paseo agent (data-and-sources › Live roster (HQ)). `readLiveAgent` builds the record field by
 // field from the daemon's snapshot, so a field this file does not name is never copied, stored, logged or returned: not `lastError`,
@@ -16,6 +19,8 @@ export interface LiveAgent {
   id: string;
   /** The provider as Paseo names it (`codex`, `claude`, ...); `normaliseProvider` maps it. */
   provider: string;
+  model?: string | undefined;
+  thinking?: string | undefined;
   cwd: string | null;
   title: string | null;
   /** The project's workspace name, when Paseo gave one. */
@@ -61,6 +66,13 @@ function text(value: unknown): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
+export function liveProvider(provider: string): HqProvider {
+  return provider === 'antigravity' ? provider : normaliseProvider(provider);
+}
+
+const MODEL_ID = /^[a-z0-9][a-z0-9._/-]{0,79}$/i;
+const THINKING_OPTIONS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
+
 /** Epoch ms from an ISO time; null when absent, unreadable, or outside the window HQ keeps (`liveTime`: a time `Date` cannot hold would make the response fail). */
 function time(value: unknown, now: number): number | null {
   if (typeof value !== 'string' || value === '') return null;
@@ -80,7 +92,26 @@ export function readLiveAgent(entry: unknown, now: number): LiveAgent | null {
   const permissions = Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions : [];
   const first = permissions.length > 0 ? record(permissions[0]) : null;
   const createdAt = time(agent.createdAt, now);
-  const runtimeSessionId = record(agent.runtimeInfo)?.sessionId;
+  const runtime = record(agent.runtimeInfo);
+  const runtimeSessionId = runtime?.sessionId;
+  const sessionId = fits(text(runtimeSessionId), MAX_LIVE_ID_CHARS);
+  const provider = clipped(text(agent.provider), MAX_LIVE_TITLE_CHARS) ?? '';
+  const antigravity = provider === 'antigravity';
+  const runtimeMatches = runtime?.provider === undefined || runtime.provider === provider;
+  const model = antigravity
+    ? (text(runtimeMatches ? runtime?.model : null) ?? text(agent.model))
+    : null;
+  const effectiveThinking =
+    runtime?.thinkingOptionId === undefined
+      ? agent.effectiveThinkingOptionId
+      : runtime.thinkingOptionId;
+  const thinking = antigravity
+    ? text(
+        runtimeMatches && effectiveThinking !== undefined
+          ? effectiveThinking
+          : agent.thinkingOptionId,
+      )
+    : null;
   const turn = record(agent.activeTurn);
   const backgroundCount = record(agent.backgroundWork)?.count;
   const status = clipped(text(agent.status), MAX_LIVE_TITLE_CHARS);
@@ -100,12 +131,18 @@ export function readLiveAgent(entry: unknown, now: number): LiveAgent | null {
     (agent.providerUnavailable === undefined || agent.providerUnavailable === false);
   return {
     id,
-    provider: clipped(text(agent.provider), MAX_LIVE_TITLE_CHARS) ?? '',
+    provider,
+    ...(model !== null && MODEL_ID.test(model) && { model }),
+    ...(thinking !== null && THINKING_OPTIONS.has(thinking) && { thinking }),
     cwd: fits(text(agent.cwd), MAX_LIVE_PATH_CHARS),
     title: clipped(text(agent.title), MAX_LIVE_TITLE_CHARS),
     workspaceName: clipped(text(record(holder?.project)?.workspaceName), MAX_LIVE_TITLE_CHARS),
     parentAgentId: fits(text(labels?.[PARENT_LABEL]), MAX_LIVE_ID_CHARS),
-    sessionId: fits(text(runtimeSessionId), MAX_LIVE_ID_CHARS),
+    sessionId: antigravity
+      ? runtimeMatches
+        ? antigravityConversationId(sessionId)
+        : null
+      : sessionId,
     status: status ?? 'idle',
     reportsEmptyThread,
     hasActiveTurn: turn !== null,

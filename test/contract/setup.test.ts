@@ -41,9 +41,9 @@ describe('the setup routes in the code', () => {
     expect(complete.responses['202']).toBe(RefreshRun);
   });
 
-  it('give discovery a response that holds exactly sources and accounts (where a source was found is shown, never asked)', () => {
+  it('defines passive Antigravity discovery alongside sources and accounts', () => {
     const shape = Object.keys(SetupDiscoverResponse.shape).sort();
-    expect(shape).toEqual(['accounts', 'sources']);
+    expect(shape).toEqual(['accounts', 'antigravityDiscovery', 'sources']);
   });
 });
 

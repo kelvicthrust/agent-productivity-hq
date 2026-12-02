@@ -49,6 +49,8 @@ export const SETUP_COPY = {
       `${found} of ${of} sources found. History starts where each source’s records start. You can check source availability later in Sources & repos.`,
     noneFound:
       'No local agent records found on this machine. You can still connect accounts for account-reported usage and track repos for merged PRs.',
+    noneImportable:
+      'No local records available to import. You can still connect accounts for account-reported usage and track repos for merged PRs.',
     failed: 'Couldn’t look at this machine. Check again, or skip this step.',
     checkFailed: (name: string) =>
       `Agent Productivity HQ couldn’t check ${name}. Check again, or continue.`,

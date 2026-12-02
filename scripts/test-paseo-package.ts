@@ -3,6 +3,8 @@ import {
   PASEO_BROWSER_SESSION_HEADER,
   PASEO_HANDOFF_PATH,
 } from '../src/shared/contracts/browser-handoff.ts';
+import { PaseoQuotaResponse } from '../src/shared/contracts/paseo-quota.ts';
+import { SourcesResponse } from '../src/shared/contracts/sources.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -253,6 +255,7 @@ async function checkPackagedService(plugin: string, scratch: string) {
       const [answer] = await result;
       assert.equal(answer.id, id);
       return answer as {
+        type: string;
         ok?: boolean;
         port?: number;
         ticket?: string;
@@ -264,40 +267,24 @@ async function checkPackagedService(plugin: string, scratch: string) {
     assert.equal(fresh.result?.ok, true);
     assert.equal(fresh.result?.data.setupComplete, false);
     assert.equal(fresh.result?.data.version, version);
-    const quotaId = ++nextId;
-    const hostRequest = once(child, 'message', { signal: deadline.signal });
-    child.send({ type: 'native', id: quotaId, request: { operation: 'usage' } });
-    const [read] = await hostRequest;
-    assert.equal(read.type, 'paseo-read');
-    assert.deepEqual(read.request, { kind: 'usage' });
-    const quotaReply = once(child, 'message', { signal: deadline.signal });
-    child.send({
-      type: 'paseo-read-result',
-      id: read.id,
-      ok: true,
-      value: {
-        fetchedAt: new Date().toISOString(),
-        providers: [
-          {
-            providerId: 'codex',
-            status: 'available',
-            windows: [
-              {
-                id: 'weekly',
-                label: 'Weekly',
-                usedPct: 36,
-                resetsAt: new Date(Date.now() + 86_400_000).toISOString(),
-              },
-            ],
-          },
-        ],
-      },
-    });
-    const [quota] = await quotaReply;
-    assert.equal(quota.id, quotaId);
-    assert.equal(quota.result.ok, true);
-    assert.equal(quota.result.data.providers[0].source, 'paseo');
-    assert.equal(quota.result.data.providers[0].usedPercent, 36);
+    const quota = await call({ type: 'native', request: { operation: 'usage' } });
+    assert.equal(quota.type, 'native-result', 'Quota must not send a request to the host');
+    assert.equal(quota.result?.ok, true);
+    const { providers } = PaseoQuotaResponse.parse(quota.result?.data);
+    assert.deepEqual(
+      providers.map(({ provider, source, usedPercent }) => [provider, source, usedPercent]),
+      [
+        ['codex', null, null],
+        ['claude', null, null],
+      ],
+    );
+    const sources = await call({ type: 'native', request: { operation: 'sources' } });
+    assert.equal(sources.type, 'native-result');
+    assert.equal(sources.result?.ok, true);
+    assert.equal(
+      SourcesResponse.parse(sources.result?.data).antigravityDiscovery?.cliOnPath,
+      false,
+    );
     assert.equal((await call({ type: 'issue-browser-ticket' })).ok, false);
     const share = await call({ type: 'attach-remote', ownerLogin, remoteHost });
     assert.equal(share.ok, true);

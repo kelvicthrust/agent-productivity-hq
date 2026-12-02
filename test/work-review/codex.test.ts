@@ -18,6 +18,7 @@ import {
   type RunCodexProcess,
 } from '../../src/server/integrations/workReviewCodex/metadata.ts';
 import { runCodexProcess } from '../../src/server/integrations/workReviewCodex/process.ts';
+import { childEnvironmentProbe, excludedChildEnvironment } from '../fixtures/child-environment.ts';
 
 const signal = () => new AbortController().signal;
 const roots: string[] = [];
@@ -354,6 +355,16 @@ describe('bounded Codex process', () => {
     signal: signal(),
     timeoutMs: 2_000,
   };
+
+  it('filters the final caller-supplied environment at the process boundary', async () => {
+    const report = await runCodexProcess({
+      ...launch,
+      env: { ...excludedChildEnvironment, CODEX_HOME: '/fixture/codex' },
+      args: ['-e', childEnvironmentProbe],
+    });
+    expect(report.code).toBe(0);
+    expect(JSON.parse(report.stdout)).toEqual({ excluded: [], codexHome: '/fixture/codex' });
+  });
 
   it('caps combined process output and kills a timed-out process before resolving', async () => {
     await expect(

@@ -65,6 +65,4 @@ export type NativeFailure = z.infer<typeof failure>;
 export type NativeResult = z.infer<typeof result>;
 export type JsonValue = z.infer<ReturnType<typeof z.json>>;
 export type NativeRuntimeInstallStatus = z.infer<typeof nativeRuntimeInstall.output>;
-export type PaseoRead = (
-  request: { kind: 'agents'; options: JsonValue } | { kind: 'usage' },
-) => Promise<JsonValue>;
+export type PaseoRead = (request: { kind: 'agents'; options: JsonValue }) => Promise<JsonValue>;

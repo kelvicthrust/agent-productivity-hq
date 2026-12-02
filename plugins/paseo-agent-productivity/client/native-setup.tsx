@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { View } from 'react-native';
-import type { AccountStatus, NativeQuota, SourceStatus } from './native-types.ts';
+import type { AccountStatus, NativeQuota, SourceReport, SourceStatus } from './native-types.ts';
 import { NativeAccount } from './native-accounts.tsx';
+import { NativeAntigravityDiscovery } from './native-antigravity-discovery.tsx';
 import {
   requestMessage,
   useNativeAction,
@@ -40,6 +41,7 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
   const { compact } = useDashboardLayout();
   const [step, setStep] = useState<Step>(0);
   const [sources, setSources] = useState<SourceStatus[]>();
+  const [antigravity, setAntigravity] = useState<SourceReport['antigravityDiscovery']>();
   const [accounts, setAccounts] = useState<AccountStatus[]>();
   const [discoveredAccounts, setDiscoveredAccounts] = useState<AccountStatus[]>();
   const [discoveryProblem, setDiscoveryProblem] = useState<string>();
@@ -59,6 +61,7 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
           const result = await request('discover');
           if (signal.aborted) return;
           setSources(result.sources ?? []);
+          setAntigravity(result.antigravityDiscovery);
           setDiscoveredAccounts(result.accounts);
         } catch (error) {
           if (!signal.aborted) setDiscoveryProblem(requestMessage(error));
@@ -132,6 +135,9 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
 
   const found =
     sources?.filter((source) => source.status === 'ok' || source.status === 'partial').length ?? 0;
+  const antigravityFiles = antigravity
+    ? Object.values(antigravity.surfaces).some((surface) => surface.transcripts > 0)
+    : false;
   const sourcesToShow = Object.entries(sourceNames).filter(
     ([id]) => sources === undefined || sources.some((source) => source.id === id),
   );
@@ -268,6 +274,20 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
                 </NativeRow>
               );
             })}
+          {antigravity ? (
+            <NativeAntigravityDiscovery
+              discovery={antigravity}
+              action={
+                <NativeButton
+                  label="Check again"
+                  accessibilityLabel="Check again for Antigravity records"
+                  icon="RefreshCw"
+                  disabled={checking}
+                  onPress={rediscover}
+                />
+              }
+            />
+          ) : null}
           <NativeProblem message={discoveryProblem} />
           {checking ? (
             <NativeText announce tone="foregroundMuted" size={12}>
@@ -295,7 +315,9 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
                 <NativeText announce size={12} style={{ flex: 1 }}>
                   {found > 0
                     ? `Found local records for ${found} of ${sources.length} sources.`
-                    : 'No local agent records found on this machine. You can still connect accounts for account-reported usage and track repos for merged PRs.'}
+                    : antigravityFiles
+                      ? 'No local records available to import. You can still connect accounts for account-reported usage and track repos for merged PRs.'
+                      : 'No local agent records found on this machine. You can still connect accounts for account-reported usage and track repos for merged PRs.'}
                 </NativeText>
               </View>
             )

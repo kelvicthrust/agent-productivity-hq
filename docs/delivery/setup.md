@@ -110,9 +110,9 @@ HQ data and manage reports, PR links, and source connections through Paseo RPC. 
 Code hook integration is available, the managed loopback listener accepts only hook events
 authenticated by the hook's token.
 
-Weekly limits come from the selected host's Paseo usage reports. When a provider has no usable
-weekly report, **Check provider directly** makes an explicit check using the provider's existing
-sign-in on the Mac. Quota percentages and recorded local token counts describe different things.
+**Check Codex directly** and **Check Claude Code directly** read weekly limits using the provider's
+existing sign-in on the selected Mac. The result stays available in the managed session. Antigravity
+plan limits are unavailable. Quota percentages and recorded local token counts describe different things.
 
 Choose **Open full dashboard** to open HQ in your default browser with the same report and
 management actions as in Paseo. In Paseo web, choose **Open in browser** once it is ready.
@@ -147,18 +147,9 @@ Paseo's Command Center. Paseo stores the flag in the workspace and Agent HQ read
 it from Paseo's workspace updates. A native pending prompt takes priority if both
 signals are present. Paseo 0.18.2 supports workflow flags in sidebar badges.
 
-To catch handoffs in plain chat replies, open **Agent HQ → Launcher settings →
-Workspace badges** in Paseo and turn on **Suggest review from chat replies**.
-**Review suggested** appears when the latest completed reply in a workspace
-contains a final **Your actions** list or table with an action. This is a
-suggestion to review the chat. A later prompt or a newer reply without a
-handoff clears the suggestion. **Dismiss review suggestion** in the workspace's
-Command Center dismisses the current set of suggestions.
-
-The fallback is off by default. When enabled, the host reads the tail of
-eligible chats in memory and shares only the badge state with Paseo. The
-workspace stores an opaque identifier for a dismissed suggestion. The sidebar's
-**Show → Needs your answer** controls all Agent HQ workspace badges.
+The sidebar's **Show → Needs your answer** controls all Agent HQ workspace
+badges. Workflow handoffs require an explicit flag or a recorded PDLC owner
+request.
 
 ### Install from the release archive
 

@@ -30,7 +30,13 @@ import { PaseoQuotaResponse } from './paseo-quota.ts';
 import { EvidenceItem, PullRequest } from './prs.ts';
 import { Repo } from './repos.ts';
 import { Bucket } from './series.ts';
-import { AccountStatus, RefreshRun, SourceStatus } from './sources.ts';
+import {
+  AccountStatus,
+  AntigravityDiscovery,
+  AntigravityTranscriptLocation,
+  RefreshRun,
+  SourceStatus,
+} from './sources.ts';
 import { ModelShare, ProviderKpi, Session } from './usage.ts';
 
 /**
@@ -53,6 +59,8 @@ export const COMPONENTS = {
   TokenCount,
   Bucket,
   SourceStatus,
+  AntigravityDiscovery,
+  AntigravityTranscriptLocation,
   AccountStatus,
   AccountReport,
   Session,

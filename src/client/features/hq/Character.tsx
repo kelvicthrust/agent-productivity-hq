@@ -18,10 +18,8 @@ import {
 } from './art';
 import type { Pose } from './scene';
 
-// The critters: a round orange fox curled into a bun for Claude Code, a boxy teal owl with a yellow-tipped tuft for Codex, and a
-// neutral dashed-outline blob for any other agent. Drawn with the feet at (0, 0), a little under 50 units tall. The shape carries the
-// provider, so colour never does alone. The small owl is the mockup's owl with the busy parts left off (no belly chevrons, no beak,
-// thin eye rings), because at the size of a room they crowd a 40-unit body.
+// HQ's characters stand with their feet at (0, 0), a little under 50 units tall. The fox, owl, rabbit, and dashed blob
+// carry the same silhouettes as their compact buddies.
 
 type Eyes = 'open' | 'closed' | 'crossed';
 
@@ -104,6 +102,52 @@ function Owl({ pose }: { pose: Pose }) {
   );
 }
 
+/** The rabbit in the HQ scene, with its paws on the same baseline as the fox and owl. */
+function Rabbit({ pose }: { pose: Pose }) {
+  const eyes = eyesOf(pose);
+  const face = [
+    [-6, -20],
+    [6, -20],
+  ] as const;
+  return (
+    <>
+      <path
+        className="fill-selection-surface stroke-action"
+        strokeWidth="2.2"
+        d="M12 -15 C17 -21 24 -15 19 -9 C18 -7 14 -6 11 -8Z"
+      />
+      <path
+        className="fill-selection-surface stroke-action"
+        strokeWidth="2.5"
+        strokeLinejoin="round"
+        d="M-11 -27 C-15 -34 -20 -49 -14 -51 C-9 -53 -5 -44 -3 -34 C-1 -35 1 -35 3 -34 C5 -43 9 -53 14 -51 C20 -49 15 -34 11 -27 C17 -24 19 -19 17 -14 C16 -11 14 -9 12 -8 C16 -6 16 -1 11 -1 C7 -1 4 -2 2 -2 H-2 C-4 -2 -7 -1 -11 -1 C-16 -1 -16 -6 -12 -8 C-14 -9 -16 -11 -17 -14 C-19 -19 -17 -24 -11 -27Z"
+      />
+      <path
+        className="fill-none stroke-action"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        d="M-9 -30 C-13 -36 -14 -42 -14 -45M9 -30 C13 -36 14 -42 14 -45"
+      />
+      <ellipse className="fill-white stroke-none" cx="0" cy="-11.5" rx="8.5" ry="6.1" />
+      <ellipse className="fill-critter-ink stroke-none" cx="0" cy="-13.8" rx="1.8" ry="1.5" />
+      {eyes === 'open' &&
+        face.map(([x, y]) => (
+          <circle key={x} className="fill-ink stroke-none" cx={x} cy={y} r="2.1" />
+        ))}
+      {eyes === 'closed' && (
+        <g className="stroke-ink">
+          <Lids at={face} />
+        </g>
+      )}
+      {eyes === 'crossed' && (
+        <g className="stroke-ink">
+          <Crosses at={face} />
+        </g>
+      )}
+    </>
+  );
+}
+
 /** Any other agent: a neutral blob with a dashed outline, like the unknown buddy. */
 function Blob({ pose }: { pose: Pose }) {
   const eyes = eyesOf(pose);
@@ -133,9 +177,19 @@ function Blob({ pose }: { pose: Pose }) {
 }
 
 /** How tall each figure is at scale 1, for placing what hangs above it (the arrows and the bubble). */
-export const FIGURE_HEIGHT: Record<HqProvider, number> = { claude: 50, codex: 53, other: 44 };
+export const FIGURE_HEIGHT: Record<HqProvider, number> = {
+  claude: 50,
+  codex: 53,
+  antigravity: 52,
+  other: 44,
+};
 /** The scale each is drawn at, so a fox and an owl read as the same size of creature. */
-export const FIGURE_SCALE: Record<HqProvider, number> = { claude: 0.95, codex: 1.1, other: 1.05 };
+export const FIGURE_SCALE: Record<HqProvider, number> = {
+  claude: 0.95,
+  codex: 1.1,
+  antigravity: 1,
+  other: 1.05,
+};
 export const CAPTAIN_SCALE = 1.15;
 
 export function Character({
@@ -153,6 +207,8 @@ export function Character({
         <Fox pose={pose} />
       ) : provider === 'codex' ? (
         <Owl pose={pose} />
+      ) : provider === 'antigravity' ? (
+        <Rabbit pose={pose} />
       ) : (
         <Blob pose={pose} />
       )}
