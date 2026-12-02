@@ -1,6 +1,6 @@
 # Antigravity reporting parity
 
-**Revision 2 · Approved for implementation.** Kelvin approved this revision and its violet rabbit visual reference on December 1, 2026 (Pacific time). This plan expands M2 of the [Antigravity implementation plan](antigravity-plan.md) into screen-level acceptance criteria. It uses the passive integration in draft PR #53 at `474d7f1` as the baseline. M1's separate Paseo visual verification still applies. The mockups use synthetic data and illustrate presentation.
+**Revision 2 · Approved for implementation.** Kelvin approved this revision and its violet rabbit visual reference on December 1, 2026 (Pacific time). This plan expands M2 of the [Antigravity implementation plan](antigravity-plan.md) into screen-level acceptance criteria. [PR #53](https://github.com/kelvicthrust/agent-productivity-hq/pull/53) merged passive support and the rabbit at `f548f86`. The M1 real Paseo Desktop comparison remains open. The mockups use synthetic data and illustrate presentation.
 
 ## Product intent
 
@@ -57,6 +57,8 @@ The shared Desktop filter and phone filter sheet each add Antigravity to Provide
 3. Record a capability matrix with one evidence source and acceptance condition for activity, identity, each numeric category, workspace, parent relation and PR references. Limit any ACP `session/list` workspace cross-check to versions that advertise it and to an isolated synthetic history or a runtime already proven to honor the working-directory filter. Production import stays passive. A gate can pass independently for activity, normalized usage, and attribution. Review which fields enter the first reporting slice before implementing that slice. [ACP session list](https://agentclientprotocol.com/protocol/v1/session-list)
 
 On `agy` 1.5.21, simple load and resume preserved the existing transcript. ACP returned per-turn input, output and thinking, while saved rows carried matching input and output, separate cache reads, and no observed thinking or cache writes. The build did not advertise ACP fork support, and `session/list` returned extra results outside the requested working directory. An existing owner-supplied Paseo thread verified one exact conversation-to-workspace join and distinct step indexes within the transcript. Cache reads regularly exceeded saved input. General historical activity, normalized usage, and workspace attribution remain gated. [ACP probe](../research/gemini-antigravity.md#cli-acp-replay-and-counter-evidence) · [Paseo conversation evidence](../research/gemini-antigravity.md#existing-paseo-hosted-neon-conversation)
+
+The follow-up source qualification found stable indexing only within the observed file. Public contracts leave original invocation identity across forks and rewinds and saved counter accounting unresolved. Paseo timestamps still describe observed turns and messages, so the existing period metric continues to require a dated provider event. M2b can start with activity alone once a source establishes the original event identity and occurrence time. M2c requires that independently qualified event before attribution. [Historical reporting qualification](../research/gemini-antigravity.md#historical-reporting-qualification)
 
 ### M2b · Deliver local reporting in both surfaces
 
