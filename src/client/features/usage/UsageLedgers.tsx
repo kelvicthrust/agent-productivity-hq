@@ -6,6 +6,7 @@ import { Buddy } from '../../components/Buddy';
 import { ScopeLine } from '../../components/ScopeLine';
 import { TokenLedger } from '../../components/TokenLedger';
 import { COVERAGE_PHRASES, PERIOD_NOT_HAPPENED, PROVIDER_NAMES } from '../../lib/copy';
+import { cx } from '../../lib/cx';
 import type { Filters } from '../../lib/filters';
 import { count } from '../../lib/format';
 import { USAGE_COPY } from './copy';
@@ -105,7 +106,12 @@ export function UsageLedgers({
   const providers = providersInScope(filters.provider);
   const loading = categories === undefined;
   return (
-    <div className="grid grid-cols-1 gap-4 min-[1024px]:grid-cols-2">
+    <div
+      className={cx(
+        'grid grid-cols-1 gap-4',
+        filters.provider !== 'antigravity' && 'min-[1024px]:grid-cols-2',
+      )}
+    >
       {providers.includes('codex') && (
         <LedgerCard provider="codex" head={categories?.codex} loading={loading} filters={filters}>
           {(note) => <TokenLedger provider="codex" tokens={categories?.codex ?? {}} note={note} />}

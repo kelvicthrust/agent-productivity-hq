@@ -71,7 +71,15 @@ export function NativeSeriesChart({
       : -1;
 
   return (
-    <ReportCard title={title} scope={`PRs: ${deliveryScope(scope)} · Tokens: ${usageScope(scope)}`}>
+    <ReportCard
+      title={title}
+      scope={`PRs: ${deliveryScope(scope)} · Tokens: ${usageScope(scope)}`}
+      note={
+        data?.antigravity
+          ? 'Antigravity token totals unavailable. Open a period to see retained sessions.'
+          : undefined
+      }
+    >
       <View
         style={{
           flexDirection: 'row',
@@ -90,11 +98,6 @@ export function NativeSeriesChart({
           onChange={setMode}
         />
       </View>
-      {data?.antigravity && (
-        <NativeText tone="foregroundMuted" size={12}>
-          Antigravity token totals unavailable. Open a period to see retained sessions.
-        </NativeText>
-      )}
       {mode === 'table' ? (
         <SeriesTable
           buckets={data?.buckets ?? []}

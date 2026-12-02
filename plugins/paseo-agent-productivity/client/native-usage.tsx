@@ -657,12 +657,12 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
     (!data.antigravity || data.antigravity.coverage === 'none');
   const groups = useDashboardQuery('usageGroups', parameters, { enabled: !noRecords });
   const providers = providersInScope(provider);
-  const history = [...providers, ...(data?.antigravity ? ['antigravity' as const] : [])].flatMap(
-    (id) => {
-      const from = data?.[id]?.coveredFrom;
-      return from && start < from ? [`${providerNames[id]} from ${formatDay(from)}`] : [];
-    },
-  );
+  const ledgerProviders = data?.antigravity ? [...providers, 'antigravity' as const] : providers;
+  const splitLedgers = viewportWidth >= 1024 && width > 16 && ledgerProviders.length > 1;
+  const history = ledgerProviders.flatMap((id) => {
+    const from = data?.[id]?.coveredFrom;
+    return from && start < from ? [`${providerNames[id]} from ${formatDay(from)}`] : [];
+  });
   const rows = (groups.data?.groups ?? []).flatMap((group, index) =>
     group.key ? (
       <Group
@@ -728,13 +728,18 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
             />
           )}
           {data && (
-            <View style={{ flexDirection: viewportWidth >= 1024 ? 'row' : 'column', gap: 16 }}>
-              {providers.map((id) => (
-                <Ledger key={id} provider={id} categories={data} scope={scope} />
+            <View
+              style={{
+                flexDirection: splitLedgers ? 'row' : 'column',
+                flexWrap: splitLedgers ? 'wrap' : 'nowrap',
+                gap: 16,
+              }}
+            >
+              {ledgerProviders.map((id) => (
+                <View key={id} style={splitLedgers ? { width: (width - 16) / 2 } : undefined}>
+                  <Ledger provider={id} categories={data} scope={scope} />
+                </View>
               ))}
-              {data.antigravity && (
-                <Ledger provider="antigravity" categories={data} scope={scope} />
-              )}
             </View>
           )}
           <NativeCard title="Sessions by repository">

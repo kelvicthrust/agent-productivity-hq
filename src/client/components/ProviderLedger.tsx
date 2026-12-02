@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ActivityProvider } from '../../shared/contracts/common';
 import { PROVIDER_NAMES } from '../lib/copy';
+import { cx } from '../lib/cx';
 import { compact } from '../lib/format';
 import { Buddy } from './Buddy';
 
@@ -34,13 +35,18 @@ export function ProviderLedger({ entries }: { entries: readonly ProviderLedgerEn
       {entries.map(({ provider, value, unavailable, note, trend }) => (
         <div
           key={provider}
-          className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 @[200px]:block"
+          className={cx(
+            'min-w-0',
+            provider === 'antigravity'
+              ? '@[200px]:col-span-2'
+              : 'grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 @[200px]:block',
+          )}
         >
           <dt className="inline-flex items-center gap-1.5 text-caption text-ink-muted">
             <Buddy kind={provider} size={15} />
             {PROVIDER_NAMES[provider]}
           </dt>
-          <dd className="m-0 text-right @[200px]:text-left">
+          <dd className={cx('m-0', provider !== 'antigravity' && 'text-right @[200px]:text-left')}>
             {value === null ? (
               <span className="text-label text-ink-muted @[200px]:block @[200px]:py-1.5">
                 {unavailable}

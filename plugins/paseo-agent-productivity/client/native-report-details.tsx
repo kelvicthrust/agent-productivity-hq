@@ -305,11 +305,13 @@ export function useReportStyles() {
 export function ReportCard({
   title,
   scope,
+  note,
   accessory,
   children,
 }: {
   title: string;
   scope?: string;
+  note?: string | undefined;
   accessory?: ReactNode;
   children: ReactNode;
 }) {
@@ -335,6 +337,7 @@ export function ReportCard({
             {title}
           </NativeText>
           {scope && <Text style={reportCaption}>{scope}</Text>}
+          {note && <Text style={reportCaption}>{note}</Text>}
         </View>
         {accessory}
       </View>

@@ -108,7 +108,7 @@ export function ModelShares({ filters }: { filters: Filters }) {
           <ProviderShare key={provider} provider={provider} share={data[provider]} />
         ))}
         {data.antigravity && (
-          <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex min-w-0 flex-col gap-2 min-[1024px]:col-span-2">
             <h3 className="flex items-center gap-1.5 text-label font-semibold text-ink">
               <Buddy kind="antigravity" size={15} /> Antigravity
             </h3>
