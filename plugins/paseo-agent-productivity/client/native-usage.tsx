@@ -2,6 +2,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import type {
+  ActivityProvider,
   Provider,
   Session,
   UsageCategoriesResponse,
@@ -88,7 +89,7 @@ function Ledger({
   categories,
   scope,
 }: {
-  provider: Provider;
+  provider: ActivityProvider;
   categories: UsageCategoriesResponse;
   scope: string;
 }) {
@@ -97,6 +98,7 @@ function Ledger({
   const codex = categories.codex;
   const claude = categories.claude;
   const data = categories[provider];
+  const activity = provider === 'antigravity';
   const rows =
     provider === 'codex'
       ? [
@@ -129,17 +131,28 @@ function Ledger({
               {providerNames[provider]}
             </NativeText>
           </View>
-          {measured(coverage) && data?.sessions !== undefined && (
-            <ReportText muted size={12}>
-              {count(data.sessions, 'session')}
-            </ReportText>
-          )}
+          {measured(coverage) &&
+            data?.sessions !== undefined &&
+            (!activity || data.sessions > 0) && (
+              <ReportText muted size={12}>
+                {count(data.sessions, 'session')}
+              </ReportText>
+            )}
         </View>
         <ReportText muted size={12}>
           {scope}
         </ReportText>
       </View>
-      {measured(coverage) ? (
+      {measured(coverage) && activity ? (
+        <View>
+          <ReportText muted>Token totals unavailable</ReportText>
+          <ReportText size={12} muted>
+            {coverage === 'stale'
+              ? 'Activity from the last verified read.'
+              : 'Activity from retained Antigravity CLI records.'}
+          </ReportText>
+        </View>
+      ) : measured(coverage) ? (
         <>
           <View>
             {rows.map(({ label, value, subset }, index) => (
@@ -193,7 +206,9 @@ function Ledger({
               }}
             >
               <ReportText strong>Provider total</ReportText>
-              <ReportText strong>{int(data?.total ?? 0)}</ReportText>
+              <ReportText strong>
+                {int(provider === 'codex' ? (codex?.total ?? 0) : (claude?.total ?? 0))}
+              </ReportText>
             </View>
           </View>
           <ReportText size={12} muted>
@@ -310,7 +325,11 @@ function SessionRow({
       )}
       <View style={{ paddingTop: 2 }}>
         <NativeBuddy
-          provider={session.kind === 'unknown' ? 'other' : session.provider}
+          provider={
+            session.kind === 'unknown' && session.provider !== 'antigravity'
+              ? 'other'
+              : session.provider
+          }
           size={session.kind === 'root' ? 16 : 13}
         />
       </View>
@@ -632,10 +651,15 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
   const categories = useDashboardQuery('usageCategories', parameters);
   const data = categories.data;
   const noRecords =
-    provider === 'all' && data?.codex?.coverage === 'none' && data.claude?.coverage === 'none';
+    provider === 'all' &&
+    data?.codex?.coverage === 'none' &&
+    data.claude?.coverage === 'none' &&
+    (!data.antigravity || data.antigravity.coverage === 'none');
   const groups = useDashboardQuery('usageGroups', parameters, { enabled: !noRecords });
   const providers = providersInScope(provider);
-  const history = providers.flatMap((id) => {
+  const ledgerProviders = data?.antigravity ? [...providers, 'antigravity' as const] : providers;
+  const splitLedgers = viewportWidth >= 1024 && width > 16 && ledgerProviders.length > 1;
+  const history = ledgerProviders.flatMap((id) => {
     const from = data?.[id]?.coveredFrom;
     return from && start < from ? [`${providerNames[id]} from ${formatDay(from)}`] : [];
   });
@@ -704,9 +728,17 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
             />
           )}
           {data && (
-            <View style={{ flexDirection: viewportWidth >= 1024 ? 'row' : 'column', gap: 16 }}>
-              {providers.map((id) => (
-                <Ledger key={id} provider={id} categories={data} scope={scope} />
+            <View
+              style={{
+                flexDirection: splitLedgers ? 'row' : 'column',
+                flexWrap: splitLedgers ? 'wrap' : 'nowrap',
+                gap: 16,
+              }}
+            >
+              {ledgerProviders.map((id) => (
+                <View key={id} style={splitLedgers ? { width: (width - 16) / 2 } : undefined}>
+                  <Ledger provider={id} categories={data} scope={scope} />
+                </View>
               ))}
             </View>
           )}

@@ -36,8 +36,10 @@ export function SourcesStep({
   // The server leaves out a source it did not look at (a process with no Paseo), so a row is drawn only for what it answered; before
   // any answer all three rows say "Looking…".
   const rows = answer === null ? ROWS : ROWS.filter((row) => answered.some((s) => s.id === row.id));
-  const found = answered.filter((s) => s.status === 'ok' || s.status === 'partial').length;
   const antigravity = answer?.antigravityDiscovery;
+  const found =
+    answered.filter((s) => s.status === 'ok' || s.status === 'partial').length +
+    Number(Boolean(antigravity?.surfaces.cli.transcripts));
   const antigravityFiles = antigravity
     ? Object.values(antigravity.surfaces).some((surface) => surface.transcripts > 0)
     : false;
@@ -106,7 +108,9 @@ export function SourcesStep({
         ) : looking ? (
           <p className="text-caption text-ink-muted">{copy.looking}</p>
         ) : found > 0 ? (
-          <Notice tone="info">{copy.someFound(found, answered.length)}</Notice>
+          <Notice tone="info">
+            {copy.someFound(found, answered.length + Number(Boolean(antigravity)))}
+          </Notice>
         ) : (
           <Notice tone="warn">{antigravityFiles ? copy.noneImportable : copy.noneFound}</Notice>
         )}

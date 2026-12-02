@@ -8,6 +8,7 @@ import { coveredFrom } from '../../shared/domain/coverage.ts';
 import { dateInZone, isDateString, todayIn } from '../../shared/domain/periods.ts';
 import { PROVIDER_NAMES } from '../../shared/domain/scope.ts';
 import type { Db } from '../db/open.ts';
+import { summarizeActivity } from '../db/queries/antigravity.ts';
 import { readPaseoCounts, type PaseoCounts } from '../db/queries/paseo.ts';
 import { hasRetainedPullRequests } from '../db/queries/prs.ts';
 import {
@@ -25,9 +26,13 @@ import { readSessionCounts } from '../db/queries/usage.ts';
 type Sources = z.infer<typeof SourcesResponse>;
 type Status = SourceStatus['status'];
 
-const NAMES = { ...PROVIDER_NAMES, paseo: 'Paseo', github: 'GitHub' } as const;
+const NAMES = {
+  ...PROVIDER_NAMES,
+  paseo: 'Paseo',
+  github: 'GitHub',
+} as const;
 /** The sources this response describes, in the order Sources lists them: the local ones, then the GitHub sync (M6). */
-const LOCAL = ['codex', 'claude', 'paseo', 'github'] as const;
+const LOCAL = ['codex', 'claude', 'antigravity', 'paseo', 'github'] as const;
 type LocalId = (typeof LOCAL)[number];
 
 const STATUSES: readonly string[] = SourceStatus.shape.status.options;
@@ -143,18 +148,32 @@ function toSource(
  */
 export function buildSources(db: Db, options: { timezone: string; now?: () => number }): Sources {
   const rows = new Map(listSourceStates(db).map((row) => [row.sourceId, row]));
-  const sessions = sessionCounts(db);
+  const antigravity = rows.has('antigravity') ? summarizeActivity(db) : undefined;
+  const sessions = { ...sessionCounts(db), antigravity: antigravity?.sessions };
   const paseo = rows.has('paseo') ? readPaseoCounts(db) : null;
   const retained: Record<LocalId, boolean> = {
     codex: (sessions.codex ?? 0) > 0,
     claude: (sessions.claude ?? 0) > 0,
+    antigravity: (antigravity?.sessions ?? 0) > 0,
     paseo: paseo !== null && paseo.agents > 0,
     github: rows.has('github') && hasRetainedPullRequests(db),
   };
   const today = todayIn((options.now ?? Date.now)(), options.timezone);
   const sources: SourceStatus[] = [];
   for (const id of LOCAL) {
-    const row = rows.get(id);
+    let row = rows.get(id);
+    if (row && id === 'antigravity' && antigravity) {
+      row = {
+        ...row,
+        oldestEventAt: antigravity.oldest,
+        extra: {
+          retentionNote: 'CLI activity only. Token totals and plan limits are unavailable.',
+          ...(antigravity.stale > 0 && {
+            note: 'Some activity comes from the last verified read.',
+          }),
+        },
+      };
+    }
     if (row)
       sources.push(
         toSource(row, id, {

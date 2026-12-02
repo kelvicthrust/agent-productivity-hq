@@ -35,7 +35,7 @@ function uncoveredProviders(categories: UsageCategories | undefined): ReadonlySe
 
 /** "Codex from Feb 2, 2026; Claude Code from Mar 14, 2026": the providers whose history starts after the period does. */
 function historyStarts(categories: UsageCategories, filters: Filters): string[] {
-  return PROVIDERS.flatMap((provider) => {
+  return (['codex', 'claude', 'antigravity'] as const).flatMap((provider) => {
     const from = categories[provider]?.coveredFrom;
     return from && filters.start < from
       ? [`${PROVIDER_NAMES[provider]} from ${formatDayLong(from)}`]
@@ -52,6 +52,7 @@ export function UsageRoute() {
   // This machine has no records at all: nothing to break down, so no ledgers and no tree.
   const noRecords =
     filters?.provider === 'all' &&
+    (!data?.antigravity || data.antigravity.coverage === 'none') &&
     data?.codex?.coverage === 'none' &&
     data.claude?.coverage === 'none';
   const starts = data && filters ? historyStarts(data, filters) : [];

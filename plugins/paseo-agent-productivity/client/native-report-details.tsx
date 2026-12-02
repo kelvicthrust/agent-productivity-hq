@@ -2,6 +2,7 @@ import { ExternalLink, Icon } from '@getpaseo/plugin/client/ui';
 import { useMemo, type ReactNode } from 'react';
 import { Pressable, Text, View, type TextStyle, type ViewStyle } from 'react-native';
 import type {
+  ActivityProvider,
   AuthorFilter,
   LinkClass,
   Provider,
@@ -19,9 +20,13 @@ import {
 } from './native-ui.tsx';
 import { dashboardDisplayFont } from './web.ts';
 
-export const providerNames = { codex: 'Codex', claude: 'Claude Code' } as const;
+export const providerNames = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+} as const;
 export const providersInScope = (provider: ProviderFilter): Provider[] =>
-  provider === 'all' ? ['codex', 'claude'] : [provider];
+  provider === 'all' ? ['codex', 'claude'] : provider === 'antigravity' ? [] : [provider];
 
 export const periodNotHappened = 'This period hasn’t happened yet.';
 export const noTrackedRepos = 'No tracked repositories';
@@ -129,7 +134,9 @@ export function RangeNotices({
   scope: { start: string; repos: readonly string[]; provider: ProviderFilter };
   sources: readonly { id: string; oldestDate?: string | null | undefined }[];
 }) {
-  const oldestDates = providersInScope(scope.provider).map((provider) => ({
+  const providers: ActivityProvider[] =
+    scope.provider === 'all' ? ['codex', 'claude', 'antigravity'] : [scope.provider];
+  const oldestDates = providers.map((provider) => ({
     provider,
     start: sources.find((source) => source.id === provider)?.oldestDate,
   }));
@@ -298,11 +305,13 @@ export function useReportStyles() {
 export function ReportCard({
   title,
   scope,
+  note,
   accessory,
   children,
 }: {
   title: string;
   scope?: string;
+  note?: string | undefined;
   accessory?: ReactNode;
   children: ReactNode;
 }) {
@@ -328,6 +337,7 @@ export function ReportCard({
             {title}
           </NativeText>
           {scope && <Text style={reportCaption}>{scope}</Text>}
+          {note && <Text style={reportCaption}>{note}</Text>}
         </View>
         {accessory}
       </View>
@@ -340,7 +350,7 @@ export function ReportProviderLabel({
   provider,
   strong = false,
 }: {
-  provider: Provider;
+  provider: ActivityProvider;
   strong?: boolean;
 }) {
   const { reportData, reportCaption } = useReportStyles();

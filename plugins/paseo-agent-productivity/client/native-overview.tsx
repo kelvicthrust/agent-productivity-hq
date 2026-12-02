@@ -169,7 +169,7 @@ export function NativeOverview({ workReview }: { workReview: ReactNode }) {
             onSelect={setPeriod}
           />
         </View>
-        {wide && (
+        {wide && provider !== 'antigravity' && (
           <View style={{ flex: 1, minWidth: 0 }}>
             <NativeUsagePanel request={request} provider={provider} timezone={bootstrap.timezone} />
           </View>
@@ -181,7 +181,7 @@ export function NativeOverview({ workReview }: { workReview: ReactNode }) {
           <Repositories data={data} narrow={screenWidth < 640} />
         </>
       )}
-      {!wide && (
+      {!wide && provider !== 'antigravity' && (
         <NativeUsagePanel request={request} provider={provider} timezone={bootstrap.timezone} />
       )}
       {period && (
@@ -425,7 +425,13 @@ function Kpis({
         width={tokensWidth}
         detail="Provider totals aren’t combined."
       >
-        <View style={{ flexDirection: splitTokens ? 'row' : 'column', gap: splitTokens ? 12 : 8 }}>
+        <View
+          style={{
+            flexDirection: splitTokens ? 'row' : 'column',
+            flexWrap: 'wrap',
+            gap: splitTokens ? 12 : 8,
+          }}
+        >
           {providersInScope(scope.provider).map((provider) => {
             const tokens = kpis.localTokens?.[provider];
             if (!tokens) return null;
@@ -482,6 +488,12 @@ function Kpis({
               </View>
             );
           })}
+          {data.antigravity && (
+            <View style={{ gap: 4, width: '100%' }}>
+              <ReportProviderLabel provider="antigravity" />
+              <Unavailable>Token totals unavailable</Unavailable>
+            </View>
+          )}
         </View>
       </Tile>
       <Tile
@@ -489,13 +501,15 @@ function Kpis({
         scope="Active in period"
         width={standard}
         detail={
-          kpis.rootSessions?.value == null
-            ? undefined
-            : `${int(kpis.rootSessions.unknownRelationship ?? 0)} with unknown relationship`
+          kpis.rootSessions?.value != null || kpis.rootSessions?.unknownRelationship
+            ? `${int(kpis.rootSessions.unknownRelationship ?? 0)} with unknown relationship`
+            : undefined
         }
       >
         {kpis.rootSessions?.value == null ? (
-          <Unavailable>{noSessions}</Unavailable>
+          <Unavailable>
+            {kpis.rootSessions?.unknownRelationship ? 'Relationship unavailable' : noSessions}
+          </Unavailable>
         ) : (
           <>
             <Metric>{int(kpis.rootSessions.value)}</Metric>
@@ -514,7 +528,9 @@ function Kpis({
         }
       >
         {kpis.childAgents?.value == null ? (
-          <Unavailable>{noSessions}</Unavailable>
+          <Unavailable>
+            {data.antigravity?.sessions ? 'Parentage unavailable' : noSessions}
+          </Unavailable>
         ) : (
           <>
             <Metric>{int(kpis.childAgents.value)}</Metric>

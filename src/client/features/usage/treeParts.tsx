@@ -58,7 +58,11 @@ export function SessionBuddy({ node }: { node: SessionNode }) {
   const { session, level } = node;
   return (
     <Buddy
-      kind={session.kind === 'unknown' ? 'unknown' : session.provider}
+      kind={
+        session.kind === 'unknown' && session.provider !== 'antigravity'
+          ? 'unknown'
+          : session.provider
+      }
       size={level === 2 ? 18 : 13}
       className="mt-0.5"
     />

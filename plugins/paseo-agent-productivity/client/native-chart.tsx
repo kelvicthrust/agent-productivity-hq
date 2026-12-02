@@ -71,7 +71,15 @@ export function NativeSeriesChart({
       : -1;
 
   return (
-    <ReportCard title={title} scope={`PRs: ${deliveryScope(scope)} · Tokens: ${usageScope(scope)}`}>
+    <ReportCard
+      title={title}
+      scope={`PRs: ${deliveryScope(scope)} · Tokens: ${usageScope(scope)}`}
+      note={
+        data?.antigravity
+          ? 'Antigravity token totals unavailable. Open a period to see retained sessions.'
+          : undefined
+      }
+    >
       <View
         style={{
           flexDirection: 'row',

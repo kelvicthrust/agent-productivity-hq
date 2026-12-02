@@ -134,7 +134,8 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
   }
 
   const found =
-    sources?.filter((source) => source.status === 'ok' || source.status === 'partial').length ?? 0;
+    (sources?.filter((source) => source.status === 'ok' || source.status === 'partial').length ??
+      0) + Number(Boolean(antigravity?.surfaces.cli.transcripts));
   const antigravityFiles = antigravity
     ? Object.values(antigravity.surfaces).some((surface) => surface.transcripts > 0)
     : false;
@@ -314,7 +315,7 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
                 />
                 <NativeText announce size={12} style={{ flex: 1 }}>
                   {found > 0
-                    ? `Found local records for ${found} of ${sources.length} sources.`
+                    ? `Found local records for ${found} of ${sources.length + Number(Boolean(antigravity))} sources.`
                     : antigravityFiles
                       ? 'No local records available to import. You can still connect accounts for account-reported usage and track repos for merged PRs.'
                       : 'No local agent records found on this machine. You can still connect accounts for account-reported usage and track repos for merged PRs.'}

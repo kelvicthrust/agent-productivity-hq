@@ -1,9 +1,19 @@
-import type { AuthorFilter, Granularity, ProviderFilter, Scope } from '../contracts/common.ts';
+import type {
+  ActivityProvider,
+  AuthorFilter,
+  Granularity,
+  ProviderFilter,
+  Scope,
+} from '../contracts/common.ts';
 import { checkRange, defaultGranularity, isDateString, presetRange, weekEnd } from './periods.ts';
 
 // Filter resolution and scope labels (local-api › Filters; PRODUCT scope lines). Pure.
 
-export const PROVIDER_NAMES = { codex: 'Codex', claude: 'Claude Code' } as const;
+export const PROVIDER_NAMES = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+} as const;
 
 export interface RawFilters {
   start?: string | undefined;
@@ -27,7 +37,7 @@ export type ScopeResult =
   | { ok: false; code: 'invalid_range'; message: string };
 
 const GRANULARITIES: readonly Granularity[] = ['day', 'week', 'month'];
-const PROVIDERS: readonly ProviderFilter[] = ['all', 'codex', 'claude'];
+const PROVIDERS: readonly ProviderFilter[] = ['all', 'codex', 'claude', 'antigravity'];
 const AUTHORS: readonly AuthorFilter[] = ['mine', 'all'];
 
 const oneOf = <T extends string>(values: readonly T[], value: string): value is T =>
@@ -49,7 +59,7 @@ export function resolveScope(raw: RawFilters, ctx: ScopeContext): ScopeResult {
   if (raw.gran !== undefined && !oneOf(GRANULARITIES, raw.gran))
     fields['gran'] = 'Use day, week or month.';
   if (raw.provider !== undefined && !oneOf(PROVIDERS, raw.provider))
-    fields['provider'] = 'Use all, codex or claude.';
+    fields['provider'] = 'Use all, codex, claude or antigravity.';
   if (raw.author !== undefined && !oneOf(AUTHORS, raw.author))
     fields['author'] = 'Use mine or all.';
   if (Object.keys(fields).length > 0) {
@@ -104,4 +114,10 @@ export function usageScopeLabel(scope: Pick<Scope, 'repos' | 'provider'>): strin
 
 /** The providers a `provider` filter selects. */
 export const providersInScope = (provider: ProviderFilter): ('codex' | 'claude')[] =>
-  provider === 'all' ? ['codex', 'claude'] : [provider];
+  provider === 'all' ? ['codex', 'claude'] : provider === 'antigravity' ? [] : [provider];
+
+export const includesAntigravity = (provider: ProviderFilter): boolean =>
+  provider === 'all' || provider === 'antigravity';
+
+export const activityProvidersInScope = (provider: ProviderFilter): ActivityProvider[] =>
+  provider === 'all' ? ['codex', 'claude', 'antigravity'] : [provider];

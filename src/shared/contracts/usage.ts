@@ -1,9 +1,17 @@
 import { z } from 'zod';
-import { DateString, Instant, Int, Provider, Scope, UsageCoverage } from './common.ts';
+import {
+  ActivityProvider,
+  AntigravityActivity,
+  DateString,
+  Instant,
+  Int,
+  Scope,
+  UsageCoverage,
+} from './common.ts';
 
 export const Session = z.object({
   id: Int,
-  provider: Provider,
+  provider: ActivityProvider,
   kind: z.enum(['root', 'child', 'unknown']),
   relationshipLabel: z
     .enum(['Root session', 'Native subagent', 'Paseo child agent', 'Unknown relationship'])
@@ -21,8 +29,8 @@ export const Session = z.object({
   repo: z.string().nullable().optional(),
   repoGroup: z.enum(['tracked', 'untracked', 'unknown']).optional(),
   model: z.string().optional(),
-  /** provider_total within the requested scope. */
-  tokens: Int,
+  /** provider_total within the requested scope, null when tokens are unmeasured. */
+  tokens: Int.nullable(),
   /** The one session time the UI shows, labelled "Started". Set once from the source; retention never moves it later. */
   startedAt: Instant,
   startedBasis: z.enum(['source_start', 'first_event']),
@@ -81,6 +89,7 @@ export const UsageCategoriesResponse = z.object({
     })
     .optional(),
   paseoNote: z.string().nullable().optional(),
+  antigravity: AntigravityActivity.optional(),
 });
 
 export const UsageGroupsResponse = z.object({
@@ -136,4 +145,5 @@ export type ModelShare = z.infer<typeof ModelShare>;
 export const ModelsResponse = z.object({
   codex: ModelShare.optional(),
   claude: ModelShare.optional(),
+  antigravity: AntigravityActivity.optional(),
 });

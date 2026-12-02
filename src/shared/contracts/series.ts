@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { DateString, DeliveryCoverage, Int, Scope, TokenCount, UsageCoverage } from './common.ts';
+import {
+  AntigravityActivity,
+  DateString,
+  DeliveryCoverage,
+  Int,
+  Scope,
+  TokenCount,
+  UsageCoverage,
+} from './common.ts';
 
 export const Bucket = z.object({
   start: DateString,
@@ -23,6 +31,7 @@ export type Bucket = z.infer<typeof Bucket>;
 export const SeriesResponse = z.object({
   scope: Scope,
   buckets: z.array(Bucket),
+  antigravity: AntigravityActivity.optional(),
   unavailableText: z.string().nullable().optional(),
 });
 export type SeriesResponse = z.infer<typeof SeriesResponse>;

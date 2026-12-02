@@ -95,6 +95,7 @@ describe('the stages', () => {
     ).toEqual({
       codex: 'queued',
       claude: 'queued',
+      antigravity: 'skipped',
       paseo: 'queued',
       github: 'queued',
       chatgpt_account: 'queued',

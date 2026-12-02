@@ -10,6 +10,25 @@ const surfaces = [
   ['ide', 'IDE'],
 ] as const;
 
+export function NativeAntigravityLocations({ discovery }: { discovery: AntigravityDiscovery }) {
+  return (
+    <>
+      <NativeText tone="foregroundMuted" size={12}>
+        {discovery.cliOnPath ? 'CLI executable found on PATH' : 'CLI executable not found on PATH'}
+      </NativeText>
+      {surfaces.map(([id, label]) => {
+        const { transcripts, incomplete } = discovery.surfaces[id];
+        return (
+          <NativeText key={id} tone="foregroundMuted" size={12}>
+            {label} · {transcripts} transcript {transcripts === 1 ? 'file' : 'files'}
+            {incomplete ? ' · Some locations could not be checked' : ''}
+          </NativeText>
+        );
+      })}
+    </>
+  );
+}
+
 export function NativeAntigravityDiscovery({
   discovery,
   action,
@@ -40,22 +59,9 @@ export function NativeAntigravityDiscovery({
           </View>
         </View>
         <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 4 }}>
+          <NativeAntigravityLocations discovery={discovery} />
           <NativeText tone="foregroundMuted" size={12}>
-            {discovery.cliOnPath
-              ? 'CLI executable found on PATH'
-              : 'CLI executable not found on PATH'}
-          </NativeText>
-          {surfaces.map(([id, label]) => {
-            const { transcripts, incomplete } = discovery.surfaces[id];
-            return (
-              <NativeText key={id} tone="foregroundMuted" size={12}>
-                {label} · {transcripts} transcript {transcripts === 1 ? 'file' : 'files'}
-                {incomplete ? ' · Some locations could not be checked' : ''}
-              </NativeText>
-            );
-          })}
-          <NativeText tone="foregroundMuted" size={12}>
-            History and token totals unavailable
+            Refresh imports retained CLI activity. Token totals unavailable.
           </NativeText>
           <NativeText tone="foregroundMuted" size={12}>
             Plan limits unavailable

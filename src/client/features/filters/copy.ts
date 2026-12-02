@@ -36,12 +36,14 @@ export const PROVIDER_OPTIONS: ReadonlyArray<readonly [ProviderFilter, string]> 
   ['all', 'All'],
   ['codex', 'Codex'],
   ['claude', 'Claude Code'],
+  ['antigravity', 'Antigravity'],
 ];
 /** The provider as the phone summary names it. */
 export const PROVIDER_SUMMARY = {
   all: 'All providers',
   codex: 'Codex',
   claude: 'Claude Code',
+  antigravity: 'Antigravity',
 } as const;
 
 export const AUTHOR_OPTIONS: ReadonlyArray<readonly [AuthorFilter, string]> = [

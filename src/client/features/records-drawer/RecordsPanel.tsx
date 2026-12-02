@@ -25,7 +25,11 @@ import { Note, PrList, Said, SessionList } from './RecordLists';
 /** The API's largest page. "Show more" goes straight to it; past it the list says so and points at the full page. */
 const MORE_LIMIT = 100;
 
-const PROVIDERS = ['codex', 'claude'] as const;
+const PROVIDERS = ['codex', 'claude', 'antigravity'] as const;
+
+const canReportZero = (coverage: Records['coverage']) =>
+  coverage?.antigravity === undefined &&
+  (isMeasured(coverage?.codex) || isMeasured(coverage?.claude));
 
 type Tab = 'prs' | 'sessions';
 
@@ -170,8 +174,7 @@ export function RecordsPanel({
 
   const coverage = data?.coverage;
   const deliveryMeasured = coverage?.delivery === 'ok' || coverage?.delivery === 'syncing';
-  const providers = PROVIDERS.filter((provider) => coverage?.[provider] !== undefined);
-  const sessionsMeasured = providers.some((provider) => isMeasured(coverage?.[provider]));
+  const sessionsMeasured = (data?.sessionTotal ?? 0) > 0 || canReportZero(coverage);
   // A count nobody measured is a dash, not a 0.
   const prCount = data && deliveryMeasured ? (data.prTotal ?? 0) : null;
   const sessionCount = data && sessionsMeasured ? (data.sessionTotal ?? 0) : null;
@@ -371,9 +374,7 @@ function SessionsView({ data, limit, busy, timeZone, listRef, onMore }: ViewProp
       ))}
       {sessions.length === 0 ? (
         // A zero is only claimed where some source was actually collecting; where none was, the notes above are the whole answer.
-        providers.some((provider) => isMeasured(coverage?.[provider])) && (
-          <Said>{DRAWER_COPY.sessions.none}</Said>
-        )
+        canReportZero(coverage) && <Said>{DRAWER_COPY.sessions.none}</Said>
       ) : (
         <>
           <SessionList sessions={sessions} timeZone={timeZone} listRef={listRef} />

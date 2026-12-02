@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLocation } from 'react-router';
 import type { Provider } from '../../../shared/contracts/common';
 import { formatDayLong, formatRange } from '../../../shared/domain/periods';
-import { providersInScope } from '../../../shared/domain/scope';
+import { activityProvidersInScope, providersInScope } from '../../../shared/domain/scope';
 import { PageHeader } from '../../components/PageHeader';
 import { PaseoQuotaCard } from '../../components/PaseoQuotaCard';
 import { RefreshBanner } from '../../components/RefreshBanner';
@@ -42,8 +42,8 @@ const PROVIDERS: readonly Provider[] = ['codex', 'claude'];
 /** The notices above the cards: no local records at all, history that starts after the period does, and the repo filter. */
 function rangeNotices(data: Overview) {
   const { scope, coverage } = data;
-  const inScope = providersInScope(scope.provider);
-  const oldest = (provider: Provider) =>
+  const inScope = activityProvidersInScope(scope.provider);
+  const oldest = (provider: (typeof inScope)[number]) =>
     coverage.sources?.find((source) => source.id === provider)?.oldestDate ?? null;
   const notices: { tone: 'info' | 'warn'; text: string }[] = [];
   const links = linkHealthNotice(data.linkHealth);
@@ -189,7 +189,7 @@ export function OverviewRoute() {
               )
             )}
             <div className="col-span-12 min-w-0 min-[1280px]:col-span-4 min-[1280px]:col-start-9 min-[1280px]:row-start-1">
-              {bootstrap.paseoManaged ? (
+              {filters.provider === 'antigravity' ? null : bootstrap.paseoManaged ? (
                 <PaseoQuotaCard
                   provider={filters.provider}
                   timeZone={timeZone}

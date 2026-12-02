@@ -34,7 +34,11 @@ import {
   rangeBounds,
   todayIn,
 } from '../../shared/domain/periods.ts';
-import { providersInScope, type RawFilters } from '../../shared/domain/scope.ts';
+import {
+  includesAntigravity,
+  providersInScope,
+  type RawFilters,
+} from '../../shared/domain/scope.ts';
 import type { Db } from '../db/open.ts';
 import { readLinkHealth } from '../db/queries/link-health.ts';
 import { getMeta } from '../db/queries/meta.ts';
@@ -74,6 +78,7 @@ import { claudePlanStatus } from './claude-account.ts';
 import { buildSources } from './sources.ts';
 import {
   decideLinkStatus,
+  antigravityActivityOf,
   effectiveLinkClass,
   linkedPrsOf,
   resolveUsageScope,
@@ -176,6 +181,7 @@ function usageFilter(frame: Frame, start: string, end: string): UsageFilter {
     fromMs: bounds.start,
     toMs: bounds.end,
     providers: frame.providers,
+    includeAntigravity: includesAntigravity(frame.scope.provider),
     repos: frame.scope.repos,
   };
 }
@@ -253,8 +259,13 @@ export function buildSeries(db: Db, raw: RawFilters, ctx: MetricsContext): Serie
       tokenRow[provider] = tokenValue(coverage[provider], totals[provider] ?? 0);
       usage[provider] = coverage[provider];
     }
-    usage.rail = railCoverage(providers.map((provider) => coverage[provider]));
-    if (usage.rail === 'unavailable') anyUnavailable = true;
+    usage.rail =
+      providers.length === 0
+        ? bucket.start > today
+          ? 'future'
+          : 'unavailable'
+        : railCoverage(providers.map((provider) => coverage[provider]));
+    if (usage.rail === 'unavailable' && providers.length > 0) anyUnavailable = true;
     return {
       start: bucket.start,
       end: bucket.end,
@@ -271,6 +282,7 @@ export function buildSeries(db: Db, raw: RawFilters, ctx: MetricsContext): Serie
   return {
     scope,
     buckets: out,
+    antigravity: antigravityActivityOf(db, scope, today),
     unavailableText: anyUnavailable
       ? unavailableText(
           providers.map((provider) =>
@@ -441,7 +453,9 @@ export function buildOverview(
   // Local usage: one scan, grouped by provider and relationship.
   const facts = readRangeFacts(db, usage);
   const tokens = (provider: UsageProvider): number =>
-    facts.filter((fact) => fact.provider === provider).reduce((sum, fact) => sum + fact.tokens, 0);
+    facts
+      .filter((fact) => fact.provider === provider)
+      .reduce((sum, fact) => sum + (fact.tokens ?? 0), 0);
   const localTokens: NonNullable<OverviewResponse['kpis']['localTokens']> = {};
   for (const provider of providers) {
     localTokens[provider] = providerKpi(
@@ -457,6 +471,7 @@ export function buildOverview(
   const roots = sumBy(facts, (f) => f.relationship === 'root');
   const paseo = sumBy(facts, (f) => f.relationship === 'paseo');
   const native = sumBy(facts, (f) => f.relationship === 'native');
+  const unknownRelationship = sumBy(facts, (f) => f.relationship === 'unknown');
 
   const kpis: OverviewResponse['kpis'] = {
     mergedPrs,
@@ -470,7 +485,7 @@ export function buildOverview(
           unknownRelationship: sumBy(facts, (f) => f.relationship === 'unknown'),
           crew: readCrewProviders(db, usage, 'root', CREW_LIMIT),
         }
-      : { value: null },
+      : { value: null, ...(unknownRelationship > 0 && { unknownRelationship }) },
     childAgents: hasLocal
       ? {
           value: paseo + native,
@@ -492,10 +507,12 @@ export function buildOverview(
   const lastAttempts = sources.flatMap((source) =>
     source.lastAttemptAt ? [source.lastAttemptAt] : [],
   );
+  const antigravity = antigravityActivityOf(db, scope, today);
 
   return {
     scope,
     kpis,
+    antigravity,
     linkHealth: readLinkHealth(db),
     coverage: {
       sources,
@@ -515,15 +532,17 @@ export function buildOverview(
       .slice(0, RECENT_PRS)
       .map((pr) => toPullRequest(pr, login, links.get(pr.nodeId) ?? NO_LINKS)),
     periodMergedCount: prs.length,
-    trueZero: isTrueZero({
-      range: { start: scope.start, end: scope.end },
-      today,
-      providers,
-      sources: frame.sources,
-      delivery,
-      events: facts.reduce((sum, fact) => sum + fact.events, 0),
-      merges: prs.length,
-    }),
+    trueZero:
+      !antigravity &&
+      isTrueZero({
+        range: { start: scope.start, end: scope.end },
+        today,
+        providers,
+        sources: frame.sources,
+        delivery,
+        events: facts.reduce((sum, fact) => sum + fact.events, 0),
+        merges: prs.length,
+      }),
   };
 }
 
@@ -550,7 +569,9 @@ function repoRows(
   for (const row of readGroupTotals(db, data.usage)) {
     const entry = totals.get(row.group) ?? { roots: 0, tokens: {} };
     entry.roots += row.roots;
-    entry.tokens[row.provider] = (entry.tokens[row.provider] ?? 0) + row.tokens;
+    if (row.provider !== 'antigravity' && row.tokens !== null) {
+      entry.tokens[row.provider] = (entry.tokens[row.provider] ?? 0) + row.tokens;
+    }
     totals.set(row.group, entry);
   }
   const merged = new Map<string, { merged: number; linked: number }>();
@@ -703,6 +724,8 @@ export function buildRecords(
     delivery: deliveryCoverage({ start: scope.start }, frame.delivery, today),
   };
   for (const provider of providers) coverage[provider] = covered[provider];
+  const antigravity = antigravityActivityOf(db, scope, today);
+  if (antigravity) coverage.antigravity = antigravity.coverage;
 
   return {
     scope,
@@ -726,7 +749,7 @@ export function buildModels(db: Db, raw: RawFilters, ctx: MetricsContext): Model
   const covered = coverageOf(frame, { start: scope.start, end: minDate(scope.end, today) });
   const totals = readModelTotals(db, usageFilter(frame, scope.start, scope.end));
 
-  const out: ModelsResponse = {};
+  const out: ModelsResponse = { antigravity: antigravityActivityOf(db, scope, today) };
   for (const provider of providers) {
     const coverage = covered[provider];
     const hasFigures = tokenValue(coverage, 0) !== null;

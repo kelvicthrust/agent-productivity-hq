@@ -2,7 +2,10 @@ import { Button } from '@astryxdesign/core/Button';
 import type { ReactNode } from 'react';
 import type { SourceStatus } from '../../../shared/contracts/sources';
 import { formatDayLong } from '../../../shared/domain/periods';
-import { AntigravityDiscoveryRow } from '../../components/AntigravityDiscoveryRow';
+import {
+  AntigravityDiscoveryRow,
+  AntigravityLocations,
+} from '../../components/AntigravityDiscoveryRow';
 import { Icon } from '../../components/Icon';
 import { useRefresh, useServerRun, useSources } from '../../components/RefreshBanner';
 import { StatusTag } from '../../components/StatusTag';
@@ -34,12 +37,16 @@ function SourceRow({
   today,
   timeZone,
   entry,
+  locations,
+  checkLocations,
 }: {
   source: SourceStatus;
   today: string;
   timeZone: string;
   /** This source's part of the run the server has going, if any. */
   entry: RunEntry | undefined;
+  locations?: ReactNode;
+  checkLocations?: ReactNode;
 }) {
   const { refresh, isRefreshing, isBusy: tabBusy } = useRefresh();
   const inServerRun = entry?.state === 'queued' || entry?.state === 'running';
@@ -115,6 +122,7 @@ function SourceRow({
           <Detail tone={refreshFailed ? 'error' : undefined}>{source.message}</Detail>
         )}
         {source.retentionNote && <Detail>{source.retentionNote}</Detail>}
+        {locations}
       </div>
       <div className="flex flex-wrap justify-end gap-2 max-[719px]:justify-start">
         {/* aria-disabled rather than `disabled`, as in the banner: the button keeps focus while the run goes. A Retry says
@@ -130,6 +138,7 @@ function SourceRow({
           className="max-[719px]:min-h-11 aria-disabled:cursor-default aria-disabled:opacity-70"
           onClick={() => refresh([source.id])}
         />
+        {checkLocations}
       </div>
     </li>
   );
@@ -144,7 +153,23 @@ export function LocalSources() {
   const discovery = useSetupDiscovery();
   // The GitHub sync has a row of its own (banner, Retry, issue count) but is listed under GitHub, not under this machine.
   const rows = (sources.data?.sources ?? []).filter((source) => source.id !== 'github');
+  const hasHistoryRow = rows.some((source) => source.id === 'antigravity');
   const antigravity = sources.data?.antigravityDiscovery;
+  const checkLocations = (
+    <Button
+      label={hasHistoryRow ? 'Check locations' : REFRESH_COPY.checkAgain}
+      aria-label="Check again for Antigravity records"
+      icon={<Icon name="refresh" />}
+      size="sm"
+      variant="secondary"
+      aria-busy={discovery.isPending || undefined}
+      aria-disabled={discovery.isPending || undefined}
+      className="max-[719px]:min-h-11 aria-disabled:cursor-default aria-disabled:opacity-70"
+      onClick={() => {
+        if (!discovery.isPending) discovery.mutate();
+      }}
+    />
+  );
   return (
     <section
       aria-labelledby="src-local-title"
@@ -175,27 +200,15 @@ export function LocalSources() {
               today={bootstrap.today}
               timeZone={bootstrap.timezone}
               entry={serverRun?.sources[source.id]}
+              locations={
+                source.id === 'antigravity' &&
+                antigravity && <AntigravityLocations discovery={antigravity} />
+              }
+              checkLocations={source.id === 'antigravity' && antigravity && checkLocations}
             />
           ))}
-          {antigravity && (
-            <AntigravityDiscoveryRow
-              discovery={antigravity}
-              action={
-                <Button
-                  label={REFRESH_COPY.checkAgain}
-                  aria-label="Check again for Antigravity records"
-                  icon={<Icon name="refresh" />}
-                  size="sm"
-                  variant="secondary"
-                  aria-busy={discovery.isPending || undefined}
-                  aria-disabled={discovery.isPending || undefined}
-                  className="max-[719px]:min-h-11 aria-disabled:cursor-default aria-disabled:opacity-70"
-                  onClick={() => {
-                    if (!discovery.isPending) discovery.mutate();
-                  }}
-                />
-              }
-            />
+          {antigravity && !hasHistoryRow && (
+            <AntigravityDiscoveryRow discovery={antigravity} action={checkLocations} />
           )}
         </ul>
       )}

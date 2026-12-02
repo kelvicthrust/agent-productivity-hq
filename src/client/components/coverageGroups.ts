@@ -34,7 +34,7 @@ export interface CoverageSummary {
 
 type CoverageData = OverviewResponse['coverage'];
 
-const SOURCE_ORDER: readonly SourceStatus['id'][] = ['codex', 'claude', 'paseo'];
+const SOURCE_ORDER: readonly SourceStatus['id'][] = ['codex', 'claude', 'antigravity', 'paseo'];
 const ACCOUNT_ORDER: readonly AccountStatus['id'][] = ['chatgpt', 'claude'];
 
 function sourceItem(source: SourceStatus): CoverageItem {

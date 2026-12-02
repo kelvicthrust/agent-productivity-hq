@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { Hono } from 'hono';
+import { createAntigravityAdapter } from '../../../src/server/collectors/antigravity/adapter.ts';
 import {
   createDiscoveryStep,
   createLocalAdapters,
@@ -87,6 +88,7 @@ export interface Machine {
 export interface MachineOptions {
   /** A home you made; default is a fresh one with the fixture logs. */
   home?: string;
+  includeAntigravity?: boolean;
   /**
    * Hold each import at the start: the adapter says how many files it will read (the run shows "Importing 0 of N files") and
    * waits until `release()`. A real import of a handful of small files ends in milliseconds, too fast for a page to be looked at
@@ -126,9 +128,9 @@ export function createMachine(options: MachineOptions = {}): Machine {
       return adapter.refresh(context);
     },
   });
-  const adapters = createLocalAdapters({ env: {}, home }).map((adapter) =>
-    options.hold ? held(adapter) : adapter,
-  );
+  const local = createLocalAdapters({ env: {}, home });
+  if (options.includeAntigravity) local.push(createAntigravityAdapter(home, FIXED_TIMEZONE));
+  const adapters = local.map((adapter) => (options.hold ? held(adapter) : adapter));
   const runner = createRunner({
     db,
     now: () => FIXED_NOW,

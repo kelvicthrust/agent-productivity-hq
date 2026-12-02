@@ -1,15 +1,22 @@
 // The installed plugin cannot import the runtime's source. These wire types are checked against
 // the local API codecs in test/server/paseo-native.test.ts.
 export type Provider = 'codex' | 'claude';
-export type ProviderFilter = 'all' | Provider;
+export type ActivityProvider = Provider | 'antigravity';
+export type ProviderFilter = 'all' | ActivityProvider;
 export type AuthorFilter = 'mine' | 'all';
 export type Granularity = 'day' | 'week' | 'month';
 export type LinkClass = 'evidence' | 'owner' | 'suggested' | 'unlinked';
 export type LinkDecision = 'confirmed' | 'rejected' | 'dismissed';
 export type LinkAction = 'confirm' | 'dismiss' | 'reject' | 'restore' | 'remove';
 export type UsageCoverage = 'ok' | 'partial' | 'unavailable' | 'stale' | 'none' | 'future';
+export type AntigravityActivity = {
+  coverage: UsageCoverage;
+  coveredFrom: string | null;
+  sessions: number;
+};
 export type DeliveryCoverage = 'ok' | 'syncing' | 'none' | 'future';
-export type RefreshSource = 'codex' | 'claude' | 'paseo' | 'github' | 'chatgpt_account';
+export type RefreshSource =
+  'codex' | 'claude' | 'antigravity' | 'paseo' | 'github' | 'chatgpt_account';
 
 type DateRepoFilters = {
   start?: string | undefined;
@@ -111,7 +118,7 @@ export interface PullRequest {
 
 export interface Session {
   id: number;
-  provider: Provider;
+  provider: ActivityProvider;
   kind: 'root' | 'child' | 'unknown';
   relationshipLabel?:
     'Root session' | 'Native subagent' | 'Paseo child agent' | 'Unknown relationship' | undefined;
@@ -124,7 +131,7 @@ export interface Session {
   repo?: string | null | undefined;
   repoGroup?: 'tracked' | 'untracked' | 'unknown' | undefined;
   model?: string | undefined;
-  tokens: number;
+  tokens: number | null;
   startedAt: string;
   startedBasis: 'source_start' | 'first_event';
   firstEventAt: string;
@@ -175,13 +182,14 @@ export interface RecordsResponse {
     | {
         codex?: UsageCoverage | undefined;
         claude?: UsageCoverage | undefined;
+        antigravity?: UsageCoverage | undefined;
         delivery?: DeliveryCoverage | undefined;
       }
     | undefined;
 }
 
 export interface SourceStatus {
-  id: 'codex' | 'claude' | 'paseo' | 'github';
+  id: 'codex' | 'claude' | 'antigravity' | 'paseo' | 'github';
   name: string;
   status:
     | 'checking'
@@ -306,6 +314,7 @@ export interface ProviderKpi {
 
 export interface OverviewResponse {
   scope: Scope;
+  antigravity?: AntigravityActivity | undefined;
   linkHealth: LinkHealth;
   kpis: {
     mergedPrs?:
@@ -382,6 +391,7 @@ export interface Bucket {
 export interface SeriesResponse {
   scope: Scope;
   buckets: Bucket[];
+  antigravity?: AntigravityActivity | undefined;
   unavailableText?: string | null | undefined;
 }
 
@@ -422,6 +432,7 @@ export interface UsageCategoriesResponse {
       }
     | undefined;
   paseoNote?: string | null | undefined;
+  antigravity?: AntigravityActivity | undefined;
 }
 
 export interface UsageGroup {
@@ -460,7 +471,9 @@ export interface ModelShare {
     | undefined;
 }
 
-export type ModelsResponse = Partial<Record<Provider, ModelShare | undefined>>;
+export type ModelsResponse = Partial<Record<Provider, ModelShare | undefined>> & {
+  antigravity?: AntigravityActivity | undefined;
+};
 
 export interface RefreshRun {
   id: number;

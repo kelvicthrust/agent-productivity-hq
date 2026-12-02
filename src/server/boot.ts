@@ -16,6 +16,7 @@ import {
 import { createClaudeFeed } from './collectors/live/claudeFeed.ts';
 import { createCodexFeed } from './collectors/live/codexFeed.ts';
 import { checkCodexQuota, createChatgptAdapter } from './collectors/chatgpt/collector.ts';
+import { createAntigravityAdapter } from './collectors/antigravity/adapter.ts';
 import { limitsOf as legacyClaudeLimits } from './collectors/claudeAccount/collector.ts';
 import type { LaunchAppServer } from './collectors/chatgpt/ports.ts';
 import type { GithubDeps } from './collectors/github/ports.ts';
@@ -619,7 +620,13 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
             })
           : null;
       const adapters: readonly SourceAdapter[] = [
-        ...(deps.adapters ?? (deps.local ? createLocalAdapters(deps.local) : [])),
+        ...(deps.adapters ??
+          (deps.local
+            ? [
+                ...createLocalAdapters(deps.local),
+                createAntigravityAdapter(deps.local.home, timezone),
+              ]
+            : [])),
         // Stage 3 of a run. It reads the sign-in through the account service, so Disconnect and Reconnect needed are honoured.
         ...(deps.github && github
           ? [createGithubAdapter({ net: deps.github.net, auth: github.auth, timezone })]

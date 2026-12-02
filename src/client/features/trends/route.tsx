@@ -1,7 +1,6 @@
-import type { Provider } from '../../../shared/contracts/common';
 import type { SourceStatus } from '../../../shared/contracts/sources';
 import { formatDayLong, formatRange } from '../../../shared/domain/periods';
-import { providersInScope } from '../../../shared/domain/scope';
+import { activityProvidersInScope } from '../../../shared/domain/scope';
 import { PageHeader } from '../../components/PageHeader';
 import { useSources } from '../../components/RefreshBanner';
 import { useBootstrap } from '../../lib/bootstrap';
@@ -28,8 +27,8 @@ const COPY = TRENDS_COPY;
 
 /** The notices above the cards: no local records at all, history that starts after the period does, and the repo filter. */
 function rangeNotices(sources: readonly SourceStatus[], filters: Filters) {
-  const inScope = providersInScope(filters.provider);
-  const oldest = (provider: Provider) =>
+  const inScope = activityProvidersInScope(filters.provider);
+  const oldest = (provider: (typeof inScope)[number]) =>
     sources.find((source) => source.id === provider)?.oldestDate ?? null;
   const notices: { tone: 'info' | 'warn'; text: string }[] = [];
   if (!inScope.some(oldest)) {

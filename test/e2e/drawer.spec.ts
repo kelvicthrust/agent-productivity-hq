@@ -416,7 +416,7 @@ test.describe('the lists', () => {
     await expect(rows).toHaveCount(expected.sessions!.length);
     const sessions = expected.sessions!;
     const tokens = sessions.map((session) => session.tokens);
-    expect(tokens).toEqual([...tokens].sort((a, b) => b - a));
+    expect(tokens).toEqual([...tokens].sort((a, b) => (b ?? -1) - (a ?? -1)));
     const providers = new Set(sessions.map((session) => session.provider));
     expect(providers.size, 'the day has both providers, so a sum would be visible').toBe(2);
 

@@ -8,6 +8,25 @@ const SURFACES = [
   ['ide', 'IDE'],
 ] as const;
 
+export function AntigravityLocations({ discovery }: { discovery: AntigravityDiscovery }) {
+  return (
+    <>
+      <span>
+        {discovery.cliOnPath ? 'CLI executable found on PATH' : 'CLI executable not found on PATH'}
+      </span>
+      {SURFACES.map(([id, label]) => {
+        const { transcripts, incomplete } = discovery.surfaces[id];
+        return (
+          <span key={id}>
+            {label} · {transcripts} transcript {transcripts === 1 ? 'file' : 'files'}
+            {incomplete ? ' · Some locations could not be checked' : ''}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 export function AntigravityDiscoveryRow({
   discovery,
   action,
@@ -22,21 +41,8 @@ export function AntigravityDiscoveryRow({
         <StatusTag kind="info">Discovery only</StatusTag>
       </div>
       <div className="flex min-w-0 flex-col gap-1 text-caption text-ink-muted">
-        <span>
-          {discovery.cliOnPath
-            ? 'CLI executable found on PATH'
-            : 'CLI executable not found on PATH'}
-        </span>
-        {SURFACES.map(([id, label]) => {
-          const { transcripts, incomplete } = discovery.surfaces[id];
-          return (
-            <span key={id}>
-              {label} · {transcripts} transcript {transcripts === 1 ? 'file' : 'files'}
-              {incomplete ? ' · Some locations could not be checked' : ''}
-            </span>
-          );
-        })}
-        <span>History and token totals unavailable</span>
+        <AntigravityLocations discovery={discovery} />
+        <span>Refresh imports retained CLI activity. Token totals unavailable.</span>
         <span>Plan limits unavailable</span>
         <span>
           Checked{' '}

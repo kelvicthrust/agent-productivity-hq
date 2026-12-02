@@ -1,4 +1,5 @@
 import type { Db } from '../open.ts';
+import type { ActivityProvider } from '../../../shared/contracts/common.ts';
 import type { GroupSessionRow, UsageFilter, UsageProvider } from './usage.ts';
 
 // SQL for the review surfaces (services/metrics.ts): the series, the Overview KPIs, the records of one bucket and the model
@@ -12,14 +13,18 @@ type Param = string | number | null;
 
 /** `ue` is usage_event; `s` is session and is joined only when something needs it (the repo filter, or a session column). */
 function eventScope(
-  filter: Pick<UsageFilter, 'providers' | 'repos'>,
+  filter: Pick<UsageFilter, 'providers' | 'repos' | 'includeAntigravity'>,
   joinedSession: boolean,
+  activity = false,
 ): { join: string; conditions: string[]; params: Param[] } {
   const conditions: string[] = [];
   const params: Param[] = [];
   if (filter.providers.length === 1) {
     conditions.push('ue.provider = ?');
     params.push(filter.providers[0]!);
+  }
+  if (filter.providers.length === 0) {
+    conditions.push(activity && filter.includeAntigravity ? "ue.provider = 'antigravity'" : '0');
   }
   const needsSession = joinedSession || filter.repos.length > 0;
   if (filter.repos.length > 0) {
@@ -95,12 +100,12 @@ export function readBucketTokens(
 export type Relationship = 'root' | 'native' | 'paseo' | 'unknown' | 'orphan';
 
 export interface RangeFact {
-  provider: UsageProvider;
+  provider: ActivityProvider;
   relationship: Relationship;
   /** Distinct sessions with at least one event in range. A resumed root counts once however many events it has. */
   sessions: number;
   /** Sum of `provider_total`: one provider, never mixed with the other. */
-  tokens: number;
+  tokens: number | null;
   events: number;
 }
 
@@ -117,21 +122,21 @@ END`;
  * relationship, so the group counts add up to the distinct-session counts, and the token sums add up to the provider totals.
  */
 export function readRangeFacts(db: Db, filter: UsageFilter): RangeFact[] {
-  const scope = eventScope(filter, true);
+  const scope = eventScope(filter, true, true);
   const conditions = ['ue.occurred_at >= ?', 'ue.occurred_at < ?', ...scope.conditions];
   const rows = db
     .prepare(
       `SELECT ue.provider AS provider, ${RELATIONSHIP_SQL} AS relationship,
               COUNT(DISTINCT ue.session_id) AS sessions, SUM(ue.provider_total) AS tokens, COUNT(*) AS events
-         FROM usage_event ue ${scope.join}
+         FROM ${filter.includeAntigravity ? 'report_activity' : 'usage_event'} ue ${scope.join}
         WHERE ${conditions.join(' AND ')}
         GROUP BY ue.provider, relationship`,
     )
     .all(filter.fromMs, filter.toMs, ...scope.params) as unknown as {
-    provider: UsageProvider;
+    provider: ActivityProvider;
     relationship: Relationship;
     sessions: number;
-    tokens: number;
+    tokens: number | null;
     events: number;
   }[];
   return rows.map((row) => ({
@@ -160,6 +165,7 @@ export function readCrewProviders(
     `EXISTS (SELECT 1 FROM usage_event ue WHERE ue.session_id = s.id AND ue.occurred_at >= ? AND ue.occurred_at < ?)`,
   ];
   const params: Param[] = [filter.fromMs, filter.toMs];
+  if (filter.providers.length === 0) return [];
   if (filter.providers.length === 1) {
     conditions.push('s.provider = ?');
     params.push(filter.providers[0]!);
@@ -234,7 +240,7 @@ export type RecordSessionRow = Omit<GroupSessionRow, 'rootId'>;
 
 interface RawRecordSession {
   id: number;
-  provider: UsageProvider;
+  provider: ActivityProvider;
   kind: RecordSessionRow['kind'];
   parent_session_id: number | null;
   parent_basis: 'native' | 'paseo' | null;
@@ -250,7 +256,7 @@ interface RawRecordSession {
   first_event_at: number | null;
   last_event_at: number | null;
   last_model: string | null;
-  tokens: number;
+  tokens: number | null;
 }
 
 /**
@@ -262,12 +268,13 @@ export function readRecordSessions(
   filter: UsageFilter,
   limit: number,
 ): { rows: RecordSessionRow[]; total: number } {
-  const scope = eventScope(filter, true);
+  const scope = eventScope(filter, true, true);
+  const events = filter.includeAntigravity ? 'report_activity' : 'usage_event';
   const conditions = ['ue.occurred_at >= ?', 'ue.occurred_at < ?', ...scope.conditions];
   const params: Param[] = [filter.fromMs, filter.toMs, ...scope.params];
   const total = db
     .prepare(
-      `SELECT COUNT(DISTINCT ue.session_id) AS n FROM usage_event ue ${scope.join} WHERE ${conditions.join(' AND ')}`,
+      `SELECT COUNT(DISTINCT ue.session_id) AS n FROM ${events} ue ${scope.join} WHERE ${conditions.join(' AND ')}`,
     )
     .get(...params) as { n: number };
   const rows = db
@@ -275,7 +282,7 @@ export function readRecordSessions(
       `SELECT s.id, s.provider, s.kind, s.parent_session_id, s.parent_basis, s.native_kind, s.recorded_name, s.name_source,
               s.provider_session_id, s.repo_id, s.paseo_agent_id, s.workspace_label, s.started_at, s.started_basis,
               s.first_event_at, s.last_event_at, s.last_model, SUM(ue.provider_total) AS tokens
-         FROM usage_event ue ${scope.join}
+         FROM ${events} ue ${scope.join}
         WHERE ${conditions.join(' AND ')}
         GROUP BY s.id
         ORDER BY tokens DESC, s.id

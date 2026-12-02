@@ -302,7 +302,7 @@ describe('the review routes through createApp', () => {
         for (const provider of ['codex', 'claude'] as const) {
           const tokens = (records.sessions ?? [])
             .filter((session) => session.provider === provider)
-            .reduce((total, session) => total + session.tokens, 0);
+            .reduce((total, session) => total + (session.tokens ?? 0), 0);
           expect(tokens, `${bucket.label} ${provider}`).toBe(bucket.tokens[provider]);
         }
       }

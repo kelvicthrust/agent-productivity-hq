@@ -97,7 +97,10 @@ export function SessionList({
           <SessionIdentity session={session} timeZone={timeZone} className="flex-1" />
           <span className="shrink-0 text-data font-semibold text-ink">
             {compact(session.tokens)}
-            <span className="sr-only"> {DRAWER_COPY.sessions.tokens}</span>
+            <span className="sr-only">
+              {' '}
+              {session.tokens === null ? 'Tokens unavailable' : DRAWER_COPY.sessions.tokens}
+            </span>
           </span>
         </li>
       ))}

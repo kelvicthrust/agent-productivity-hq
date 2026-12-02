@@ -208,6 +208,58 @@ describe('migration 005', () => {
   });
 });
 
+describe('migration 008', () => {
+  it('preserves existing provider sessions, references and owner links while enabling CLI activity', () => {
+    const previous = tempDir();
+    for (const { file, path, version } of listMigrations()) {
+      if (version < 8) writeFileSync(join(previous, file), readFileSync(path));
+    }
+    const db = new DatabaseSync(':memory:');
+    try {
+      migrate(db, previous);
+      db.exec(`
+        INSERT INTO source_state (source_id, status, last_success_at) VALUES ('codex', 'ok', 10);
+        INSERT INTO session (id, provider, provider_session_id, kind, started_at, started_basis, parent_session_id) VALUES
+          (1, 'codex', 'root', 'root', 1, 'first_event', NULL),
+          (2, 'codex', 'child', 'child', 2, 'first_event', 1);
+        INSERT INTO usage_event (provider, dedupe_key, session_id, occurred_at, model, provider_total)
+          VALUES ('codex', 'usage', 2, 3, 'fixture', 25);
+        INSERT INTO session_ref (session_id, kind, value, observed_at) VALUES (2, 'pr_url', 'https://github.com/owner/repo/pull/1', 3);
+        INSERT INTO repo (id, display_name, tracking_state, access_state, added_at)
+          VALUES ('owner/repo', 'owner/repo', 'active', 'ok', 0);
+        INSERT INTO pull_request (node_id, repo_id, number, title, url, merged_at, head_ref)
+          VALUES ('p', 'owner/repo', 1, 'One', 'https://github.com/owner/repo/pull/1', 4, 'topic');
+        INSERT INTO owner_link_decision (pr_node_id, session_id, decision, decided_at) VALUES ('p', 2, 'confirmed', 5);
+      `);
+      expect(migrate(db).applied).toContain('008_antigravity_activity.sql');
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
+      expect(db.prepare('SELECT parent_session_id FROM session WHERE id = 2').get()).toEqual({
+        parent_session_id: 1,
+      });
+      expect(db.prepare('SELECT session_id FROM session_ref').get()).toEqual({ session_id: 2 });
+      expect(db.prepare('SELECT session_id, decision FROM owner_link_decision').get()).toEqual({
+        session_id: 2,
+        decision: 'confirmed',
+      });
+      expect(db.prepare('SELECT provider_total FROM usage_event').get()).toEqual({
+        provider_total: 25,
+      });
+      expect(
+        db.prepare('SELECT last_success_at FROM source_state WHERE source_id = ?').get('codex'),
+      ).toEqual({ last_success_at: 10 });
+      expect(() =>
+        db.exec(`
+        INSERT INTO session (provider, provider_session_id, kind, started_at, started_basis)
+          VALUES ('antigravity', 'fixture', 'unknown', 2, 'first_event');
+      `),
+      ).not.toThrow();
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe('migration failures never alter the database', () => {
   const withBad = (second: string) => {
     const dir = join(tempDir(), 'migrations');

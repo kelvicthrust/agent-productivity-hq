@@ -72,6 +72,7 @@ export const RecordsResponse = z.object({
     .object({
       codex: UsageCoverage.optional(),
       claude: UsageCoverage.optional(),
+      antigravity: UsageCoverage.optional(),
       delivery: DeliveryCoverage.optional(),
     })
     .optional(),

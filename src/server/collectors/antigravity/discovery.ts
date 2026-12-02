@@ -7,6 +7,12 @@ import { classifyFsError } from '../ingest/errors.ts';
 
 type Surface = AntigravityDiscovery['surfaces']['cli'];
 
+export const MAX_DIRECTORY_ENTRIES = 2_048;
+
+export function transcriptPath(directory: string): string {
+  return join(directory, '.system_generated', 'logs', 'transcript.jsonl');
+}
+
 async function inspectTranscript(directory: string): Promise<Surface> {
   try {
     const system = join(directory, '.system_generated');
@@ -14,7 +20,7 @@ async function inspectTranscript(directory: string): Promise<Surface> {
     if (!(await lstat(system)).isDirectory() || !(await lstat(logs)).isDirectory()) {
       return { transcripts: 0, incomplete: false };
     }
-    const transcript = join(logs, 'transcript.jsonl');
+    const transcript = transcriptPath(directory);
     if (!(await lstat(transcript)).isFile()) return { transcripts: 0, incomplete: false };
     await access(transcript, constants.R_OK);
     return { transcripts: 1, incomplete: false };
@@ -22,8 +28,6 @@ async function inspectTranscript(directory: string): Promise<Surface> {
     return { transcripts: 0, incomplete: classifyFsError(error).kind !== 'notfound' };
   }
 }
-
-const MAX_DIRECTORY_ENTRIES = 2_048;
 
 async function inspectSurface(gemini: string, surface: string): Promise<Surface> {
   const result: Surface = { transcripts: 0, incomplete: false };

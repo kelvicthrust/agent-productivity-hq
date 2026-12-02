@@ -117,6 +117,9 @@ function coverageOf(db: Db, scope: Scope, span: ReviewSpan, login: string | null
     notes.push('Some tracked repositories are inaccessible to GitHub sync.');
 
   const sources = new Map(readSourceStates(db).map((row) => [row.sourceId, row]));
+  if (scope.provider === 'antigravity') {
+    notes.push('Antigravity session evidence is unavailable for Work Review.');
+  }
   for (const provider of providersInScope(scope.provider)) {
     const row = sources.get(provider);
     const stale = row?.extra['staleAfter'];
