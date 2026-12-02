@@ -89,6 +89,20 @@ Two owner-supplied identifiers resolved to separate forks. Local CLI diagnostic 
 
 The fork's saved counter rows were later and their step indexes followed the original's last recorded counter step. In-memory byte comparisons of checkpointed SQLite step payloads showed the complete original prefix in each fork database. The CLI JSONL wrote only new activity in both cases. A candidate key of conversation UUID, step index, and occurrence time gave the same result under reverse reads and re-reads. These fixtures pass the fork check for the observed CLI builds. Rewind, retry, compaction, child sessions, overlapping roots, App and IDE coverage, and normalized token arithmetic remain separate checks. Retained evidence contains aggregate results. Provider files and their sidecars were left untouched.
 
+Use the [fork checker](../../scripts/antigravity-fork-check.ts) to repeat the JSONL portion with a pair whose lineage has already been established:
+
+```sh
+node scripts/antigravity-fork-check.ts <original-uuid> <fork-uuid>
+```
+
+The script reads the pair twice in opposite orders and prints only aggregate results. It checks whether each file has distinct dated counter steps and whether the fork starts after the original's last saved counter step. Use settled fixtures, with the original paused at the branch point. The argument order describes the known lineage. Copies rewritten with both new dates and new indexes can pass this ordering check. Use the known lineage and the observed history independently when qualifying event ownership.
+
+### ACP cancellation, resubmission, and compaction
+
+Two isolated synthetic tests on `agy` 1.5.22 used the official ACP stdio server, verified a Neon selection, supplied no MCP servers, and rejected interactive tool access. A `session/cancel` sent during a prompt returned `cancelled` and left zero dated counter rows. Resubmitting the same prompt ended normally and added one dated counter row. This verifies client resubmission after cancellation in that test. Provider-internal retries remain unmeasured. [ACP cancellation](https://agentclientprotocol.com/protocol/v1/prompt-turn#cancellation)
+
+The runtime advertised `/compact`. A short Neon turn left one dated counter row, compaction preserved that row and added one, and a follow-up added a third. The original fields stayed identical, and all three rows had distinct step and timestamp keys. The runtime advertised neither `/rewind` nor `/undo` over ACP. Rewind remains unverified. [ACP commands](https://agentclientprotocol.com/protocol/v1/slash-commands) · [Antigravity compaction](https://antigravity.google/docs/cli/conversations/#compacting-long-sessions-with-compact)
+
 ## Paseo launcher and account limits
 
 - Paseo’s built-in provider uses the `antigravity` ID and launches the installed CLI on the daemon host. Paseo **v0.17.1** shipped the change to `agy acp` and listed Antigravity CLI **1.5.0** as the minimum. The current provider setup guide specifies **1.5.1 or later**. It supports CLI session import, reopen/history, approval prompts, and Default, Accept edits, Plan, and Full access modes. Full access is the current default. Older Paseo releases launched the streaming JSON integration in Full access and did not replay history after restart. Verify the installed daemon version before relying on ACP behavior. [Paseo v0.17.1 release](https://github.com/getpaseo/paseo/releases/tag/v0.17.1), [ACP migration](https://github.com/getpaseo/paseo/pull/10193), [current Paseo provider docs](https://paseo.sh/docs/supported-providers/antigravity), [older provider history](https://github.com/getpaseo/paseo/issues/1131).
