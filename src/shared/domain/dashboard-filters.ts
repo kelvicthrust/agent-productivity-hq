@@ -1,5 +1,5 @@
 type Granularity = 'day' | 'week' | 'month';
-type ProviderFilter = 'all' | 'codex' | 'claude';
+type ProviderFilter = 'all' | 'codex' | 'claude' | 'antigravity';
 type AuthorFilter = 'mine' | 'all';
 
 // The URL filter codec (TECH › State ownership: filters are URL state). The six filter keys are the same ones every
@@ -22,7 +22,7 @@ export const FILTER_KEYS = ['start', 'end', 'gran', 'repos', 'provider', 'author
 const RANGE_BOUND_KEYS = ['sel'] as const;
 
 const GRANULARITIES: readonly Granularity[] = ['day', 'week', 'month'];
-const PROVIDERS: readonly ProviderFilter[] = ['all', 'codex', 'claude'];
+const PROVIDERS: readonly ProviderFilter[] = ['all', 'codex', 'claude', 'antigravity'];
 const AUTHORS: readonly AuthorFilter[] = ['mine', 'all'];
 
 export interface FilterContext {

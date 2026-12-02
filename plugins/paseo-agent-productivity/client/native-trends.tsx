@@ -25,7 +25,7 @@ import {
   useDashboardQuery,
   useReportFilters,
 } from './native-reporting.tsx';
-import { useDashboardLayout, usePalette } from './native-ui.tsx';
+import { NativeText, useDashboardLayout, usePalette } from './native-ui.tsx';
 
 export function NativeTrends() {
   const { filters } = useDashboard();
@@ -268,10 +268,18 @@ function Models({ columns, wide }: { columns: 1 | 2; wide: boolean }) {
       scope={`${usageScope(filters)} · share within each provider; providers aren’t compared on one scale`}
     >
       {data ? (
-        <View style={{ flexDirection: columns === 2 ? 'row' : 'column', gap: 16 }}>
-          {providersInScope(filters.provider).map((id) => (
-            <ProviderModels key={id} provider={id} share={data[id]} wide={wide} />
-          ))}
+        <View style={{ gap: 16 }}>
+          <View style={{ flexDirection: columns === 2 ? 'row' : 'column', gap: 16 }}>
+            {providersInScope(filters.provider).map((id) => (
+              <ProviderModels key={id} provider={id} share={data[id]} wide={wide} />
+            ))}
+          </View>
+          {data.antigravity && (
+            <View style={{ gap: 8 }}>
+              <ReportProviderLabel provider="antigravity" strong />
+              <NativeText tone="foregroundMuted">Token share by model unavailable</NativeText>
+            </View>
+          )}
         </View>
       ) : (
         <ReportLoading

@@ -1,7 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { NativeAccount } from './native-accounts.tsx';
-import { NativeAntigravityDiscovery } from './native-antigravity-discovery.tsx';
+import {
+  NativeAntigravityDiscovery,
+  NativeAntigravityLocations,
+} from './native-antigravity-discovery.tsx';
 import { useNativeAction } from './native-api.ts';
 import { formatDay, formatInstant, int } from './native-report-details.tsx';
 import { NativeRepos } from './native-repos.tsx';
@@ -25,7 +28,13 @@ import {
   usePalette,
 } from './native-ui.tsx';
 
-const sourceNames = { codex: 'Codex', claude: 'Claude Code', paseo: 'Paseo', github: 'GitHub' };
+const sourceNames = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+  paseo: 'Paseo',
+  github: 'GitHub',
+};
 const stateNames = {
   checking: 'Looking…',
   ok: 'Found',
@@ -421,12 +430,16 @@ function SourceRow({
   first,
   refresh,
   clock,
+  locations,
+  checkLocations,
 }: {
   source: SourceStatus;
   compact: boolean;
   first: boolean;
   refresh: ReturnType<typeof useDashboardRefresh>;
   clock: ReportTime;
+  locations?: ReactNode;
+  checkLocations?: ReactNode;
 }) {
   const colors = usePalette();
   const status = sourceStatus(source);
@@ -504,8 +517,16 @@ function SourceRow({
             {source.retentionNote}
           </ReportText>
         )}
+        {locations}
       </View>
-      <View style={{ alignSelf: compact ? 'flex-start' : undefined }}>
+      <View
+        style={{
+          alignSelf: compact ? 'flex-start' : undefined,
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          gap: 8,
+        }}
+      >
         <NativeButton
           label={retry ? 'Retry' : checkAgain ? 'Check again' : 'Refresh'}
           icon="RefreshCw"
@@ -514,6 +535,7 @@ function SourceRow({
           primary={retry}
           onPress={() => refresh.refresh(source.id)}
         />
+        {checkLocations}
       </View>
     </View>
   );
@@ -543,6 +565,22 @@ export function NativeSources({
       : null;
   const hooks = roster.data?.exactPrompts;
   const sourceRows = data?.sources?.filter((source) => source.id !== 'github') ?? [];
+  const hasHistoryRow = sourceRows.some((source) => source.id === 'antigravity');
+  const antigravity = data?.antigravityDiscovery;
+  const checkLocations = (
+    <NativeButton
+      label={hasHistoryRow ? 'Check locations' : 'Check again'}
+      accessibilityLabel="Check again for Antigravity records"
+      icon="RefreshCw"
+      disabled={checkAntigravity.busy}
+      onPress={() =>
+        void checkAntigravity.run(async (signal) => {
+          await request('discover');
+          if (!signal.aborted) await invalidate();
+        })
+      }
+    />
+  );
   const ownerAction = (label: string) => (
     <NativeButton label={label} onPress={onOpenOwnerSettings} />
   );
@@ -563,32 +601,21 @@ export function NativeSources({
                 first={index === 0}
                 refresh={refresh}
                 clock={bootstrap}
+                locations={
+                  source.id === 'antigravity' &&
+                  antigravity && <NativeAntigravityLocations discovery={antigravity} />
+                }
+                checkLocations={source.id === 'antigravity' && antigravity && checkLocations}
               />
             ))}
           </View>
-        ) : !data.antigravityDiscovery ? (
+        ) : !antigravity ? (
           <ReportText muted>
             Nothing has been checked yet. Use Refresh all to look for records on this machine.
           </ReportText>
         ) : null}
-        {data.antigravityDiscovery && (
-          <NativeAntigravityDiscovery
-            discovery={data.antigravityDiscovery}
-            action={
-              <NativeButton
-                label="Check again"
-                accessibilityLabel="Check again for Antigravity records"
-                icon="RefreshCw"
-                disabled={checkAntigravity.busy}
-                onPress={() =>
-                  void checkAntigravity.run(async (signal) => {
-                    await request('discover');
-                    if (!signal.aborted) await invalidate();
-                  })
-                }
-              />
-            }
-          />
+        {antigravity && !hasHistoryRow && (
+          <NativeAntigravityDiscovery discovery={antigravity} action={checkLocations} />
         )}
         <NativeProblem message={checkAntigravity.problem} />
       </NativeCard>

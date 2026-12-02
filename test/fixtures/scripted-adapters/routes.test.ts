@@ -168,6 +168,7 @@ describe('POST /api/refresh', () => {
     const t = appFor({ adapters: [scriptedAdapter('codex', [succeeds()])] });
     const withEmpty = RefreshRun.parse(await (await t.post('/api/refresh', '{}')).json());
     expect(Object.keys(withEmpty.sources).sort()).toEqual([
+      'antigravity',
       'chatgpt_account',
       'claude',
       'codex',

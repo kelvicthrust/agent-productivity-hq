@@ -53,7 +53,8 @@ export interface AlignedChartProps {
   /** The heading's level. Overview's cards use 2; a chart nested under a page section can use 3. */
   headingLevel?: 2 | 3;
   /** Providers to draw. Default: the providers the buckets carry. */
-  providers?: readonly Provider[];
+  providers?: readonly Provider[] | undefined;
+  activityOnlyProviderPresent?: boolean | undefined;
   /** `SeriesResponse.unavailableText`: said inside a long run of hatched history. */
   unavailableText?: string | null;
   /**
@@ -80,6 +81,7 @@ export function AlignedChart({
   scope,
   headingLevel = 2,
   providers: providerProp,
+  activityOnlyProviderPresent,
   unavailableText,
   state = 'ready',
   onRetry,
@@ -202,6 +204,11 @@ export function AlignedChart({
           {title}
         </Heading>
         {scope && <ScopeLine>{scope}</ScopeLine>}
+        {activityOnlyProviderPresent && (
+          <p className="text-caption text-ink-muted">
+            Antigravity token totals unavailable. Open a period to see retained sessions.
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">

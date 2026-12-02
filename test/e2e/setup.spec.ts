@@ -192,11 +192,13 @@ test.describe('a first launch', () => {
     }
     await expect(sourceRow(page, 'Paseo').getByText('Found', { exact: true })).toBeVisible();
     await expect(card(page, SOURCES_CARD)).toContainText(
-      '3 of 3 sources found. History starts where each source’s records start.',
+      '3 of 4 sources found. History starts where each source’s records start.',
     );
     const antigravity = sourceRow(page, 'Antigravity');
     await expect(antigravity.getByText('Discovery only')).toBeVisible();
-    await expect(antigravity.getByText('History and token totals unavailable')).toBeVisible();
+    await expect(
+      antigravity.getByText('Refresh imports retained CLI activity. Token totals unavailable.'),
+    ).toBeVisible();
     await expect(antigravity.getByText('Plan limits unavailable')).toBeVisible();
     await expect(antigravity.getByText('CLI · 0 transcript files')).toBeVisible();
     expect(await fields(page)).toEqual([]);
@@ -226,6 +228,7 @@ test.describe('a first launch', () => {
     writeFileSync(transcript, 'this is a synthetic transcript');
     await antigravity.getByRole('button', { name: 'Check again for Antigravity records' }).click();
     await expect(antigravity.getByText('CLI · 1 transcript file', { exact: true })).toBeVisible();
+    await expect(card(page, SOURCES_CARD)).toContainText('4 of 4 sources found.');
     expect(count(world, 'session')).toBe(0);
   });
 
@@ -433,7 +436,7 @@ test.describe('when there is nothing to find', () => {
     await expect(card(page, SOURCES_CARD).getByRole('listitem')).toHaveCount(3);
     await expect(sourceRow(page, 'Antigravity').getByText('Discovery only')).toBeVisible();
     await expect(sourceRow(page, 'Paseo')).toHaveCount(0);
-    await expect(card(page, SOURCES_CARD)).toContainText('2 of 2 sources found.');
+    await expect(card(page, SOURCES_CARD)).toContainText('2 of 3 sources found.');
   });
 
   test('says Access denied for a folder that is there and cannot be read, and Needs a password for a protected Paseo, then Retry sees the folder once it can be read', async ({
@@ -455,7 +458,7 @@ test.describe('when there is nothing to find', () => {
     const paseo = sourceRow(page, 'Paseo');
     await expect(paseo.getByText('Needs a password', { exact: true })).toBeVisible();
     await expect(paseo).toContainText('which this dashboard doesn’t support');
-    await expect(card(page, SOURCES_CARD)).toContainText('1 of 3 sources found.');
+    await expect(card(page, SOURCES_CARD)).toContainText('1 of 4 sources found.');
     // A password is never asked for: not a field, not a prompt.
     expect(await fields(page)).toEqual([]);
 

@@ -231,6 +231,10 @@ function entriesOf(tokens: NonNullable<Kpis['localTokens']>, trend: Trend): Prov
 
 function LocalTokens({ data, trend }: { data: Overview; trend: Trend }) {
   const copy = COPY.tokens;
+  const entries = entriesOf(data.kpis.localTokens ?? {}, trend);
+  if (data.antigravity) {
+    entries.push({ provider: 'antigravity', value: null, unavailable: 'Token totals unavailable' });
+  }
   return (
     <KpiCard
       label={copy.label}
@@ -238,7 +242,7 @@ function LocalTokens({ data, trend }: { data: Overview; trend: Trend }) {
       meta={copy.meta}
       className={PLACEMENT.tokens}
     >
-      <ProviderLedger entries={entriesOf(data.kpis.localTokens ?? {}, trend)} />
+      <ProviderLedger entries={entries} />
     </KpiCard>
   );
 }
@@ -268,12 +272,20 @@ function RootSessions({ data }: { data: Overview }) {
     <KpiCard
       label={copy.label}
       scope={copy.scope}
-      meta={roots?.value == null ? undefined : copy.unknown(roots.unknownRelationship ?? 0)}
+      meta={
+        roots?.value != null || roots?.unknownRelationship
+          ? copy.unknown(roots.unknownRelationship ?? 0)
+          : undefined
+      }
       className={PLACEMENT.roots}
     >
       {roots?.value == null ? (
         <KpiUnavailable>
-          {upcoming ? PERIOD_NOT_HAPPENED : COVERAGE_PHRASES.noLocalRecords}
+          {upcoming
+            ? PERIOD_NOT_HAPPENED
+            : roots?.unknownRelationship
+              ? 'Relationship unavailable'
+              : COVERAGE_PHRASES.noLocalRecords}
         </KpiUnavailable>
       ) : (
         <>
@@ -298,7 +310,11 @@ function ChildAgents({ data }: { data: Overview }) {
     >
       {agents?.value == null ? (
         <KpiUnavailable>
-          {upcoming ? PERIOD_NOT_HAPPENED : COVERAGE_PHRASES.noLocalRecords}
+          {upcoming
+            ? PERIOD_NOT_HAPPENED
+            : data.antigravity?.sessions
+              ? 'Parentage unavailable'
+              : COVERAGE_PHRASES.noLocalRecords}
         </KpiUnavailable>
       ) : (
         <>

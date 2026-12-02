@@ -29,7 +29,11 @@ export const PERIOD_LABEL: Record<Period, string> = {
 };
 
 /** Source rows by id: the two providers, Paseo (which adds identity to their sessions and is not a provider) and the GitHub sync (M6). */
-export const SOURCE_NAMES = { ...PROVIDER_NAMES, paseo: 'Paseo', github: 'GitHub' } as const;
+export const SOURCE_NAMES = {
+  ...PROVIDER_NAMES,
+  paseo: 'Paseo',
+  github: 'GitHub',
+} as const;
 
 /**
  * What a source brings in, for the sentences that count or name it. The local sources import sessions of usage; the GitHub sync

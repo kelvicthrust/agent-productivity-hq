@@ -1,7 +1,7 @@
 import { Modal, ScrollView } from '@getpaseo/plugin/client/ui';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import type { Provider, RecordsResponse } from '../shared/report-contracts.ts';
+import type { ActivityProvider, RecordsResponse } from '../shared/report-contracts.ts';
 import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
 import {
   deliveryScope,
@@ -36,7 +36,10 @@ export interface RecordPeriod {
 
 const standardLimit = 30;
 const expandedLimit = 100;
-const providers = ['codex', 'claude'] as const;
+const providers = ['codex', 'claude', 'antigravity'] as const;
+
+const canReportZero = (coverage: RecordsResponse['coverage']) =>
+  coverage?.antigravity === undefined && (measured(coverage?.codex) || measured(coverage?.claude));
 
 export function NativeRecords({ period, onClose }: { period: RecordPeriod; onClose(): void }) {
   const colors = usePalette();
@@ -62,9 +65,10 @@ export function NativeRecords({ period, onClose }: { period: RecordPeriod; onClo
   const data = query.data;
   const delivery = data?.coverage?.delivery;
   const prCount = delivery === 'ok' || delivery === 'syncing' ? (data?.prTotal ?? 0) : null;
-  const sessionCount = providers.some((provider) => measured(data?.coverage?.[provider]))
-    ? (data?.sessionTotal ?? 0)
-    : null;
+  const sessionCount =
+    (data?.sessionTotal ?? 0) > 0 || canReportZero(data?.coverage)
+      ? (data?.sessionTotal ?? 0)
+      : null;
   const tab = chosen ?? ((data?.prTotal ?? 0) > 0 ? 'prs' : 'sessions');
   const timezone = data?.scope?.timezone ?? bootstrap.timezone;
   const count = tab === 'prs' ? data?.prs?.length : data?.sessions?.length;
@@ -249,7 +253,7 @@ function SessionRecords({ data, timezone }: { data: RecordsResponse; timezone: s
       {inScope.map((provider) => (
         <SessionCoverage key={provider} provider={provider} value={coverage?.[provider]} />
       ))}
-      {sessions.length === 0 && inScope.some((provider) => measured(coverage?.[provider])) && (
+      {sessions.length === 0 && canReportZero(coverage) && (
         <NativeText tone="foregroundMuted">
           No recorded sessions in this period. Covered sources had no activity, so this is a true
           zero.
@@ -275,7 +279,11 @@ function SessionRecords({ data, timezone }: { data: RecordsResponse; timezone: s
               </View>
               <SessionIdentity session={session} timezone={timezone} />
               <Text
-                accessibilityLabel={`${compact(session.tokens)} tokens`}
+                accessibilityLabel={
+                  session.tokens === null
+                    ? 'Tokens unavailable'
+                    : `${compact(session.tokens)} tokens`
+                }
                 style={[reportData, { fontWeight: '600' }]}
               >
                 {compact(session.tokens)}
@@ -292,8 +300,8 @@ function SessionCoverage({
   provider,
   value,
 }: {
-  provider: Provider;
-  value?: NonNullable<RecordsResponse['coverage']>[Provider];
+  provider: ActivityProvider;
+  value?: NonNullable<RecordsResponse['coverage']>[ActivityProvider];
 }) {
   const text =
     value === 'unavailable'

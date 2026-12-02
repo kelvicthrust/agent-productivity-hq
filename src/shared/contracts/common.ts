@@ -11,12 +11,19 @@ export const Instant = z.iso.datetime();
 export const Int = z.int();
 
 export const Provider = z.enum(['codex', 'claude']);
-export const ProviderFilter = z.enum(['all', 'codex', 'claude']);
+export const ActivityProvider = z.enum(['codex', 'claude', 'antigravity']);
+export const ProviderFilter = z.enum(['all', ...ActivityProvider.options]);
 export const Granularity = z.enum(['day', 'week', 'month']);
 export const AuthorFilter = z.enum(['mine', 'all']);
 
 export const UsageCoverage = z.enum(['ok', 'partial', 'unavailable', 'stale', 'none', 'future']);
 export const DeliveryCoverage = z.enum(['ok', 'syncing', 'none', 'future']);
+
+export const AntigravityActivity = z.object({
+  coverage: UsageCoverage,
+  coveredFrom: DateString.nullable(),
+  sessions: Int,
+});
 
 /** A provider headline total. null when coverage is unavailable, none or future; 0 means covered with no activity. */
 export const TokenCount = Int.nullable();
@@ -35,6 +42,7 @@ export const Scope = z.object({
 });
 
 export type Provider = z.infer<typeof Provider>;
+export type ActivityProvider = z.infer<typeof ActivityProvider>;
 export type ProviderFilter = z.infer<typeof ProviderFilter>;
 export type Granularity = z.infer<typeof Granularity>;
 export type AuthorFilter = z.infer<typeof AuthorFilter>;

@@ -149,7 +149,12 @@ const presets: ReadonlyArray<[PeriodPreset, string]> = [
   ['last-12m', 'Last 12 months'],
 ];
 const granularity = { day: 'Day', week: 'Week', month: 'Month' } as const;
-const providers = { all: 'All providers', codex: 'Codex', claude: 'Claude Code' } as const;
+const providers = {
+  all: 'All providers',
+  codex: 'Codex',
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+} as const;
 const primaryPresets = presets.slice(0, 3);
 const quickPresets = presets.slice(3);
 

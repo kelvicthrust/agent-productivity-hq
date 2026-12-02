@@ -90,6 +90,11 @@ export function NativeSeriesChart({
           onChange={setMode}
         />
       </View>
+      {data?.antigravity && (
+        <NativeText tone="foregroundMuted" size={12}>
+          Antigravity token totals unavailable. Open a period to see retained sessions.
+        </NativeText>
+      )}
       {mode === 'table' ? (
         <SeriesTable
           buckets={data?.buckets ?? []}

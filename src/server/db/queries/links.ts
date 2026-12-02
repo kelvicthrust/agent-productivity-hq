@@ -147,7 +147,7 @@ export function readLinkInputs(db: Db): LinkInputs {
   const sessions = (
     db
       .prepare(
-        'SELECT id, provider, repo_id, git_branch, started_at, last_event_at FROM session ORDER BY id',
+        "SELECT id, provider, repo_id, git_branch, started_at, last_event_at FROM session WHERE provider <> 'antigravity' ORDER BY id",
       )
       .all() as unknown as {
       id: number;
@@ -264,7 +264,9 @@ export function readPair(db: Db, prNodeId: string, sessionId: number): PairState
     .get(prNodeId) as
     { node_id: string; repo_id: string; number: number; merged_at: number } | undefined;
   const session = db
-    .prepare('SELECT id, repo_id, started_at, last_event_at FROM session WHERE id = ?')
+    .prepare(
+      "SELECT id, repo_id, started_at, last_event_at FROM session WHERE id = ? AND provider <> 'antigravity'",
+    )
     .get(sessionId) as
     | { id: number; repo_id: string | null; started_at: number; last_event_at: number | null }
     | undefined;
@@ -473,6 +475,7 @@ export function readCandidateRows(
          FROM pull_request pr
          JOIN session s ON s.repo_id = pr.repo_id
         WHERE pr.node_id = ?1
+          AND s.provider <> 'antigravity'
           AND s.started_at <= ?3 AND COALESCE(s.last_event_at, s.started_at) >= ?2
           AND NOT (
             (EXISTS (SELECT 1 FROM pr_session_link l WHERE l.pr_node_id = pr.node_id AND l.session_id = s.id)

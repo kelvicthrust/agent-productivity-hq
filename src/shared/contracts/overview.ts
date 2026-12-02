@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { DeliveryCoverage, Instant, Int, Provider, Scope, TokenCount } from './common.ts';
+import {
+  AntigravityActivity,
+  DeliveryCoverage,
+  Instant,
+  Int,
+  Provider,
+  Scope,
+  TokenCount,
+} from './common.ts';
 import { AccountReport } from './accounts.ts';
 import { LinkHealth } from './link-health.ts';
 import { PullRequest } from './prs.ts';
@@ -57,6 +65,7 @@ export const OverviewResponse = z.object({
     lastRefreshAt: Instant.nullable().optional(),
     refreshFailed: z.boolean().optional(),
   }),
+  antigravity: AntigravityActivity.optional(),
   /** ChatGPT contributes its saved seven-day Codex quota when available. */
   accounts: z.array(AccountReport),
   repoRows: z.array(

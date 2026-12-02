@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Provider, UsageCoverage } from '../../../shared/contracts/common';
+import type { ActivityProvider, UsageCoverage } from '../../../shared/contracts/common';
 import { formatDayLong } from '../../../shared/domain/periods';
 import { providersInScope } from '../../../shared/domain/scope';
 import { Buddy } from '../../components/Buddy';
@@ -29,7 +29,7 @@ function LedgerCard({
   filters,
   children,
 }: {
-  provider: Provider;
+  provider: ActivityProvider;
   head: Head | undefined;
   loading: boolean;
   filters: Filters;
@@ -60,9 +60,11 @@ function LedgerCard({
           </h2>
           <ScopeLine usage={filters} />
         </div>
-        {hasFigures(coverage) && head?.sessions !== undefined && (
-          <span className="text-caption text-ink-muted">{count(head.sessions, 'session')}</span>
-        )}
+        {hasFigures(coverage) &&
+          head?.sessions !== undefined &&
+          (provider !== 'antigravity' || head.sessions > 0) && (
+            <span className="text-caption text-ink-muted">{count(head.sessions, 'session')}</span>
+          )}
       </div>
       {loading ? (
         <p role="status" className="text-copy text-ink-muted">
@@ -113,6 +115,25 @@ export function UsageLedgers({
         <LedgerCard provider="claude" head={categories?.claude} loading={loading} filters={filters}>
           {(note) => (
             <TokenLedger provider="claude" tokens={categories?.claude ?? {}} note={note} />
+          )}
+        </LedgerCard>
+      )}
+      {(categories?.antigravity || filters.provider === 'antigravity') && (
+        <LedgerCard
+          provider="antigravity"
+          head={categories?.antigravity}
+          loading={loading}
+          filters={filters}
+        >
+          {() => (
+            <div className="text-copy text-ink-muted">
+              <p>Token totals unavailable</p>
+              <p className="text-caption">
+                {categories?.antigravity?.coverage === 'stale'
+                  ? 'Activity from the last verified read.'
+                  : 'Activity from retained Antigravity CLI records.'}
+              </p>
+            </div>
           )}
         </LedgerCard>
       )}

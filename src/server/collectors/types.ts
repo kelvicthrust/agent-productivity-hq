@@ -12,7 +12,7 @@ import type { Logger } from '../lib/logger.ts';
  * The ids are the ones `POST /api/refresh` accepts (`RefreshRequest` in shared/contracts/sources.ts).
  */
 export const REFRESH_STAGES = [
-  ['codex', 'claude'],
+  ['codex', 'claude', 'antigravity'],
   ['paseo'],
   ['github'],
   ['chatgpt_account'],

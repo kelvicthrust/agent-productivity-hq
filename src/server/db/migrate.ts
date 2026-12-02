@@ -97,8 +97,14 @@ export function migrate(db: Db, dir: string = MIGRATIONS_DIR): MigrationResult {
   const pending = migrations.filter((m) => m.version > from);
   if (pending.length === 0) return { from, to: from, applied: [] };
 
+  // SQLite's table rebuild procedure keeps references pointed at the replacement table. The
+  // opt-out is connection-local and must happen before BEGIN; check references before COMMIT.
+  const rebuildsSessions = pending.some(({ file }) => file === '008_antigravity_activity.sql');
+  const restoreForeignKeys =
+    rebuildsSessions && db.prepare('PRAGMA foreign_keys').get()?.['foreign_keys'] === 1;
   let running: Migration | undefined;
   try {
+    if (restoreForeignKeys) db.exec('PRAGMA foreign_keys = OFF');
     inTransaction(db, () => {
       for (const migration of pending) {
         running = migration;
@@ -106,6 +112,9 @@ export function migrate(db: Db, dir: string = MIGRATIONS_DIR): MigrationResult {
         db.prepare(
           "INSERT INTO app_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         ).run(String(migration.version));
+      }
+      if (rebuildsSessions && db.prepare('PRAGMA foreign_key_check').get()) {
+        throw new Error('A migration left an invalid reference.');
       }
     });
   } catch (error) {
@@ -116,6 +125,8 @@ export function migrate(db: Db, dir: string = MIGRATIONS_DIR): MigrationResult {
       running?.version ?? null,
       { cause: error },
     );
+  } finally {
+    if (restoreForeignKeys) db.exec('PRAGMA foreign_keys = ON');
   }
   return { from, to: latest, applied: pending.map((m) => m.file) };
 }

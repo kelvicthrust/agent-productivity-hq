@@ -112,7 +112,7 @@ Finish calls `POST /api/setup/complete`, remains on Repositories while pending, 
   | `start`, `end` | date | current Monday-start week (owner decision r6) | all dated records | `lookbackStart ≤ start ≤ end`. `end` may run past today only up to the end of the current week or month (the period presets). Out of range → `400 invalid_range`. |
   | `gran` | `day`\|`week`\|`month` | `day` for ≤ 45 days, `week` for ≤ 200, else `month` | buckets | — |
   | `repos` | comma-separated canonical ids | all | local usage **and** delivery | Unknown ids are ignored and echoed in `scope.ignoredRepos`. When set, sessions with unknown or untracked repo are excluded (design copy). |
-  | `provider` | `all`\|`codex`\|`claude` | `all` | local usage only | — |
+  | `provider` | `all`\|`codex`\|`claude`\|`antigravity` | `all` | local usage only | — |
   | `author` | `mine`\|`all` | `mine` | delivery only | `mine` = PR author equals the connected GitHub login |
 
   Every response echoes the applied `scope` so the UI can print scope lines.
@@ -194,7 +194,7 @@ components:
     end: { name: end, in: query, schema: { type: string, format: date } }
     gran: { name: gran, in: query, schema: { type: string, enum: [day, week, month] } }
     repos: { name: repos, in: query, description: comma-separated canonical owner/name ids, schema: { type: string } }
-    provider: { name: provider, in: query, schema: { type: string, enum: [all, codex, claude], default: all } }
+    provider: { name: provider, in: query, schema: { type: string, enum: [all, codex, claude, antigravity], default: all } }
     author: { name: author, in: query, schema: { type: string, enum: [mine, all], default: mine } }
   headers:
     AgentProductivityRequest: { description: Required on non-GET requests, schema: { type: string, const: "1" } }
@@ -332,7 +332,7 @@ components:
         gran: { type: string, enum: [day, week, month] }
         repos: { type: array, items: { type: string } }
         ignoredRepos: { type: array, items: { type: string } }
-        provider: { type: string, enum: [all, codex, claude] }
+        provider: { type: string, enum: [all, codex, claude, antigravity] }
         author: { type: string, enum: [mine, all] }
         timezone: { type: string, description: IANA zone of the report }
     UsageCoverage:
@@ -370,6 +370,14 @@ components:
             codex: { $ref: "#/components/schemas/UsageCoverage" }
             claude: { $ref: "#/components/schemas/UsageCoverage" }
             rail: { $ref: "#/components/schemas/UsageCoverage" }
+    AntigravityActivity:
+      description: Retained CLI activity. Numeric token coverage is unavailable.
+      type: object
+      required: [coverage, coveredFrom, sessions]
+      properties:
+        coverage: { $ref: "#/components/schemas/UsageCoverage" }
+        coveredFrom: { type: [string, "null"], format: date }
+        sessions: { type: integer }
     AntigravityDiscovery:
       description: Passive discovery of the executable on PATH and readable files in the three default transcript locations.
       type: object
@@ -394,7 +402,7 @@ components:
       type: object
       required: [id, name, status]
       properties:
-        id: { type: string, enum: [codex, claude, paseo, github], description: "M6: github is the PR sync's own row (its latest attempt, last success, rate-limit or reconnect message). The Sources page lists codex, claude and paseo under On this machine; github appears in the GitHub and tracked-repository sections and in the banner, Retry and issue count like any source." }
+        id: { type: string, enum: [codex, claude, antigravity, paseo, github], description: The GitHub row describes PR sync. Other rows describe local sources. Antigravity covers retained CLI activity. }
         name: { type: string }
         status: { type: string, enum: [checking, ok, partial, failed, notfound, denied, notrunning, needspassword] }
         location: { type: [string, "null"], description: path or URL shown in mono }
@@ -466,7 +474,7 @@ components:
       required: [id, provider, kind, nameLead, named, providerSessionRef, tokens, startedAt, startedBasis, firstEventAt, lastEventAt, linkStatus, linkedPrs]
       properties:
         id: { type: integer }
-        provider: { $ref: "#/components/schemas/Provider" }
+        provider: { type: string, enum: [codex, claude, antigravity] }
         kind: { type: string, enum: [root, child, unknown] }
         relationshipLabel: { type: string, enum: ["Root session", "Native subagent", "Paseo child agent", "Unknown relationship"] }
         nameLead: { type: string, description: recorded name, else relationshipLabel (never invented) }
@@ -477,7 +485,7 @@ components:
         repo: { type: [string, "null"] }
         repoGroup: { type: string, enum: [tracked, untracked, unknown] }
         model: { type: string }
-        tokens: { type: integer, description: provider_total within the requested scope }
+        tokens: { type: [integer, "null"], description: In-scope provider total or null for unmeasured tokens }
         startedAt:
           type: string
           format: date-time
@@ -871,6 +879,7 @@ paths:
                 properties:
                   scope: { $ref: "#/components/schemas/Scope" }
                   linkHealth: { $ref: "#/components/schemas/LinkHealth" }
+                  antigravity: { $ref: "#/components/schemas/AntigravityActivity" }
                   kpis:
                     type: object
                     properties:
@@ -903,7 +912,7 @@ paths:
     get:
       parameters: [ { $ref: "#/components/parameters/start" }, { $ref: "#/components/parameters/end" }, { $ref: "#/components/parameters/gran" }, { $ref: "#/components/parameters/repos" }, { $ref: "#/components/parameters/provider" }, { $ref: "#/components/parameters/author" } ]
       responses:
-        "200": { description: Buckets, content: { application/json: { schema: { type: object, required: [scope, buckets], properties: { scope: { $ref: "#/components/schemas/Scope" }, buckets: { type: array, items: { $ref: "#/components/schemas/Bucket" } }, unavailableText: { type: [string, "null"], example: "History unavailable before Mar 14, 2026" } } } } } }
+        "200": { description: Buckets, content: { application/json: { schema: { type: object, required: [scope, buckets], properties: { scope: { $ref: "#/components/schemas/Scope" }, buckets: { type: array, items: { $ref: "#/components/schemas/Bucket" } }, antigravity: { $ref: "#/components/schemas/AntigravityActivity" }, unavailableText: { type: [string, "null"], example: "History unavailable before Mar 14, 2026" } } } } } }
         "400": { $ref: "#/components/responses/Error" }
   /api/year:
     get:
@@ -915,7 +924,7 @@ paths:
       parameters: [ { $ref: "#/components/parameters/start" }, { $ref: "#/components/parameters/end" }, { $ref: "#/components/parameters/repos" }, { $ref: "#/components/parameters/provider" }, { $ref: "#/components/parameters/author" }, { name: limit, in: query, schema: { type: integer, default: 30, maximum: 100 } } ]
       description: start/end here are one bucket's dates, as /api/series gives them. A bucket that runs past today is read as it is (nothing exists after today; coverage is judged over the elapsed days). limit cuts each list, never the totals; a limit outside 1..100 is 400 invalid_input with details.fields.limit.
       responses:
-        "200": { description: Records in a bucket, content: { application/json: { schema: { type: object, properties: { scope: { $ref: "#/components/schemas/Scope" }, prs: { type: array, items: { $ref: "#/components/schemas/PullRequest" } }, prTotal: { type: integer }, sessions: { type: array, items: { $ref: "#/components/schemas/Session" } }, sessionTotal: { type: integer }, coverage: { type: object, properties: { codex: { $ref: "#/components/schemas/UsageCoverage" }, claude: { $ref: "#/components/schemas/UsageCoverage" }, delivery: { $ref: "#/components/schemas/DeliveryCoverage" } } } } } } } }
+        "200": { description: Records in a bucket, content: { application/json: { schema: { type: object, properties: { scope: { $ref: "#/components/schemas/Scope" }, prs: { type: array, items: { $ref: "#/components/schemas/PullRequest" } }, prTotal: { type: integer }, sessions: { type: array, items: { $ref: "#/components/schemas/Session" } }, sessionTotal: { type: integer }, coverage: { type: object, properties: { codex: { $ref: "#/components/schemas/UsageCoverage" }, claude: { $ref: "#/components/schemas/UsageCoverage" }, antigravity: { $ref: "#/components/schemas/UsageCoverage" }, delivery: { $ref: "#/components/schemas/DeliveryCoverage" } } } } } } } }
         "400": { $ref: "#/components/responses/Error" }
   /api/prs:
     get:
@@ -955,6 +964,7 @@ paths:
                   scope: { $ref: "#/components/schemas/Scope" }
                   codex: { type: object, properties: { coverage: { $ref: "#/components/schemas/UsageCoverage" }, coveredFrom: { type: [string, "null"], format: date }, sessions: { type: integer }, input: { type: integer }, cachedInput: { type: integer, description: subset of input }, output: { type: integer }, reasoning: { type: integer, description: subset of output }, total: { type: integer, description: input + output } } }
                   claude: { type: object, properties: { coverage: { $ref: "#/components/schemas/UsageCoverage" }, coveredFrom: { type: [string, "null"], format: date }, sessions: { type: integer }, inputUncached: { type: integer }, cacheWrite: { type: integer }, cacheRead: { type: integer }, output: { type: integer }, total: { type: integer, description: sum of the four } } }
+                  antigravity: { $ref: "#/components/schemas/AntigravityActivity" }
                   paseoNote: { type: [string, "null"], description: partial/unmapped Paseo note shown above the tree }
   /api/usage/groups:
     get:
@@ -970,7 +980,7 @@ paths:
     get:
       parameters: [ { $ref: "#/components/parameters/start" }, { $ref: "#/components/parameters/end" }, { $ref: "#/components/parameters/repos" }, { $ref: "#/components/parameters/provider" } ]
       responses:
-        "200": { description: Share within each provider (never across), content: { application/json: { schema: { type: object, properties: { codex: { $ref: "#/components/schemas/ModelShare" }, claude: { $ref: "#/components/schemas/ModelShare" } } } } } }
+        "200": { description: Share within each provider (never across), content: { application/json: { schema: { type: object, properties: { codex: { $ref: "#/components/schemas/ModelShare" }, claude: { $ref: "#/components/schemas/ModelShare" }, antigravity: { $ref: "#/components/schemas/AntigravityActivity" } } } } } }
         "400": { $ref: "#/components/responses/Error" }
   /api/sources:
     get:
@@ -1116,7 +1126,7 @@ paths:
   /api/refresh:
     post:
       parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
-      requestBody: { content: { application/json: { schema: { type: object, properties: { sources: { type: array, items: { type: string, enum: [codex, claude, paseo, github, chatgpt_account] }, description: omitted = all } } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, properties: { sources: { type: array, items: { type: string, enum: [codex, claude, antigravity, paseo, github, chatgpt_account] }, description: omitted = all } } } } } }
       responses:
         "202": { description: Started, content: { application/json: { schema: { $ref: "#/components/schemas/RefreshRun" } } } }
         "409": { $ref: "#/components/responses/Error" }

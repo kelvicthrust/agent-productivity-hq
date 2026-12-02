@@ -107,6 +107,14 @@ export function ModelShares({ filters }: { filters: Filters }) {
         {providersInScope(filters.provider).map((provider) => (
           <ProviderShare key={provider} provider={provider} share={data[provider]} />
         ))}
+        {data.antigravity && (
+          <div className="flex min-w-0 flex-col gap-2">
+            <h3 className="flex items-center gap-1.5 text-label font-semibold text-ink">
+              <Buddy kind="antigravity" size={15} /> Antigravity
+            </h3>
+            <p className="text-copy text-ink-muted">Token share by model unavailable</p>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -21,6 +21,7 @@ export function pruneBefore(db: Db, cutoffMs: number): PruneCounts {
     count('DELETE FROM work_review_note WHERE day_start < ?', cutoffMs);
     count('DELETE FROM work_review_version WHERE period_start < ?', cutoffMs);
     const usageEvents = count('DELETE FROM usage_event WHERE occurred_at < ?', cutoffMs);
+    count('DELETE FROM antigravity_activity WHERE occurred_at < ?', cutoffMs);
 
     const oldPrs = '(SELECT node_id FROM pull_request WHERE merged_at < ?)';
     const prLinks = count(`DELETE FROM pr_session_link WHERE pr_node_id IN ${oldPrs}`, cutoffMs);
@@ -57,6 +58,7 @@ export function pruneBefore(db: Db, cutoffMs: number): PruneCounts {
 
 const ORPHANS =
   'SELECT id FROM session s WHERE NOT EXISTS (SELECT 1 FROM usage_event e WHERE e.session_id = s.id)' +
+  ' AND NOT EXISTS (SELECT 1 FROM antigravity_activity a WHERE a.session_id = s.id)' +
   ' AND NOT EXISTS (SELECT 1 FROM session c WHERE c.parent_session_id = s.id)' +
   ' AND NOT EXISTS (SELECT 1 FROM owner_link_decision d WHERE d.session_id = s.id)' +
   ' AND NOT EXISTS (SELECT 1 FROM claude_legacy_candidate c WHERE c.candidate_session_id = s.id)';

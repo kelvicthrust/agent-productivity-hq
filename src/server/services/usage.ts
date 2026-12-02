@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Scope } from '../../shared/contracts/common.ts';
+import type { ActivityProvider, Scope } from '../../shared/contracts/common.ts';
 import { ApiError } from '../../shared/contracts/errors.ts';
 import type {
   Session,
@@ -20,9 +20,16 @@ import {
   todayIn,
 } from '../../shared/domain/periods.ts';
 import { LINK_ORDER, linkedClassOf } from '../../shared/domain/linking.ts';
-import { resolveScope, providersInScope, type RawFilters } from '../../shared/domain/scope.ts';
+import {
+  includesAntigravity,
+  resolveScope,
+  providersInScope,
+  type RawFilters,
+} from '../../shared/domain/scope.ts';
 import { claudeTotal, codexTotal } from '../../shared/domain/tokens.ts';
 import type { Db } from '../db/open.ts';
+import { countActivitySessions, summarizeActivity } from '../db/queries/antigravity.ts';
+import { getSourceState } from '../db/queries/sources.ts';
 import { readRepoAliases } from '../db/queries/repos.ts';
 import {
   UNKNOWN_GROUP,
@@ -40,7 +47,6 @@ import {
   type RepoStateRow,
   type SourceStateRow,
   type UsageFilter,
-  type UsageProvider,
 } from '../db/queries/usage.ts';
 
 // The Usage page's server half: the per-provider ledgers, the group summaries and the paged session tree. Every figure is
@@ -93,6 +99,7 @@ function filterOf(scope: Scope): UsageFilter {
     fromMs: bounds.start,
     toMs: bounds.end,
     providers: providersInScope(scope.provider),
+    includeAntigravity: includesAntigravity(scope.provider),
     repos: scope.repos,
   };
 }
@@ -148,6 +155,8 @@ export function buildCategories(db: Db, scope: Scope, ctx: UsageContext): UsageC
   const span = { start: scope.start, end: minDate(scope.end, today) };
 
   const out: UsageCategories = { scope, paseoNote: paseoNote(sources.get('paseo')) };
+  const antigravity = antigravityActivityOf(db, scope, today);
+  if (antigravity) out.antigravity = antigravity;
   for (const provider of providersInScope(scope.provider)) {
     const input = sourceCoverage(sources.get(provider), ctx.timezone, today);
     const coverage = providerCoverage(span, input, today);
@@ -158,6 +167,32 @@ export function buildCategories(db: Db, scope: Scope, ctx: UsageContext): UsageC
     else out.claude = hasFigures ? { ...head, ...claudeLedger(row) } : head;
   }
   return out;
+}
+
+/** Activity coverage describes retained records. It never establishes a numeric token total. */
+export function antigravityActivityOf(
+  db: Db,
+  scope: Scope,
+  today: string,
+): UsageCategories['antigravity'] {
+  if (!includesAntigravity(scope.provider)) return undefined;
+  const state = getSourceState(db, 'antigravity');
+  if (!state && scope.provider === 'all') return undefined;
+  const { oldest, stale } = summarizeActivity(db);
+  const coveredFrom = oldest === null ? null : dateInZone(oldest, scope.timezone);
+  const bounds = rangeBounds(scope.start, scope.end, scope.timezone);
+  const sessions = scope.repos.length ? 0 : countActivitySessions(db, bounds.start, bounds.end);
+  const coverage = providerCoverage(
+    { start: scope.start, end: minDate(scope.end, today) },
+    { found: coveredFrom !== null, oldestDate: coveredFrom },
+    today,
+  );
+  return {
+    coverage:
+      coverage === 'ok' || coverage === 'partial' ? (stale ? 'stale' : 'partial') : coverage,
+    coveredFrom,
+    sessions,
+  };
 }
 
 /** Codex: `cachedInput` is part of `input` and `reasoning` part of `output`, so the total is input + output and nothing else. */
@@ -200,7 +235,8 @@ export function buildGroups(db: Db, scope: Scope): UsageGroups {
     const entry = totals.get(row.group) ?? { roots: 0, sessions: 0, tokens: {} };
     entry.roots += row.roots;
     entry.sessions += row.sessions;
-    entry.tokens[row.provider] = (entry.tokens[row.provider] ?? 0) + row.tokens;
+    if (row.tokens !== null)
+      entry.tokens[row.provider] = (entry.tokens[row.provider] ?? 0) + row.tokens;
     totals.set(row.group, entry);
   }
 
@@ -297,7 +333,7 @@ function relationshipLabel(row: GroupSessionRow): RelationshipLabel {
 }
 
 /** "thread 7f3a…2c91" (Codex) or "session d2a7…551c" (Claude): the shortened id the row shows under "Session ID:". */
-export function shortSessionRef(provider: UsageProvider, providerSessionId: string): string {
+export function shortSessionRef(provider: ActivityProvider, providerSessionId: string): string {
   const short =
     providerSessionId.length > 9
       ? `${providerSessionId.slice(0, 4)}…${providerSessionId.slice(-4)}`

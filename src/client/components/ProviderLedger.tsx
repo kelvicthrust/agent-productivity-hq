@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Provider } from '../../shared/contracts/common';
+import type { ActivityProvider } from '../../shared/contracts/common';
 import { PROVIDER_NAMES } from '../lib/copy';
 import { compact } from '../lib/format';
 import { Buddy } from './Buddy';
@@ -17,7 +17,7 @@ import { Buddy } from './Buddy';
 // builds the words and the trend; this component only lays them out.
 
 export interface ProviderLedgerEntry {
-  provider: Provider;
+  provider: ActivityProvider;
   /** The figure, or null when there is none to give. 0 means covered with no activity. */
   value: number | null;
   /** Stands where the figure would be when `value` is null: "No local records", "History unavailable". */

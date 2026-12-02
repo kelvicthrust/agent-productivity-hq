@@ -1,4 +1,5 @@
 import type { Db } from '../open.ts';
+import type { ActivityProvider } from '../../../shared/contracts/common.ts';
 import { resolveSessionRepoId } from './repos.ts';
 
 // SQL for the Usage routes (services/usage.ts) and the one write the collectors share: the session upsert, whose
@@ -17,6 +18,7 @@ export interface UsageFilter {
   fromMs: number;
   toMs: number;
   providers: readonly UsageProvider[];
+  includeAntigravity?: boolean;
   /** Canonical repo ids. Empty means no repo filter. */
   repos: readonly string[];
 }
@@ -30,12 +32,18 @@ type Param = string | number | null;
 const ACTIVE_REPOS = "SELECT id FROM repo WHERE tracking_state = 'active'";
 
 /** The WHERE conditions shared by every read. `ue` is usage_event and `s` is session. */
-function scopeClause(filter: UsageFilter): { conditions: string[]; params: Param[] } {
+function scopeClause(
+  filter: UsageFilter,
+  activity = false,
+): { conditions: string[]; params: Param[] } {
   const conditions = ['ue.occurred_at >= ?', 'ue.occurred_at < ?'];
   const params: Param[] = [filter.fromMs, filter.toMs];
   if (filter.providers.length === 1) {
     conditions.push('s.provider = ?');
     params.push(filter.providers[0]!);
+  }
+  if (filter.providers.length === 0) {
+    conditions.push(activity && filter.includeAntigravity ? "s.provider = 'antigravity'" : '0');
   }
   if (filter.repos.length > 0) {
     conditions.push('s.repo_id IN (SELECT value FROM json_each(?))');
@@ -199,13 +207,13 @@ export function readLedgers(db: Db, filter: UsageFilter): LedgerRow[] {
 export interface GroupTotalRow {
   /** A tracked repo id, UNTRACKED_GROUP or UNKNOWN_GROUP. */
   group: string;
-  provider: UsageProvider;
+  provider: ActivityProvider;
   /** Distinct sessions with at least one event in scope (roots, children and unknown relationships). */
   sessions: number;
   /** The kind = 'root' subset of `sessions`. */
   roots: number;
   /** Sum of `provider_total`: one provider, never mixed with the other. */
-  tokens: number;
+  tokens: number | null;
 }
 
 /**
@@ -214,7 +222,7 @@ export interface GroupTotalRow {
  * tracked, and to the unknown group when no repo is recorded.
  */
 export function readGroupTotals(db: Db, filter: UsageFilter): GroupTotalRow[] {
-  const { conditions, params } = scopeClause(filter);
+  const { conditions, params } = scopeClause(filter, true);
   const rows = db
     .prepare(
       `SELECT CASE WHEN s.repo_id IS NULL THEN '${UNKNOWN_GROUP}'
@@ -224,16 +232,16 @@ export function readGroupTotals(db: Db, filter: UsageFilter): GroupTotalRow[] {
               COUNT(DISTINCT s.id) AS sessions,
               COUNT(DISTINCT CASE WHEN s.kind = 'root' THEN s.id END) AS roots,
               SUM(ue.provider_total) AS tokens
-         FROM usage_event ue JOIN session s ON s.id = ue.session_id
+         FROM ${filter.includeAntigravity ? 'report_activity' : 'usage_event'} ue JOIN session s ON s.id = ue.session_id
         WHERE ${conditions.join(' AND ')}
         GROUP BY grp, s.provider`,
     )
     .all(...params) as unknown as {
     grp: string;
-    provider: UsageProvider;
+    provider: ActivityProvider;
     sessions: number;
     roots: number;
-    tokens: number;
+    tokens: number | null;
   }[];
   return rows.map((row) => ({
     group: row.grp,
@@ -266,7 +274,7 @@ export function readSessionCounts(db: Db): Partial<Record<UsageProvider, number>
 
 export interface GroupSessionRow {
   id: number;
-  provider: UsageProvider;
+  provider: ActivityProvider;
   kind: SessionKind;
   parentId: number | null;
   parentBasis: 'native' | 'paseo' | null;
@@ -283,7 +291,7 @@ export interface GroupSessionRow {
   lastEventAt: number | null;
   lastModel: string | null;
   /** provider_total within the requested scope. */
-  tokens: number;
+  tokens: number | null;
   /**
    * For a child: the nearest ancestor that is a root, found by walking `parent_session_id` through any sessions in
    * between (a subagent of a subagent belongs to the same root). null when the chain reaches no root.
@@ -293,7 +301,7 @@ export interface GroupSessionRow {
 
 interface RawGroupSession {
   id: number;
-  provider: UsageProvider;
+  provider: ActivityProvider;
   kind: SessionKind;
   parent_session_id: number | null;
   parent_basis: 'native' | 'paseo' | null;
@@ -309,7 +317,7 @@ interface RawGroupSession {
   first_event_at: number | null;
   last_event_at: number | null;
   last_model: string | null;
-  tokens: number;
+  tokens: number | null;
 }
 
 /** Every session in the group that has at least one event in scope, with its in-scope tokens. */
@@ -318,14 +326,14 @@ export function readGroupSessions(
   filter: UsageFilter,
   group: GroupSelector,
 ): GroupSessionRow[] {
-  const scope = scopeClause(filter);
+  const scope = scopeClause(filter, true);
   const grp = groupClause(group);
   const rows = db
     .prepare(
       `SELECT s.id, s.provider, s.kind, s.parent_session_id, s.parent_basis, s.native_kind, s.recorded_name, s.name_source,
               s.provider_session_id, s.repo_id, s.paseo_agent_id, s.workspace_label, s.started_at, s.started_basis,
               s.first_event_at, s.last_event_at, s.last_model, SUM(ue.provider_total) AS tokens
-         FROM usage_event ue JOIN session s ON s.id = ue.session_id
+         FROM ${filter.includeAntigravity ? 'report_activity' : 'usage_event'} ue JOIN session s ON s.id = ue.session_id
         WHERE ${[...scope.conditions, grp.condition].join(' AND ')}
         GROUP BY s.id`,
     )

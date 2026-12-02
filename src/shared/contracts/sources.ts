@@ -4,7 +4,7 @@ import { DateString, Instant, Int } from './common.ts';
 import { LinkRebuildResult } from './link-health.ts';
 
 export const SourceStatus = z.object({
-  id: z.enum(['codex', 'claude', 'paseo', 'github']),
+  id: z.enum(['codex', 'claude', 'antigravity', 'paseo', 'github']),
   name: z.string(),
   status: z.enum([
     'checking',
@@ -126,7 +126,9 @@ export const RefreshRun = z.object({
 export type RefreshRun = z.infer<typeof RefreshRun>;
 
 export const RefreshRequest = z.object({
-  sources: z.array(z.enum(['codex', 'claude', 'paseo', 'github', 'chatgpt_account'])).optional(),
+  sources: z
+    .array(z.enum(['codex', 'claude', 'antigravity', 'paseo', 'github', 'chatgpt_account']))
+    .optional(),
 });
 
 export const AntigravityTranscriptLocation = z.object({

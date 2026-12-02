@@ -1232,7 +1232,8 @@ function Character({ provider, pose, captain }) {
 // src/shared/domain/scope.ts
 var PROVIDER_NAMES = {
 	codex: "Codex",
-	claude: "Claude Code"
+	claude: "Claude Code",
+	antigravity: "Antigravity"
 };
 // src/client/lib/format.ts
 var INTEGER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
