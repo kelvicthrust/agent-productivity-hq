@@ -76,7 +76,18 @@ On December 2, 2026, a fresh read of the same existing transcript found 356 coun
 
 The saved PDLC workspace had one Antigravity conversation and no recognized fork relationship. In-memory schema inspection of the checkpointed SQLite main-file bytes showed an index in `steps` and `gen_metadata`, a trajectory key in `trajectory_meta`, and opaque generation data. It did not establish a scalar original-invocation ID. SQLite opened only the in-memory copy, with no WAL replay or provider payload decoding. [SQLite in-memory deserialization](https://www.sqlite.org/c3ref/deserialize.html)
 
-Use the existing PDLC conversation as the original. The owner creates one branch in the interactive Antigravity CLI, submits one short new prompt in that branch, and supplies the fork ID. HQ verifies the original and fork using bounded, read-only metadata comparisons. The fork check passes when the verified identity rule counts each inherited invocation once with its original timestamp, counts the newly executed invocation once under the fork, and gives the same result after re-reading either file in either order. A prefix match is evidence for that case. Cross-fork identities, retries, and other history changes still require their own coverage before a general import. [Antigravity interactive fork](https://antigravity.google/docs/cli/conversations/#branching-with-fork)
+Use an owner-selected test conversation as the original. The owner creates one branch in the interactive Antigravity CLI, submits one short new prompt in that branch, and supplies the fork ID. HQ verifies the original and fork using bounded, read-only metadata comparisons. The fork check passes when the verified identity rule counts each inherited invocation once with its original timestamp, counts the newly executed invocation once under the fork, and gives the same result after re-reading either file in either order. Check retries and other history changes independently before general import. [Antigravity interactive fork](https://antigravity.google/docs/cli/conversations/#branching-with-fork)
+
+### Verified interactive fork pairs
+
+Two owner-supplied identifiers resolved to separate forks. Local CLI diagnostic records confirmed the original for each pair. The recorded CLI versions were 1.5.21 and 1.5.22. These diagnostics established lineage for this verification. Production import does not depend on diagnostic logs.
+
+| Pair       | Original JSONL rows with counters | Fork JSONL rows with counters | Prior counter records copied into fork JSONL | Count after both read orders and a re-read |
+| ---------- | --------------------------------: | ----------------------------: | -------------------------------------------: | -----------------------------------------: |
+| CLI 1.5.21 |                                 2 |                             1 |                                            0 |                                          3 |
+| CLI 1.5.22 |                                 1 |                             1 |                                            0 |                                          2 |
+
+The fork's saved counter rows were later and their step indexes followed the original's last recorded counter step. In-memory byte comparisons of checkpointed SQLite step payloads showed the complete original prefix in each fork database. The CLI JSONL wrote only new activity in both cases. A candidate key of conversation UUID, step index, and occurrence time gave the same result under reverse reads and re-reads. These fixtures pass the fork check for the observed CLI builds. Rewind, retry, compaction, child sessions, overlapping roots, App and IDE coverage, and normalized token arithmetic remain separate checks. Retained evidence contains aggregate results. Provider files and their sidecars were left untouched.
 
 ## Paseo launcher and account limits
 
