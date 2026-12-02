@@ -2,6 +2,15 @@
 
 **Revision 2 · Approved for implementation.** Kelvin approved this revision and its violet rabbit visual reference on December 1, 2026 (Pacific time). This plan expands M2 of the [Antigravity implementation plan](antigravity-plan.md) into screen-level acceptance criteria. [PR #53](https://github.com/kelvicthrust/agent-productivity-hq/pull/53) merged passive support and the rabbit at `f548f86`. The M1 real Paseo Desktop comparison remains open. The mockups use synthetic data and illustrate presentation.
 
+## Approved completion plan A
+
+Kelvin approved completion plan A in the implementation conversation on December 2, 2026. The decision is recorded in the private review `d1d5ea13294b62b3` under **Finish plan**. [Draft PR #54](https://github.com/kelvicthrust/agent-productivity-hq/pull/54) carries the first activity release.
+
+- **Activity represents retained CLI records.** On a successfully verified rewrite, replace the conversation's imported snapshot in one transaction. If the provider removed dated activity from the transcript, the next successful refresh removes it from that conversation's reported activity. A failed, unstable, or incomplete read keeps the last good snapshot and marks its coverage stale. Unverified origins, ambiguous records, and coverage gaps remain visible.
+- **Keep tokens separate.** The first activity release can show history with unavailable token totals. Qualify token categories and counters independently before adding them to the numeric ledger or aggregates. Preserve existing Claude Code and Codex accounting.
+- **Keep report processing deterministic.** The app's TypeScript code reads the local files and SQLite supplies the shared dashboard and Paseo reports. Report loading and local history refresh make zero model calls. Work Review generation keeps its separate authorization.
+- **Release review.** Compare the real browser and Paseo builds at desktop and narrow widths. Add independently qualified relationships and token reporting in follow-up PRs. Quota, Neon as a Work Review writer, and App and IDE history each retain a separate gate. Kelvin owns the merge once a PR is ready.
+
 ## Product intent
 
 Antigravity joins Codex and Claude Code as a local usage source in the existing dashboard and Paseo plugin. Keep the navigation, layouts, filter meanings, charts and tables, and evidence actions. Use **Antigravity** for the source and **Gemini 4 Neon** for a recorded model. A report may show a specific model and effort, a different recorded model, or an unknown model.

@@ -9,11 +9,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { checkForkOrdering } from '../../scripts/antigravity-fork-check.ts';
 import {
-  checkForkOrdering,
   readCounterKeys,
   readSnapshot,
-} from '../../scripts/antigravity-fork-check.ts';
+} from '../../src/server/collectors/antigravity/transcript.ts';
 
 function snapshot(...events: { step: number; time: string }[]): Buffer {
   return Buffer.from(
@@ -71,6 +71,14 @@ describe('Antigravity fork evidence', () => {
     expect(readCounterKeys(Buffer.from('{"text":"private fixture"}\n'))).toEqual([]);
     expect(() => readCounterKeys(Buffer.from('{"input_tokens":3}\n'))).toThrow();
     expect(() => readCounterKeys(snapshot({ ...original, time: '2026-12-02' }))).toThrow();
+  });
+
+  it('rejects an incomplete write after a complete activity record', () => {
+    const complete = snapshot(original);
+    const incomplete = Buffer.concat([complete, Buffer.from('\nprivate-transcript-sentinel')]);
+    expect(() => readCounterKeys(incomplete)).toThrow(
+      /^Expected a valid Antigravity transcript object\.$/,
+    );
   });
 
   it('bounds file reads and refuses final and intermediate symlinks', () => {

@@ -2,6 +2,8 @@
 
 **Revision 2 · Approved for implementation.** Kelvin approved the [parity plan](antigravity-parity-plan.md) and rabbit visual reference in the implementation conversation on December 1, 2026 (Pacific time). The private Lavish review is `d1d5ea13294b62b3`, revision 2, with HQ, Usage and other screen examples. [PR #53](https://github.com/kelvicthrust/agent-productivity-hq/pull/53) merged the passive Setup, Sources and HQ baseline at `f548f86`. Verify the receiving checkout and its current upstream revision.
 
+The [approved completion plan A](antigravity-parity-plan.md#approved-completion-plan-a) sets the first merge candidate's scope. Use retained CLI activity, replace a verified rewritten snapshot atomically, and keep the last good snapshot on read failures. The development owner performs the verification. The application uses its regular import and reporting code at runtime.
+
 ## Product and design handoff
 
 Keep the six dashboard routes, three Setup steps, navigation, filters, charts and tables, provider ledgers, record drawers, evidence actions and review management. Treat Antigravity as the source and Gemini 4 Neon as a model. Use the same word, unit and coverage contract in Overview, Trends, Usage and their drills. The review gallery groups desktop and phone captures by screen and state. Those captures render the current browser components with synthetic data. Use them as the visual references for the corresponding browser and Paseo components as described in the [design-to-code contract](../tech/design-to-code.md#browser-and-paseo-visual-verification).

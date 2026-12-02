@@ -1,35 +1,9 @@
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { z } from 'zod';
+import { readCounterKeys, readSnapshot } from '../src/server/collectors/antigravity/transcript.ts';
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const MAX_BYTES = 32n * 1024n * 1024n;
-const counterFields = ['input_tokens', 'output_tokens', 'cache_read_tokens'] as const;
-const datedCounter = z.object({
-  step_index: z.int().nonnegative(),
-  created_at: z.iso.datetime({ offset: true }),
-  input_tokens: z.int().nonnegative(),
-  output_tokens: z.int().nonnegative(),
-  cache_read_tokens: z.int().nonnegative().optional(),
-});
-
-export function readCounterKeys(bytes: Uint8Array) {
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  const events = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    const row: unknown = JSON.parse(line);
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-      throw new Error('Expected a transcript object.');
-    }
-    if (!counterFields.some((field) => field in row)) continue;
-    const counter = datedCounter.parse(row);
-    events.push({ step: counter.step_index, at: Date.parse(counter.created_at) });
-  }
-  return events;
-}
-
 export function checkForkOrdering(original: Buffer, fork: Buffer, reread: [Buffer, Buffer]) {
   const parentEvents = readCounterKeys(original);
   const forkEvents = readCounterKeys(fork);
@@ -53,36 +27,6 @@ export function checkForkOrdering(original: Buffer, fork: Buffer, reread: [Buffe
     uniqueStepsWithinEachFile: ownSteps,
     forkFollowsOriginal,
   };
-}
-
-export function readSnapshot(path: string): Buffer {
-  if (realpathSync(path) !== path) throw new Error('Expected the canonical transcript path.');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const before = fstatSync(fd, { bigint: true });
-    if (!before.isFile() || before.nlink !== 1n || before.size > MAX_BYTES) {
-      throw new Error('Expected a bounded regular transcript file.');
-    }
-    const buffer = Buffer.alloc(Number(before.size));
-    let offset = 0;
-    while (offset < buffer.length) {
-      const count = readSync(fd, buffer, offset, buffer.length - offset, null);
-      if (count === 0) break;
-      offset += count;
-    }
-    const after = fstatSync(fd, { bigint: true });
-    if (
-      offset !== buffer.length ||
-      before.size !== after.size ||
-      before.mtimeNs !== after.mtimeNs ||
-      before.ctimeNs !== after.ctimeNs
-    ) {
-      throw new Error('Snapshot changed during the read.');
-    }
-    return buffer;
-  } finally {
-    closeSync(fd);
-  }
 }
 
 if (import.meta.main) {
