@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -41,11 +40,6 @@ export type { CaptureHealth, CapturePaths, CapturePlan };
 export type { CaptureHealthState } from './health.ts';
 export { readSnapshot, snapshotStamp, type ClaudeSnapshot, type SnapshotRead } from './snapshot.ts';
 export { capturePaths, claudeSettingsPath } from './paths.ts';
-
-interface RemovalGuard {
-  files: Map<string, string>;
-  destinationUnchanged(): void;
-}
 
 export interface ClaudeCaptureOptions {
   dataDir: string;
@@ -120,26 +114,11 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
   }
 
   /** The install plan. A capture an earlier version paused is planned as if its removal (which turning on does first) were done. */
-  /**
-   * The install plan for `state`. A capture an earlier version paused is planned as if its removal (which turning on does first) were
-   * done, and the files that removal edits are part of what the preview's digest covers: `guard` holds each one's fingerprint.
-   */
-  function planFor(state: CaptureState | null): {
-    plan: CapturePlan;
-    guard: Map<string, string> | null;
-  } {
-    if (state?.v !== 2 || state.phase !== 'awaiting_removal')
-      return { plan: installPlan(ctx, state), guard: null };
-    const base = installPlan(ctx, null);
-    const guard = new Map(
-      readRemovalPaths(state).map((read) => [read.realPath, settingsHashOf(read.text)] as const),
-    );
-    const previewDigest = createHash('sha256')
-      .update(JSON.stringify([base.previewDigest, [...guard]]))
-      .digest('hex');
-    return { plan: { ...base, previewDigest }, guard };
-  }
-  const plan = (): CapturePlan => planFor(stateForChange()).plan;
+  /** The install plan. A capture an earlier version paused is shown as if its removal were done: Turn on asks to turn it off first. */
+  const plan = (): CapturePlan => {
+    const state = stateForChange();
+    return installPlan(ctx, state?.v === 2 && state.phase === 'awaiting_removal' ? null : state);
+  };
 
   /** One switch change at a time: a turn on and a turn off never interleave their settings writes and state updates. */
   let queue: Promise<unknown> = Promise.resolve();
@@ -222,11 +201,7 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     return value['statusLine'];
   };
 
-  /**
-   * `guard` (a paused capture removed by turning on): the fingerprint each file the removal edits must still have, and the settings
-   * file turning on will then edit, which must still be as previewed before anything is written.
-   */
-  async function turnOff(guard: RemovalGuard | null = null): Promise<void> {
+  async function turnOff(): Promise<void> {
     const state = stateForChange();
     if (state === null) return;
     beginRemove(ctx, state);
@@ -238,11 +213,6 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     for (const read of readRemovalPaths(removing)) {
       if (!referencesHook(read, removing)) continue;
       await writeSettings(read.realPath, (text) => {
-        if (guard !== null) {
-          if (settingsHashOf(text) !== guard.files.get(read.realPath))
-            throw conflict(read.realPath);
-          guard.destinationUnchanged();
-        }
         // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
         // HQ's script) is left as it is, and removal then asks the owner to edit it.
         const line = parsedStatusLine(text);
@@ -264,33 +234,21 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
 
   async function turnOn(digest: string): Promise<void> {
     const existing = stateForChange();
-    const paused = existing?.v === 2 && existing.phase === 'awaiting_removal';
-    // The digest is checked against what the preview showed before anything changes, including the files a paused capture's
-    // removal edits (the preview showed it as already removed); that removal then refuses a file changed since.
-    const { plan: previewed, guard } = planFor(existing);
-    if (previewed.previewDigest !== digest) throw conflict(previewed.settingsPath);
-    /** The settings file turning on edits must still be the previewed file, at the previewed target. */
-    const destinationUnchanged = (): void => {
-      const read = readSettings(settingsPath);
-      if (read.realPath !== previewed.resolvedSettingsPath) throw conflict(settingsPath);
-      if (!guard?.has(read.realPath) && settingsHashOf(read.text) !== previewed.settingsHash)
-        throw conflict(settingsPath);
-    };
-    if (paused && guard !== null) await turnOff({ files: guard, destinationUnchanged });
-    // After that removal, HQ's own edit is the only change since the preview: the fresh plan must be the change the owner saw.
-    const before = paused ? installPlan(ctx, stateForChange()) : previewed;
-    if (
-      paused &&
-      (!isDeepStrictEqual(before.next, previewed.next) ||
-        !isDeepStrictEqual(before.previousStatusLine, previewed.previousStatusLine) ||
-        before.resolvedSettingsPath !== previewed.resolvedSettingsPath)
-    )
-      throw conflict(settingsPath);
+    // A capture an earlier version paused is finished by turning off first; turning on never edits two files in one change.
+    if (existing?.v === 2 && existing.phase === 'awaiting_removal')
+      throw conflict(
+        existing.settingsPath,
+        'Turn Claude plan limits off first to finish removing the earlier status line, then turn them on.',
+      );
+    const before = installPlan(ctx, existing);
+    if (before.previewDigest !== digest) throw conflict(before.settingsPath);
     prepareInstall(ctx, stateForChange(), before.previewDigest);
     const prepared = stateForChange();
     if (prepared?.v !== 2 || prepared.expectedStatusLine === null) throw conflict(settingsPath);
     const expected = prepared.expectedStatusLine;
-    await writeSettings(prepared.settingsRealPath ?? prepared.settingsPath, (text) => {
+    // The profile path, not its resolved target: the writer resolves it again at its last check before the rename, so a link moved
+    // meanwhile starts the attempt over and is refused below.
+    await writeSettings(prepared.settingsPath, (text) => {
       // The profile must still point where the preview read it, and the file must be the one the preview was made from, byte for byte.
       if (settingsTarget(settingsPath) !== before.resolvedSettingsPath)
         throw conflict(prepared.settingsPath);

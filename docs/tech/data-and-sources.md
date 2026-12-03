@@ -598,8 +598,8 @@ Claude Code passes its 5-hour and 7-day plan windows (`rate_limits.five_hour` an
 [Claude Code status line](https://code.claude.com/docs/en/statusline)
 
 **Claude plan limits** on Sources is an opt-in switch. **Turn on** shows the change first: Claude Code's `statusLine` before and
-after, with notes on what Claude Code shows. Confirming sends back the preview's fingerprint, which covers the whole settings file (and, for a record an earlier version paused,
-the files its removal edits); a file that changed since is refused with `409` and left unchanged. HQ then writes its private status-line script, sets only the `statusLine` key in Claude Code's
+after, with notes on what Claude Code shows. Confirming sends back the preview's fingerprint, which covers the whole settings file, and the write checks again that the profile still points at the previewed file
+with the previewed bytes; a file that changed since is refused with `409` and left unchanged. HQ then writes its private status-line script, sets only the `statusLine` key in Claude Code's
 user-level `settings.json` (`$CLAUDE_CONFIG_DIR/settings.json` with the whole value taken as one folder, as Claude Code does, else `~/.claude/settings.json`; the owner's own status line keeps running inside HQ's and prints as before), and verifies it. The
 write uses the Claude Code hooks' settings writer: atomic, a one-time copy of the original file beside it
 (`settings.json.agent-productivity-backup`), rolled back on failure. **Turn off** restores the status line HQ found, or removes the

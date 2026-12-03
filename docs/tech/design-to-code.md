@@ -25,6 +25,12 @@ generation and consent, progress, saved reports, history and regeneration,
 evidence expansion, coverage, errors, and empty scopes as affected by the change.
 Use synthetic data for captures attached to PRs. Keep captures of live reports private.
 
+**Accepted exception (owner decision, 2026-12-03).** Claude Code settings changes stay in the owner's browser session, as the
+Paseo browser handoff allows. The plugin therefore offers **Open owner settings** for the Claude Code hooks switch (the
+browser offers **Turn on**, **Repair** and **Turn off** in place) and has no **Turn off** for a Claude plan limits switch
+that is on; in a Paseo session Claude's limits come from Paseo. Revisit this with the in-app action requirement in a
+separate change.
+
 Attach the matched captures or a comparison artifact to the PR verification
 notes with the commit, viewports, states, and any host-owned visual affordances.
 Reviewers check them against the browser reference. Record any surface or state
