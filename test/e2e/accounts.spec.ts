@@ -785,7 +785,7 @@ test.describe('managed weekly subscription quota', () => {
     await page.setViewportSize({ width: 320, height: 900 });
     await page.goto(`${ORIGIN}/`);
     const quota = card(page, 'Weekly subscription quota');
-    await expect(quota).toContainText('41% of general weekly limit used');
+    await expect(quota).toContainText('41% used this week');
     await expect(quota).toContainText('Paseo report');
     await expect(quota).toContainText('GPT X · Weekly · 17% used');
     await expect(quota.getByRole('button', { name: 'Check Codex quota' })).toHaveCount(0);
@@ -793,7 +793,7 @@ test.describe('managed weekly subscription quota', () => {
     await expect(checkClaude).toHaveAccessibleDescription(/existing Claude Code sign-in/);
     expect(world.claude.planRequests()).toBe(0);
     await checkClaude.click();
-    await expect(quota).toContainText('62% of general weekly limit used');
+    await expect(quota).toContainText('62% used this week');
     await expect(quota).toContainText('Direct Claude Code check');
     expect(world.claude.planRequests()).toBe(1);
     expect(failures(await measureContainment(page))).toEqual([]);
@@ -822,7 +822,7 @@ test.describe('managed weekly subscription quota with Antigravity', () => {
               {
                 id: 'pro',
                 label: 'Gemini Pro · Weekly',
-                usedPct: 38,
+                usedPct: 37.2,
                 durationSeconds: 604_800,
                 summary: true,
                 resetsAt: new Date(FIXED_NOW + 86_400_000).toISOString(),
@@ -830,7 +830,7 @@ test.describe('managed weekly subscription quota with Antigravity', () => {
               {
                 id: 'flash',
                 label: 'Gemini Flash · Weekly',
-                usedPct: 12,
+                usedPct: 11.4,
                 durationSeconds: 604_800,
                 resetsAt: new Date(FIXED_NOW + 86_400_000).toISOString(),
               },
@@ -848,7 +848,8 @@ test.describe('managed weekly subscription quota with Antigravity', () => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${ORIGIN}/?provider=antigravity`);
       const quota = card(page, 'Weekly subscription quota');
-      await expect(quota).toContainText('38% of Gemini Pro · Weekly limit used');
+      await expect(quota).toContainText('38% used this week');
+      await expect(quota).toContainText('Gemini Pro · Weekly');
       await expect(quota).toContainText('Gemini Flash · Weekly · 12% used');
       await expect(quota).not.toContainText('Codex');
       await expect(quota.getByRole('button')).toHaveCount(0);

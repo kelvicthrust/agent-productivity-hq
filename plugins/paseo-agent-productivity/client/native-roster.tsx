@@ -444,9 +444,14 @@ function QuotaRow({
     />
   );
   const title = inline && provider === 'claude' ? 'Claude plan limits' : name;
+  const usedPercent = quota?.usedPercent;
+  const displayedPercent =
+    provider === 'antigravity' && usedPercent != null ? Math.ceil(usedPercent) : usedPercent;
+  const headlineLabel =
+    provider === 'antigravity' && displayedPercent != null ? quota?.label : null;
   const status =
-    quota?.usedPercent != null
-      ? `${quota.usedPercent}% used this week`
+    displayedPercent != null
+      ? `${displayedPercent}% used this week`
       : provider === 'antigravity'
         ? 'Plan limits unavailable'
         : inline && !refreshed
@@ -454,7 +459,9 @@ function QuotaRow({
           : 'Weekly quota unavailable';
   const windows = quota?.windows?.map((window) => {
     const windowReset = formatQuotaTime(window.resetsAt, timezone);
-    const label = `${window.label} · ${window.usedPercent}% used`;
+    const windowPercent =
+      provider === 'antigravity' ? Math.ceil(window.usedPercent) : window.usedPercent;
+    const label = `${window.label} · ${windowPercent}% used`;
     const detail = [
       window.source === 'paseo' ? 'Paseo' : name,
       window.stale ? 'Last available reading' : null,
@@ -480,6 +487,11 @@ function QuotaRow({
   });
   const details = (
     <>
+      {headlineLabel ? (
+        <NativeText tone="foregroundMuted" size={12}>
+          {headlineLabel}
+        </NativeText>
+      ) : null}
       {source ? (
         <NativeText tone="foregroundMuted" size={12}>
           Source · {source}
@@ -545,17 +557,15 @@ function QuotaRow({
         }}
       >
         <NativeText heading>{title}</NativeText>
-        {quota?.usedPercent != null ? (
+        {displayedPercent != null ? (
           <NativeText
             announce
             size={21}
             style={{ maxWidth: '100%', fontWeight: '700', fontVariant: ['tabular-nums'] }}
           >
-            {quota.usedPercent}%{' '}
+            {displayedPercent}%{' '}
             <NativeText size={12} tone="foregroundMuted">
-              {provider === 'antigravity' && quota.label
-                ? `of ${quota.label} limit used`
-                : 'used this week'}
+              used this week
             </NativeText>
           </NativeText>
         ) : (
@@ -569,7 +579,7 @@ function QuotaRow({
           Paseo reports these when its Antigravity quota source is on.
         </NativeText>
       ) : null}
-      {(source || reset || refreshed) && (
+      {(source || reset || refreshed || headlineLabel) && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4 }}>
           {details}
         </View>

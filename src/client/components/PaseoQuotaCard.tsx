@@ -125,17 +125,23 @@ export function PaseoQuotaCard({
                         </p>
                       ) : (
                         <p className="font-display text-title-page tabular-nums text-ink">
-                          {PERCENT.format(row.usedPercent)}%{' '}
+                          {PERCENT.format(
+                            row.provider === 'antigravity'
+                              ? Math.ceil(row.usedPercent)
+                              : row.usedPercent,
+                          )}
+                          %{' '}
                           <span className="font-sans text-label tracking-normal text-ink-muted">
-                            {row.provider === 'antigravity' && row.label
-                              ? `of ${row.label} limit used`
-                              : 'of general weekly limit used'}
+                            used this week
                           </span>
                         </p>
                       )}
                     </div>
                     {row.usedPercent !== null && (
-                      <p className="text-caption text-ink-muted">{details(row.provider, row)}</p>
+                      <p className="text-caption text-ink-muted">
+                        {row.provider === 'antigravity' && row.label && `${row.label} · `}
+                        {details(row.provider, row)}
+                      </p>
                     )}
                     {row.provider === 'antigravity' && row.usedPercent === null && (
                       <p className="text-caption text-ink-muted">
@@ -147,7 +153,13 @@ export function PaseoQuotaCard({
                         {row.windows.map((window) => (
                           <li key={`${window.source}/${window.id}`} className="min-w-0 break-words">
                             <p className="text-caption font-semibold tabular-nums text-ink">
-                              {window.label} · {PERCENT.format(window.usedPercent)}% used
+                              {window.label} ·{' '}
+                              {PERCENT.format(
+                                row.provider === 'antigravity'
+                                  ? Math.ceil(window.usedPercent)
+                                  : window.usedPercent,
+                              )}
+                              % used
                             </p>
                             <p className="text-caption text-ink-muted">
                               {details(row.provider, window)}
