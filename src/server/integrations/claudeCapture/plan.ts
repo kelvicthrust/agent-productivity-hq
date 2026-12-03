@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { topLevelSource } from '../claudeHooks/splice.ts';
 import { isRecord } from './files.ts';
 import { unsupported } from './errors.ts';
@@ -64,14 +65,18 @@ export function buildPlan({
   node: string;
   keepPrepared?: boolean;
 }): CapturePlan {
+  const observed = read.value['statusLine'];
+  // A prepared record is reused only while the file still holds the line it was prepared from (or the line it will write): a status
+  // line the owner saved since is planned afresh, so the wrapper chains what the owner has now.
   const pending =
     keepPrepared &&
     state?.v === 2 &&
     state.phase === 'awaiting_edit' &&
-    state.expectedStatusLine !== null
+    state.expectedStatusLine !== null &&
+    (isDeepStrictEqual(observed ?? null, state.previousStatusLine) ||
+      isDeepStrictEqual(observed, state.expectedStatusLine))
       ? state
       : null;
-  const observed = read.value['statusLine'];
   const current = pending === null ? statusLineOf(read) : isRecord(observed) ? observed : null;
   const previous =
     pending === null ? previousOf(current, state, read.path) : pending.previousStatusLine;

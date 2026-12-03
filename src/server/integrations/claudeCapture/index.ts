@@ -212,14 +212,19 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
       (removing.v === 2 ? removing.previousStatusLineSource : undefined) ?? backupSource(removing);
     for (const read of readRemovalPaths(removing)) {
       if (!referencesHook(read, removing)) continue;
-      await writeSettings(read.realPath, (text) => {
+      // The name the read used (the profile path, or the recorded target when the link moved), so the one-time backup made beside
+      // the profile when turning on is the one reused.
+      await writeSettings(read.path, (text) => {
         // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
         // HQ's script) is left as it is, and removal then asks the owner to edit it.
         const line = parsedStatusLine(text);
         const ours =
           installed !== null
             ? isDeepStrictEqual(line, installed)
-            : commandOf({ ...read, value: { statusLine: line } }) === removing.wrapper;
+            : isDeepStrictEqual(line, {
+                ...(removing.previousStatusLine ?? { type: 'command' }),
+                command: removing.wrapper,
+              });
         if (!ours) return null;
         return setTopLevelMember(
           text,

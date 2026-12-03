@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { rig } from './helpers.ts';
@@ -60,6 +60,21 @@ describe('status-line consent at the settings write', () => {
     });
   });
 
+  it('uses the same one-time backup when turning on and off through a settings symlink', async () => {
+    const { capture, root, settingsPath } = rig();
+    const target = join(root, 'dotfiles-settings.json');
+    const original = '{"statusLine":{"type":"command","command":"printf owner"}}\n';
+    writeFileSync(target, original);
+    symlinkSync(target, settingsPath);
+
+    await capture.turnOn((await capture.preview('install')).previewDigest);
+    await capture.turnOff();
+
+    expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+    expect(readFileSync(`${settingsPath}.agent-productivity-backup`, 'utf8')).toBe(original);
+    expect(existsSync(`${target}.agent-productivity-backup`)).toBe(false);
+  });
+
   it('refuses to turn on while a capture in another profile is paused, writing nothing', async () => {
     const oldProfile = rig({ settings: 'command-with-padding.json' });
     const { capture } = oldProfile;
@@ -117,6 +132,28 @@ describe('status-line consent at the settings write', () => {
     });
   });
 
+  it('keeps the owner’s new status line when turning on again after a concurrent save', async () => {
+    const world = rig({
+      rawSettings: '{"statusLine":{"type":"command","command":"printf original"}}\n',
+    });
+    const { capture } = world;
+    const preview = await capture.preview('install');
+    const ownerEdit = '{"statusLine": { "type": "command", "command": "printf updated" }}\n';
+    beforeSettingsCommit.mockImplementationOnce(() => world.writeSettings(ownerEdit));
+
+    await expect(capture.turnOn(preview.previewDigest)).rejects.toMatchObject({
+      code: 'claude_settings_conflict',
+    });
+    expect(world.readSettingsText()).toBe(ownerEdit);
+
+    const retry = await capture.preview('install');
+    expect(retry.current).toMatchObject({ command: 'printf updated' });
+    await capture.turnOn(retry.previewDigest);
+    await capture.turnOff();
+
+    expect(world.readSettingsText()).toBe(ownerEdit);
+  });
+
   it('refuses to turn on into a new profile while the old one is paused, committing nothing', async () => {
     const oldProfile = rig({ settings: 'command-with-padding.json' });
     const { capture } = oldProfile;
@@ -158,6 +195,39 @@ describe('status-line consent at the settings write', () => {
     });
     await capture.turnOff();
     expect(world.readSettingsText()).toBe(original);
+  });
+
+  it('leaves edits to a paused legacy status line when its wrapper command is unchanged', async () => {
+    const world = rig({
+      rawSettings: '{"statusLine": {"type":"command", "command":"printf owner", "padding":1}}\n',
+    });
+    const { capture } = world;
+    const preview = await capture.preview('install');
+    await capture.turnOn(preview.previewDigest);
+
+    // Earlier releases paused captures without keeping the installed status-line object.
+    const state = JSON.parse(readFileSync(capture.paths.state, 'utf8')) as Record<string, unknown>;
+    delete state['previousStatusLineSource'];
+    writeFileSync(
+      capture.paths.state,
+      JSON.stringify({
+        ...state,
+        phase: 'awaiting_removal',
+        expectedStatusLine: null,
+        retired: true,
+      }),
+    );
+    world.writeSettings({ statusLine: { ...preview.next, padding: 4 } });
+    const ownerEdit = world.readSettingsText();
+
+    const restarted = world.another();
+    restarted.initialize();
+    const result = await restarted.turnOff().catch((error: unknown) => error);
+
+    expect({ result, settings: world.readSettingsText() }).toEqual({
+      result: expect.objectContaining({ code: 'claude_settings_conflict' }),
+      settings: ownerEdit,
+    });
   });
 
   it('restores the original bytes after an interruption immediately after the settings write', async () => {

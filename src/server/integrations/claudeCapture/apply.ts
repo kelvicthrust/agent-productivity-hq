@@ -75,7 +75,14 @@ export function prepareInstall(
 ): void {
   const plan = installPlan(ctx, state);
   if (digest !== plan.previewDigest) throw conflict(plan.settingsPath);
-  if (state?.v === 2 && state.phase === 'awaiting_edit' && hookRunnable(state)) return;
+  // A prepared record is kept only when it is the change planned now (the owner has not saved another status line since).
+  if (
+    state?.v === 2 &&
+    state.phase === 'awaiting_edit' &&
+    hookRunnable(state) &&
+    isDeepStrictEqual(plan.next, state.expectedStatusLine)
+  )
+    return;
   if (
     state?.v === 2 &&
     state.phase === 'active' &&

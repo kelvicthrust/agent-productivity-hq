@@ -681,12 +681,13 @@ export function NativeSources({
           </NativeText>
         )}
         <NativeProblem message={discover.problem} />
-        <NativeUsagePanel request={request} provider="claude" inline compact={compact} />
         <ReportText size={12} muted>
           Sign-in opens the provider’s own page. The dashboard never asks for your password, model
           API keys or browser cookies. Local usage works without any account connection.
         </ReportText>
       </NativeCard>
+      {/* As in the Paseo browser's Sources: Claude's weekly quota is its own card after Accounts. */}
+      <NativeUsagePanel request={request} provider="claude" compact={compact} />
       <NativeRepos
         account={githubAccount}
         request={request}

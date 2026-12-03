@@ -548,32 +548,35 @@ it('retains headline-only batch summaries and their original citations across a 
   expect(worker.summarize).toHaveBeenCalledTimes(3);
 });
 
-it('waits for in-flight summary batches to finish after one batch fails', async () => {
+it('waits for in-flight summary batches and leaves queued batches unstarted after a failure', async () => {
   const { db, service, add, worker, filters } = fixture();
-  for (let n = 2; n <= 81; n++) add(n, 'me');
-  const siblingStarted = gate();
-  const releaseSibling = gate();
+  for (let n = 2; n <= 321; n++) add(n, 'me');
+  const failBatch = gate();
+  const releaseSiblings = gate();
   worker.summarize.mockImplementationOnce(async () => {
-    await siblingStarted.promise;
+    await failBatch.promise;
     throw new Error('Summary failed');
   });
-  worker.summarize.mockImplementationOnce(async ({ items }) => {
-    siblingStarted.release();
-    await releaseSibling.promise;
+  worker.summarize.mockImplementation(async ({ items }) => {
+    await releaseSiblings.promise;
     return { headline: 'I shipped the repairs.', ids: [items[0]!.id], bullets: [] };
   });
 
   try {
     service.generate(filters, false);
-    await vi.waitFor(() => expect(worker.summarize).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(worker.summarize).toHaveBeenCalledTimes(4));
+    failBatch.release();
     const outcome = await Promise.race([
       service.idle().then(() => 'idle'),
       new Promise((resolve) => setImmediate(() => resolve('running'))),
     ]);
     expect(outcome).toBe('running');
+    releaseSiblings.release();
+    await service.idle();
+    expect(worker.summarize).toHaveBeenCalledTimes(4);
   } finally {
-    siblingStarted.release();
-    releaseSibling.release();
+    failBatch.release();
+    releaseSiblings.release();
     await service.close();
     db.close();
   }

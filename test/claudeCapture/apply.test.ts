@@ -189,13 +189,13 @@ describe('preparing and verifying the manual settings edit', () => {
     expect(existsSync(world.capture.paths.state)).toBe(false);
   });
 
-  it('keeps the original prepared edit across restart and refuses a wrong edit', async () => {
+  it('plans afresh after the owner saves another status line, and refuses a wrong edit', async () => {
     const world = rig({ settings: 'command-plain.json' });
     const plan = world.capture.plan();
     prepare(world.capture);
     world.writeSettings({ statusLine: { type: 'command', command: 'echo something else' } });
     const restarted = world.another();
-    expect((await restarted.preview('install')).next).toEqual(plan.next);
+    expect((await restarted.preview('install')).next).not.toEqual(plan.next);
     expect(() => verify(restarted)).toThrow(
       expect.objectContaining({ code: 'claude_settings_conflict' }),
     );
