@@ -248,11 +248,23 @@ async function checkPackagedService(plugin: string, scratch: string) {
     const ownerCodePath = join(data, 'paseo-browser-code.txt');
     assert.ok(!existsSync(ownerCodePath));
     let nextId = 0;
+    /** The reads the dashboard asked of its Paseo host, answered as a host with no usage report would. */
+    const hostReads: unknown[] = [];
     async function call(command: Record<string, string | { operation: string }>) {
       const id = ++nextId;
-      const result = once(child, 'message', { signal: deadline.signal });
       child.send({ ...command, id });
-      const [answer] = await result;
+      let answer;
+      for (;;) {
+        [answer] = await once(child, 'message', { signal: deadline.signal });
+        if (answer?.type !== 'paseo-read') break;
+        hostReads.push(answer.request);
+        child.send({
+          type: 'paseo-read-result',
+          id: answer.id,
+          ok: true,
+          value: { providers: [] },
+        });
+      }
       assert.equal(answer.id, id);
       return answer as {
         type: string;
@@ -268,14 +280,17 @@ async function checkPackagedService(plugin: string, scratch: string) {
     assert.equal(fresh.result?.data.setupComplete, false);
     assert.equal(fresh.result?.data.version, version);
     const quota = await call({ type: 'native', request: { operation: 'usage' } });
-    assert.equal(quota.type, 'native-result', 'Quota must not send a request to the host');
+    assert.equal(quota.type, 'native-result');
     assert.equal(quota.result?.ok, true);
+    // The quota reads the host's cached Paseo usage report and nothing else.
+    assert.deepEqual(hostReads, [{ kind: 'usage' }]);
     const { providers } = PaseoQuotaResponse.parse(quota.result?.data);
     assert.deepEqual(
       providers.map(({ provider, source, usedPercent }) => [provider, source, usedPercent]),
       [
         ['codex', null, null],
         ['claude', null, null],
+        ['antigravity', null, null],
       ],
     );
     const sources = await call({ type: 'native', request: { operation: 'sources' } });
