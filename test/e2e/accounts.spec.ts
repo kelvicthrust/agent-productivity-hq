@@ -342,7 +342,7 @@ test.describe('Claude plan limits in Sources', () => {
     const before = world.claude.settings();
     await page.goto(`${ORIGIN}/sources`);
     const claude = row(page, 'Claude');
-    await expect(claude.getByRole('status')).toContainText('Off');
+    await expect(claude.getByRole('status').first()).toContainText('Off');
     await expect(claude).not.toContainText('Keychain');
     await expect(claude.getByRole('link', { name: 'View usage on Claude.ai' })).toHaveAttribute(
       'href',
@@ -355,14 +355,14 @@ test.describe('Claude plan limits in Sources', () => {
     expect(world.claude.settings()).toBe(before);
     await confirmPanel(page, 'Turn on');
     await expect(toastWith(page, 'Claude plan limits are on.')).toBeVisible();
-    await expect(claude.getByRole('status')).toContainText('Waiting for Claude Code');
+    await expect(claude.getByRole('status').first()).toContainText('Waiting for Claude Code');
     const on = JSON.parse(world.claude.settings() ?? '{}') as Record<string, unknown>;
     expect(on['theme']).toBe('dark');
     expect(JSON.stringify(on['statusLine'])).toContain('echo mine');
 
     world.claude.report({ fiveHour: 23, sevenDay: 62 });
     await page.reload();
-    await expect(claude.getByRole('status')).toContainText('Reading from Claude Code');
+    await expect(claude.getByRole('status').first()).toContainText('Reading from Claude Code');
     await expect(claude).toContainText('Weekly · 62% used');
     await expect(claude).toContainText('5-hour · 23% used');
     await page.getByRole('link', { name: 'Overview' }).first().click();
@@ -374,7 +374,7 @@ test.describe('Claude plan limits in Sources', () => {
     await confirmPanel(page, 'Turn off');
     await expect(toastWith(page, 'Claude plan limits are off.')).toBeVisible();
     expect(statusLineOf(world.claude.settings())).toEqual(mine);
-    await expect(claude.getByRole('status')).toContainText('Off');
+    await expect(claude.getByRole('status').first()).toContainText('Off');
     await expect(turnOn(page)).toBeFocused();
   });
 
@@ -792,12 +792,12 @@ test.describe('layout and accessibility', () => {
 });
 
 test.describe('a long button label wraps instead of being cut', () => {
-  // At 320px, "Open the ChatGPT sign-in page" and "Check Claude plan limits in Sources" were cut with an ellipsis (Astryx's own label
+  // At 320px, "Open the ChatGPT sign-in page" and the Claude link to Sources were cut with an ellipsis (Astryx's own label
   // style truncates). The buttons now wrap their label and grow, still at least 44px tall, so the whole name is on screen.
   test('the Overview card link and the ChatGPT sign-in link at 320px', async ({ page, world }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(`${ORIGIN}/`);
-    const card = page.getByRole('link', { name: 'Check Claude plan limits in Sources' });
+    const card = page.getByRole('link', { name: 'Turn on Claude plan limits in Sources' });
     await expect(card).toBeVisible();
     expect(await cutLabels(card)).toEqual([]);
     expect((await card.boundingBox())?.height).toBeGreaterThanOrEqual(44);
