@@ -367,6 +367,20 @@ describe('readout', () => {
     expect(text).toContain('Claude Code: 800K tokens · not collected since failed refresh');
   });
 
+  it('describes stale Antigravity chart figures as activity from the last verified read', () => {
+    const stale: Bucket = {
+      ...WEEK[0]!,
+      tokens: { codex: 1_200_000, claude: 800_000, antigravity: 5_000 },
+      usage: { codex: 'ok', claude: 'stale', antigravity: 'stale', rail: 'partial' },
+    };
+    render(<Host buckets={[stale]} />);
+    fireEvent.mouseOver(bucket(0));
+
+    const text = screen.getByText(stale.label).parentElement!.textContent;
+    expect(text).toContain('Claude Code: 800K tokens · not collected since failed refresh');
+    expect(text).toMatch(/Antigravity: 5K tokens · .*last verified read/i);
+  });
+
   it('says "not available" when coverage is fine but the API gave no count, never 0', () => {
     const noCount: Bucket = {
       ...WEEK[0]!,

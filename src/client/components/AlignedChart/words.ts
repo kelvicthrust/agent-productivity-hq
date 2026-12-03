@@ -55,7 +55,8 @@ export function readoutOf(bucket: Bucket, providers: readonly ActivityProvider[]
     else {
       value = tokens === 0 ? words.zero : words.tokens(compact(tokens));
       if (coverage === 'partial') value += ` · ${words.partial}`;
-      if (coverage === 'stale') value += ` · ${words.stale}`;
+      if (coverage === 'stale')
+        value += ` · ${provider === 'antigravity' ? words.lastVerifiedRead : words.stale}`;
     }
     facts.push({ label: PROVIDER_NAMES[provider], value });
   }

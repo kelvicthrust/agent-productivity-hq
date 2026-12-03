@@ -104,6 +104,9 @@ export function ChartTable({
         </table>
       </div>
       <p className="text-caption text-ink-muted">{copy.footnote}</p>
+      {providers.includes('antigravity') && (
+        <p className="text-caption text-ink-muted">{copy.antigravityFootnote}</p>
+      )}
     </div>
   );
 }

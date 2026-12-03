@@ -46,6 +46,8 @@ export const CHART_COPY = {
     tokens: (compactTokens: string) => `${compactTokens} tokens`,
     partial: 'partial coverage',
     stale: 'not collected since failed refresh',
+    /** Antigravity's stale figures: one conversation can fail its read while others refresh, so nothing says recent days are missing. */
+    lastVerifiedRead: 'activity from the last verified read',
   },
   table: {
     caption: 'as a table',
@@ -63,6 +65,8 @@ export const CHART_COPY = {
     notAvailable: 'Not available',
     footnote:
       '* Partial: part of this period is before available history or not yet collected. Select a period to see its records.',
+    antigravityFootnote:
+      '* Antigravity figures are the activity from the last verified read of its retained CLI records.',
     coverageWords: {
       ok: 'Complete',
       partial: 'Partial',
