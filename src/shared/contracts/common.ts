@@ -25,6 +25,18 @@ export const AntigravityActivity = z.object({
   sessions: Int,
 });
 
+/**
+ * What Antigravity's retained CLI records say about a scope. The recorded total is input + output. Cache reads are a separate
+ * category no total includes, and thinking and cache writes are not recorded.
+ */
+export const AntigravityLedger = AntigravityActivity.extend({
+  input: Int.optional(),
+  output: Int.optional(),
+  cacheRead: Int.optional(),
+  /** input + output. Left out, with every category, where the counters are not verified for the scope. */
+  total: Int.optional(),
+});
+
 /** A provider headline total. null when coverage is unavailable, none or future; 0 means covered with no activity. */
 export const TokenCount = Int.nullable();
 

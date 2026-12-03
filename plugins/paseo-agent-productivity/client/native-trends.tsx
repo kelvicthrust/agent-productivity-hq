@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View, type DimensionValue } from 'react-native';
-import type { ModelShare, Provider, YearResponse } from '../shared/report-contracts.ts';
+import type { ActivityProvider, ModelShare, YearResponse } from '../shared/report-contracts.ts';
 import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
 import { layoutYearGrid } from '../shared/reporting-year-layout.ts';
 import { ClaudeModelFill, PlotLabel, ReportSvg } from './native-chart-drawing.tsx';
@@ -25,7 +25,7 @@ import {
   useDashboardQuery,
   useReportFilters,
 } from './native-reporting.tsx';
-import { NativeText, useDashboardLayout, usePalette } from './native-ui.tsx';
+import { useDashboardLayout, usePalette } from './native-ui.tsx';
 
 export function NativeTrends() {
   const { filters } = useDashboard();
@@ -257,6 +257,11 @@ function MergeCalendar({
   );
 }
 
+const chunk = <T,>(items: readonly T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, row) =>
+    items.slice(row * size, (row + 1) * size),
+  );
+
 function Models({ columns, wide }: { columns: 1 | 2; wide: boolean }) {
   const { filters } = useDashboard();
   const { start, end, repos, provider } = useReportFilters();
@@ -269,17 +274,25 @@ function Models({ columns, wide }: { columns: 1 | 2; wide: boolean }) {
     >
       {data ? (
         <View style={{ gap: 16 }}>
-          <View style={{ flexDirection: columns === 2 ? 'row' : 'column', gap: 16 }}>
-            {providersInScope(filters.provider).map((id) => (
-              <ProviderModels key={id} provider={id} share={data[id]} wide={wide} />
-            ))}
-          </View>
-          {data.antigravity && (
-            <View style={{ gap: 8 }}>
-              <ReportProviderLabel provider="antigravity" strong />
-              <NativeText tone="foregroundMuted">Token share by model unavailable</NativeText>
+          {/* One grid, as on the web: Antigravity takes the next column after the providers in scope, never a full row. */}
+          {chunk(
+            [
+              ...providersInScope(filters.provider).map((id) => ({ id, share: data[id] })),
+              ...(data.antigravity
+                ? [{ id: 'antigravity' as const, share: data.antigravity }]
+                : []),
+            ],
+            columns,
+          ).map((row) => (
+            <View key={row[0]!.id} style={{ flexDirection: 'row', gap: 16 }}>
+              {row.map(({ id, share }) => (
+                <ProviderModels key={id} provider={id} share={share} wide={wide} />
+              ))}
+              {Array.from({ length: columns - row.length }, (_, index) => (
+                <View key={index} style={{ flex: 1, minWidth: 0 }} />
+              ))}
             </View>
-          )}
+          ))}
         </View>
       ) : (
         <ReportLoading
@@ -297,7 +310,7 @@ function ProviderModels({
   share,
   wide,
 }: {
-  provider: Provider;
+  provider: ActivityProvider;
   share?: ModelShare | undefined;
   wide: boolean;
 }) {
@@ -313,7 +326,9 @@ function ProviderModels({
     <View
       style={{ flex: 1, minWidth: 0, gap: 8 }}
       onLayout={
-        provider === 'claude' ? (event) => setWidth(event.nativeEvent.layout.width) : undefined
+        provider === 'claude' || provider === 'antigravity'
+          ? (event) => setWidth(event.nativeEvent.layout.width)
+          : undefined
       }
     >
       <ReportProviderLabel provider={provider} strong />
@@ -325,7 +340,9 @@ function ProviderModels({
               ? 'No local records on this machine.'
               : coverage === 'unavailable'
                 ? 'History unavailable for this period.'
-                : 'No recorded sessions in scope.'}
+                : share?.rows === undefined && provider === 'antigravity'
+                  ? 'Token share by model unavailable'
+                  : 'No recorded sessions in scope.'}
         </Text>
       ) : (
         rows.map((row, index) => {
@@ -362,14 +379,17 @@ function ProviderModels({
                   backgroundColor: colors['surface-sunken'],
                 }}
               >
-                {provider === 'claude' && fillWidth > 0 && width > 0 ? (
-                  <ClaudeModelFill width={fillWidth} />
+                {(provider === 'claude' || provider === 'antigravity') &&
+                fillWidth > 0 &&
+                width > 0 ? (
+                  <ClaudeModelFill width={fillWidth} kind={provider} />
                 ) : (
                   <View
                     style={{
                       width: `${percent}%` as DimensionValue,
                       height: 10,
-                      backgroundColor: colors[`series-${provider}`],
+                      backgroundColor:
+                        provider === 'antigravity' ? colors.action : colors[`series-${provider}`],
                       borderRadius: 5,
                     }}
                   />

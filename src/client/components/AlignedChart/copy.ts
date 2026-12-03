@@ -12,6 +12,9 @@ export const CHART_COPY = {
   /** Read after the chart's name when it takes focus. */
   keyboardHelp:
     'Use the left and right arrow keys to move between periods; press Enter to see its records.',
+  /** Said under the heading when Antigravity is drawn: what its segment counts. */
+  antigravityNote:
+    'Antigravity tokens are recorded input plus output from retained CLI records. Cache reads are not included.',
   idleReadout: 'Hover a bucket, or focus the chart and use the arrow keys, to read its values.',
   hint: 'Click a bucket or press Enter to see its records. Merged PRs and tokens have separate axes and are never compared on one scale.',
   switchLabel: 'Chart display',
@@ -43,6 +46,8 @@ export const CHART_COPY = {
     tokens: (compactTokens: string) => `${compactTokens} tokens`,
     partial: 'partial coverage',
     stale: 'not collected since failed refresh',
+    /** Antigravity's stale figures: one conversation can fail its read while others refresh, so nothing says recent days are missing. */
+    lastVerifiedRead: 'activity from the last verified read',
   },
   table: {
     caption: 'as a table',
@@ -60,6 +65,8 @@ export const CHART_COPY = {
     notAvailable: 'Not available',
     footnote:
       '* Partial: part of this period is before available history or not yet collected. Select a period to see its records.',
+    antigravityFootnote:
+      '* Antigravity figures are the activity from the last verified read of its retained CLI records.',
     coverageWords: {
       ok: 'Complete',
       partial: 'Partial',

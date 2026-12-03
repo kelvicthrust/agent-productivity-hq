@@ -367,6 +367,20 @@ describe('readout', () => {
     expect(text).toContain('Claude Code: 800K tokens · not collected since failed refresh');
   });
 
+  it('describes stale Antigravity chart figures as activity from the last verified read', () => {
+    const stale: Bucket = {
+      ...WEEK[0]!,
+      tokens: { codex: 1_200_000, claude: 800_000, antigravity: 5_000 },
+      usage: { codex: 'ok', claude: 'stale', antigravity: 'stale', rail: 'partial' },
+    };
+    render(<Host buckets={[stale]} />);
+    fireEvent.mouseOver(bucket(0));
+
+    const text = screen.getByText(stale.label).parentElement!.textContent;
+    expect(text).toContain('Claude Code: 800K tokens · not collected since failed refresh');
+    expect(text).toMatch(/Antigravity: 5K tokens · .*last verified read/i);
+  });
+
   it('says "not available" when coverage is fine but the API gave no count, never 0', () => {
     const noCount: Bucket = {
       ...WEEK[0]!,
@@ -414,6 +428,66 @@ describe('hatching and the patterns', () => {
     expect(claude?.getAttribute('fill')).toMatch(/^url\(#.+claude\)$/);
     const hatched = bucket(0).querySelectorAll('rect[fill^="url("]');
     expect(hatched.length).toBeGreaterThan(0); // the unavailable column
+  });
+
+  it('draws Antigravity as its own striped segment with a legend, a column and a caption', () => {
+    const buckets = WEEK.map((bucket) => ({
+      ...bucket,
+      tokens: { ...bucket.tokens, antigravity: 5_000 },
+      usage: { ...bucket.usage, antigravity: 'partial' as const },
+    }));
+    const { container } = render(<Host buckets={buckets} />);
+    const segment = chart().querySelector('[data-provider="antigravity"]');
+    expect(segment?.getAttribute('fill')).toMatch(/^url\(#.+antigravity\)$/);
+    const ids = [...container.querySelectorAll('pattern')].map((node) => node.id);
+    expect(ids).toContain(segment!.getAttribute('fill')!.slice(5, -1));
+    expect(screen.getByRole('list', { name: 'Chart key' }).textContent).toContain(
+      'Antigravity tokens',
+    );
+    expect(
+      screen.getByText(
+        'Antigravity tokens are recorded input plus output from retained CLI records. Cache reads are not included.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('draws recorded Antigravity tokens when Codex and Claude Code have no coverage', () => {
+    const antigravityOnly: Bucket = {
+      ...WEEK[0]!,
+      tokens: { codex: null, claude: null, antigravity: 5_000 },
+      usage: { codex: 'none', claude: 'none', antigravity: 'partial', rail: 'unavailable' },
+    };
+    render(<Host buckets={[antigravityOnly]} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    const cells = within(screen.getByRole('row', { name: /Mon, Nov 2/ })).getAllByRole('cell');
+    expect(cells.slice(1).map((cell) => cell.textContent)).toEqual([
+      'No records',
+      'No records',
+      '5,000 *',
+      'Unavailable',
+    ]);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Chart' }));
+    expect(bucket(0).querySelector('[data-provider="antigravity"]')).not.toBeNull();
+  });
+
+  it('draws a recorded Antigravity zero even with no Codex or Claude Code history', () => {
+    const elapsed: Bucket = {
+      ...WEEK[0]!,
+      prs: null,
+      delivery: 'none',
+      tokens: { codex: null, claude: null, antigravity: 0 },
+      usage: { codex: 'none', claude: 'none', antigravity: 'partial', rail: 'unavailable' },
+    };
+    render(<Host buckets={[elapsed]} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    const cells = within(screen.getByRole('row', { name: /Mon, Nov 2/ })).getAllByRole('cell');
+    expect(cells[3]?.textContent).toBe('0 *');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Chart' }));
+    expect(bucket(0).querySelector('rect.fill-ink-muted')).not.toBeNull();
   });
 
   it('stipples unavailable history with dots, so diagonal hatching only means Claude Code', () => {
@@ -630,6 +704,23 @@ describe('chart and table switch', () => {
       expect(
         screen.getByText(/^\* Partial: part of this period is before available history/),
       ).toBeTruthy();
+    });
+
+    it('explains Antigravity-only table figures without claiming a gap in the period', () => {
+      open({
+        buckets: [
+          {
+            ...WEEK[0]!,
+            tokens: { antigravity: 5_000 },
+            usage: { antigravity: 'partial', rail: 'partial' },
+          },
+        ],
+      });
+      expect(screen.getByText('5,000 *')).toBeTruthy();
+      expect(screen.getByText(/Antigravity figures.*retained CLI records/)).toBeTruthy();
+      expect(
+        screen.queryByText(/part of this period is before available history or not yet collected/),
+      ).toBeNull();
     });
 
     it('makes each period a button that selects it, findable by index, and marks the selected one', () => {

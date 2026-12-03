@@ -1,9 +1,9 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import type { Bucket } from '../../../shared/contracts/series';
 import { PROVIDER_NAMES } from '../../lib/copy';
 import { cx } from '../../lib/cx';
 import { CHART_COPY } from './copy';
-import { tableRowOf } from './words';
+import { tableFootnotes, tableRowOf } from './words';
 
 // The table equivalent of the chart (ported from app.js `chartTable`): the same buckets with the same words, for anyone who
 // would rather read than look, and for a keyboard that wants a button per period. Each period is a button that selects it, the
@@ -35,12 +35,13 @@ export function ChartTable({
   /** The chart's name, so the table's caption says what it is a table of. */
   title: string;
   buckets: readonly Bucket[];
-  providers: readonly Provider[];
+  providers: readonly ActivityProvider[];
   selectedIndex: number | null;
   onSelect: (index: number) => void;
 }) {
   const copy = CHART_COPY.table;
   const rows = buckets.map((bucket) => tableRowOf(bucket, providers));
+  const footnotes = tableFootnotes(buckets, providers);
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div
@@ -103,7 +104,10 @@ export function ChartTable({
           </tbody>
         </table>
       </div>
-      <p className="text-caption text-ink-muted">{copy.footnote}</p>
+      {footnotes.generic && <p className="text-caption text-ink-muted">{copy.footnote}</p>}
+      {footnotes.antigravity && (
+        <p className="text-caption text-ink-muted">{copy.antigravityFootnote}</p>
+      )}
     </div>
   );
 }

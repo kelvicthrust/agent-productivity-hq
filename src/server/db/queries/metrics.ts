@@ -1,6 +1,12 @@
 import type { Db } from '../open.ts';
 import type { ActivityProvider } from '../../../shared/contracts/common.ts';
-import type { GroupSessionRow, UsageFilter, UsageProvider } from './usage.ts';
+import {
+  PROVIDER_TOTAL_SUM,
+  SESSION_MODEL_IN_RANGE,
+  type GroupSessionRow,
+  type UsageFilter,
+  type UsageProvider,
+} from './usage.ts';
 
 // SQL for the review surfaces (services/metrics.ts): the series, the Overview KPIs, the records of one bucket and the model
 // shares. Everything reads stored rows at request time; nothing here writes, adds a table or changes a link.
@@ -127,7 +133,7 @@ export function readRangeFacts(db: Db, filter: UsageFilter): RangeFact[] {
   const rows = db
     .prepare(
       `SELECT ue.provider AS provider, ${RELATIONSHIP_SQL} AS relationship,
-              COUNT(DISTINCT ue.session_id) AS sessions, SUM(ue.provider_total) AS tokens, COUNT(*) AS events
+              COUNT(DISTINCT ue.session_id) AS sessions, ${PROVIDER_TOTAL_SUM} AS tokens, COUNT(*) AS events
          FROM ${filter.includeAntigravity ? 'report_activity' : 'usage_event'} ue ${scope.join}
         WHERE ${conditions.join(' AND ')}
         GROUP BY ue.provider, relationship`,
@@ -281,14 +287,14 @@ export function readRecordSessions(
     .prepare(
       `SELECT s.id, s.provider, s.kind, s.parent_session_id, s.parent_basis, s.native_kind, s.recorded_name, s.name_source,
               s.provider_session_id, s.repo_id, s.paseo_agent_id, s.workspace_label, s.started_at, s.started_basis,
-              s.first_event_at, s.last_event_at, s.last_model, SUM(ue.provider_total) AS tokens
+              s.first_event_at, s.last_event_at, ${SESSION_MODEL_IN_RANGE} AS last_model, ${PROVIDER_TOTAL_SUM} AS tokens
          FROM ${events} ue ${scope.join}
         WHERE ${conditions.join(' AND ')}
         GROUP BY s.id
         ORDER BY tokens DESC, s.id
         LIMIT ?`,
     )
-    .all(...params, limit) as unknown as RawRecordSession[];
+    .all(filter.fromMs, filter.toMs, ...params, limit) as unknown as RawRecordSession[];
   return {
     total: total.n,
     rows: rows.map((row) => ({

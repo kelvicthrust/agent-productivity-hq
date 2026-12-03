@@ -5,7 +5,7 @@ import { cx } from '../lib/cx';
 // there), never a zero; the current week is the one filled dot. The picture is hidden from assistive technology and the
 // wrapper says the same numbers in words, oldest to newest.
 
-export type SparklineKind = 'delivery' | 'codex' | 'claude';
+export type SparklineKind = 'delivery' | 'codex' | 'claude' | 'antigravity';
 
 const WIDTH = 64;
 const HEIGHT = 20;
@@ -16,11 +16,13 @@ const STROKE: Record<SparklineKind, string> = {
   delivery: 'stroke-series-delivery',
   codex: 'stroke-series-codex',
   claude: 'stroke-series-claude',
+  antigravity: 'stroke-action',
 };
 const FILL: Record<SparklineKind, string> = {
   delivery: 'fill-series-delivery',
   codex: 'fill-series-codex',
   claude: 'fill-series-claude',
+  antigravity: 'fill-action',
 };
 
 interface Point {

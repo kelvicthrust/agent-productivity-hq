@@ -80,6 +80,32 @@ describe('TokenLedger', () => {
     ).toBeTruthy();
   });
 
+  it('lists Antigravity input and output, with cache reads apart and out of the total', () => {
+    render(
+      <TokenLedger
+        provider="antigravity"
+        tokens={{ input: 9_000, output: 700, cacheRead: 288_000, total: 9_700 }}
+      />,
+    );
+    expect(ledgerRows()).toEqual([
+      ['Input', '9,000'],
+      ['Output', '700'],
+      ['Cache reads', '288,000'],
+      ['Provider total', '9,700'],
+    ]);
+    expect(screen.getByRole('table', { name: 'Antigravity token categories' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Total = input + output. Cache reads are separate and aren’t in the total. Thinking tokens and cache writes aren’t recorded.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('says a cache count that is not recorded is unavailable instead of printing 0', () => {
+    render(<TokenLedger provider="antigravity" tokens={{ input: 1, output: 2, total: 3 }} />);
+    expect(ledgerRows()[2]).toEqual(['Cache reads', 'Unavailable']);
+  });
+
   it('is a table named for its provider, and a missing count reads 0', () => {
     render(<TokenLedger provider="claude" tokens={{ output: 5 }} />);
     expect(screen.getByRole('table', { name: 'Claude Code token categories' })).toBeTruthy();
@@ -102,6 +128,20 @@ describe('TokenStack', () => {
       line.textContent!.replace(line.querySelector('.sr-only')!.textContent!, ''),
     ]);
   }
+
+  it('adds Antigravity after Claude Code when it is asked for', () => {
+    const { container } = render(
+      <TokenStack
+        totals={{ antigravity: 9_700, claude: 4_200_000, codex: 38_100_000 }}
+        providers={['antigravity', 'codex', 'claude']}
+      />,
+    );
+    expect(lines(container).map(([name]) => name)).toEqual([
+      'Codex: ',
+      'Claude Code: ',
+      'Antigravity: ',
+    ]);
+  });
 
   it('shows one provider per line, Codex first, whatever order the totals arrive in', () => {
     const { container } = render(<TokenStack totals={{ claude: 4_200_000, codex: 38_100_000 }} />);

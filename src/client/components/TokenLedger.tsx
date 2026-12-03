@@ -36,6 +36,18 @@ export type TokenLedgerProps =
         total?: Count;
       };
       note?: string;
+    }
+  | {
+      provider: 'antigravity';
+      tokens: {
+        input?: Count;
+        output?: Count;
+        /** Separate from input and output, and not in the total. */
+        cacheRead?: Count;
+        /** input + output. */
+        total?: Count;
+      };
+      note?: string;
     };
 
 interface Row {
@@ -45,6 +57,8 @@ interface Row {
   note?: string;
   /** A subset of the row above it. */
   subset?: boolean;
+  /** No figure is verified for this row: it says so instead of printing a 0. */
+  unavailable?: string;
 }
 
 function rowsFor(props: TokenLedgerProps): Row[] {
@@ -56,6 +70,20 @@ function rowsFor(props: TokenLedgerProps): Row[] {
       { label: c.cachedInput, value: cachedInput, note: c.cachedInputNote, subset: true },
       { label: c.output, value: output },
       { label: c.reasoning, value: reasoning, note: c.reasoningNote, subset: true },
+    ];
+  }
+  if (props.provider === 'antigravity') {
+    const { input, output, cacheRead } = props.tokens;
+    const c = LEDGER_COPY.antigravity;
+    return [
+      { label: c.input, value: input },
+      { label: c.output, value: output },
+      {
+        label: c.cacheRead,
+        value: cacheRead,
+        note: c.cacheReadNote,
+        ...(cacheRead == null && { unavailable: c.unavailable }),
+      },
     ];
   }
   const { inputUncached, cacheWrite, cacheRead, output } = props.tokens;
@@ -95,7 +123,7 @@ export function TokenLedger(props: TokenLedgerProps) {
                     <span className="block text-caption text-ink-muted">{row.note}</span>
                   )}
                 </td>
-                <td className={cx(VALUE, border)}>{int(row.value ?? 0)}</td>
+                <td className={cx(VALUE, border)}>{row.unavailable ?? int(row.value ?? 0)}</td>
               </tr>
             );
           })}

@@ -1,4 +1,4 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import type { Bucket } from '../../../shared/contracts/series';
 import { PROVIDER_NAMES } from '../../lib/copy';
 import { compact, int } from '../../lib/format';
@@ -22,7 +22,7 @@ export interface Readout {
   facts: ReadoutFact[];
 }
 
-export function readoutOf(bucket: Bucket, providers: readonly Provider[]): Readout {
+export function readoutOf(bucket: Bucket, providers: readonly ActivityProvider[]): Readout {
   if (isUpcoming(bucket)) return { title: bucket.label, upcoming: true, facts: [] };
   const words = CHART_COPY.readout;
   const delivery = deliveryOf(bucket);
@@ -55,7 +55,8 @@ export function readoutOf(bucket: Bucket, providers: readonly Provider[]): Reado
     else {
       value = tokens === 0 ? words.zero : words.tokens(compact(tokens));
       if (coverage === 'partial') value += ` · ${words.partial}`;
-      if (coverage === 'stale') value += ` · ${words.stale}`;
+      if (coverage === 'stale')
+        value += ` · ${provider === 'antigravity' ? words.lastVerifiedRead : words.stale}`;
     }
     facts.push({ label: PROVIDER_NAMES[provider], value });
   }
@@ -72,12 +73,12 @@ export function readoutText(readout: Readout): string {
 
 export interface TableRowWords {
   prs: string;
-  tokens: Record<Provider, string>;
+  tokens: Record<ActivityProvider, string>;
   coverage: string;
 }
 
 /** One table row's cells. A number is written; "—", "n/a", "Unavailable" and "No records" are never a zero. */
-export function tableRowOf(bucket: Bucket, providers: readonly Provider[]): TableRowWords {
+export function tableRowOf(bucket: Bucket, providers: readonly ActivityProvider[]): TableRowWords {
   const words = CHART_COPY.table;
   const delivery = deliveryOf(bucket);
   let prs: string;
@@ -98,7 +99,10 @@ export function tableRowOf(bucket: Bucket, providers: readonly Provider[]): Tabl
       prs = words.notAvailable;
   }
 
-  const tokens = { codex: '', claude: '' } satisfies Record<Provider, string>;
+  const tokens = { codex: '', claude: '', antigravity: '' } satisfies Record<
+    ActivityProvider,
+    string
+  >;
   for (const provider of providers) {
     const coverage = providerUsage(bucket, provider);
     const count = providerTokens(bucket, provider);
@@ -110,4 +114,26 @@ export function tableRowOf(bucket: Bucket, providers: readonly Provider[]): Tabl
       tokens[provider] = int(count) + (coverage === 'partial' || coverage === 'stale' ? ' *' : '');
   }
   return { prs, tokens, coverage: words.coverageWords[railOf(bucket, providers)] };
+}
+
+/**
+ * Which footnotes the table needs: the generic "Partial" note for a marked Codex or Claude Code figure (a gap in the period),
+ * and the Antigravity note for a marked Antigravity figure (the retained CLI records), so no figure gets an explanation that
+ * isn't its own. With nothing marked the generic note still describes the marker.
+ */
+export function tableFootnotes(
+  buckets: readonly Bucket[],
+  providers: readonly ActivityProvider[],
+): { generic: boolean; antigravity: boolean } {
+  const marked = (provider: ActivityProvider) =>
+    buckets.some((bucket) => {
+      const coverage = providerUsage(bucket, provider);
+      return (
+        (coverage === 'partial' || coverage === 'stale') &&
+        providerTokens(bucket, provider) !== null
+      );
+    });
+  const antigravity = providers.includes('antigravity') && marked('antigravity');
+  const others = providers.some((provider) => provider !== 'antigravity' && marked(provider));
+  return { generic: others || !antigravity, antigravity };
 }

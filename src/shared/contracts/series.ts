@@ -19,10 +19,15 @@ export const Bucket = z.object({
   /** null when delivery is none or future. */
   prs: Int.nullable(),
   delivery: DeliveryCoverage,
-  tokens: z.object({ codex: TokenCount.optional(), claude: TokenCount.optional() }),
+  tokens: z.object({
+    codex: TokenCount.optional(),
+    claude: TokenCount.optional(),
+    antigravity: TokenCount.optional(),
+  }),
   usage: z.object({
     codex: UsageCoverage.optional(),
     claude: UsageCoverage.optional(),
+    antigravity: UsageCoverage.optional(),
     rail: UsageCoverage.optional(),
   }),
 });

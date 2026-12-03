@@ -43,7 +43,9 @@ function LedgerCard({
     coverage === 'partial' && head?.coveredFrom
       ? USAGE_COPY.ledgers.coversOnward(formatDayLong(head.coveredFrom))
       : coverage === 'stale'
-        ? USAGE_COPY.ledgers.cached
+        ? provider === 'antigravity'
+          ? USAGE_COPY.ledgers.lastVerifiedRead
+          : USAGE_COPY.ledgers.cached
         : undefined;
   return (
     <section
@@ -131,16 +133,20 @@ export function UsageLedgers({
           loading={loading}
           filters={filters}
         >
-          {() => (
-            <div className="text-copy text-ink-muted">
-              <p>Token totals unavailable</p>
-              <p className="text-caption">
-                {categories?.antigravity?.coverage === 'stale'
-                  ? 'Activity from the last verified read.'
-                  : 'Activity from retained Antigravity CLI records.'}
-              </p>
-            </div>
-          )}
+          {(note) =>
+            categories?.antigravity?.total === undefined ? (
+              <div className="text-copy text-ink-muted">
+                <p>Token totals unavailable</p>
+                <p className="text-caption">
+                  {categories?.antigravity?.coverage === 'stale'
+                    ? USAGE_COPY.ledgers.lastVerifiedRead
+                    : 'Activity from retained Antigravity CLI records.'}
+                </p>
+              </div>
+            ) : (
+              <TokenLedger provider="antigravity" tokens={categories.antigravity} note={note} />
+            )
+          }
         </LedgerCard>
       )}
     </div>

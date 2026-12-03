@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider, Provider } from '../../../shared/contracts/common';
 import { formatDayLong } from '../../../shared/domain/periods';
 import { PROVIDER_NAMES, deliveryScopeLabel, usageScopeLabel } from '../../../shared/domain/scope';
 import { Buddy } from '../../components/Buddy';
@@ -180,7 +180,7 @@ function LinkedPrs({ data }: { data: Overview }) {
 
 // ---- Recorded local tokens --------------------------------------------------------------------------------------------------
 
-const PROVIDERS: readonly Provider[] = ['codex', 'claude'];
+const PROVIDERS: readonly ActivityProvider[] = ['codex', 'claude', 'antigravity'];
 
 /** What the ledger says where a provider has no figure: the coverage, in words. */
 function noFigure(coverage: string): string {
@@ -202,6 +202,7 @@ function noFigure(coverage: string): string {
  */
 function noteFor(note: string | null | undefined, coveredFrom: string | null | undefined) {
   if (note === 'Cached; recent days missing') return COVERAGE_PHRASES.cachedRecentDaysMissing;
+  if (note === 'From the last verified read') return COVERAGE_PHRASES.lastVerifiedRead;
   if (note === 'From <date> only' && coveredFrom) {
     return COVERAGE_PHRASES.fromDateOnly(formatDayLong(coveredFrom));
   }
@@ -213,7 +214,12 @@ function entriesOf(tokens: NonNullable<Kpis['localTokens']>, trend: Trend): Prov
     const kpi = tokens[provider];
     if (!kpi) return [];
     if (kpi.value == null) {
-      return [{ provider, value: null, unavailable: noFigure(kpi.coverage) }];
+      // Antigravity's records can exist while a counter is missing from one of them: the coverage is real, the total is not.
+      const unavailable =
+        provider === 'antigravity' && (kpi.coverage === 'partial' || kpi.coverage === 'stale')
+          ? COPY.tokens.antigravityUnavailable
+          : noFigure(kpi.coverage);
+      return [{ provider, value: null, unavailable }];
     }
     const note = noteFor(kpi.note, kpi.coveredFrom);
     const spark = sparkOf(
@@ -232,14 +238,11 @@ function entriesOf(tokens: NonNullable<Kpis['localTokens']>, trend: Trend): Prov
 function LocalTokens({ data, trend }: { data: Overview; trend: Trend }) {
   const copy = COPY.tokens;
   const entries = entriesOf(data.kpis.localTokens ?? {}, trend);
-  if (data.antigravity) {
-    entries.push({ provider: 'antigravity', value: null, unavailable: 'Token totals unavailable' });
-  }
   return (
     <KpiCard
       label={copy.label}
       scope={usageScopeLabel(data.scope)}
-      meta={copy.meta}
+      meta={data.kpis.localTokens?.antigravity ? copy.metaWithAntigravity : copy.meta}
       className={PLACEMENT.tokens}
     >
       <ProviderLedger entries={entries} />

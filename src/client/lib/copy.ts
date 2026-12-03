@@ -136,6 +136,14 @@ export const LEDGER_COPY = {
     output: 'Output',
     rule: 'Total = uncached input + cache write + cache read + output (separate categories, none counted twice).',
   },
+  antigravity: {
+    input: 'Input',
+    output: 'Output',
+    cacheRead: 'Cache reads',
+    cacheReadNote: 'not in the total',
+    unavailable: 'Unavailable',
+    rule: 'Total = input + output. Cache reads are separate and aren’t in the total. Thinking tokens and cache writes aren’t recorded.',
+  },
 } as const;
 
 // ---- coverage strip ----
@@ -187,6 +195,7 @@ export const COVERAGE_PHRASES = {
   historyUnavailableForPeriod: 'History unavailable for this period.',
   noTrackedRepos: 'No tracked repos',
   cachedRecentDaysMissing: 'Cached; recent days missing',
+  lastVerifiedRead: 'Activity from the last verified read',
   fromDateOnly: (date: string) => `From ${date} only`,
 } as const;
 

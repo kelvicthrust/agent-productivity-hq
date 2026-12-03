@@ -39,7 +39,11 @@ export const OverviewResponse = z.object({
       })
       .optional(),
     localTokens: z
-      .object({ codex: ProviderKpi.optional(), claude: ProviderKpi.optional() })
+      .object({
+        codex: ProviderKpi.optional(),
+        claude: ProviderKpi.optional(),
+        antigravity: ProviderKpi.optional(),
+      })
       .strict()
       .optional(),
     rootSessions: z
@@ -75,7 +79,13 @@ export const OverviewResponse = z.object({
       accessState: z.string().optional(),
       mergedPrs: Int.nullable().optional(),
       linkedPrs: Int.nullable().optional(),
-      tokens: z.object({ codex: TokenCount.optional(), claude: TokenCount.optional() }).optional(),
+      tokens: z
+        .object({
+          codex: TokenCount.optional(),
+          claude: TokenCount.optional(),
+          antigravity: TokenCount.optional(),
+        })
+        .optional(),
       rootSessions: Int.optional(),
     }),
   ),

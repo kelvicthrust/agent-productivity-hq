@@ -5,7 +5,6 @@ import type {
   ActivityProvider,
   AuthorFilter,
   LinkClass,
-  Provider,
   ProviderFilter,
   PullRequest,
   UsageCoverage,
@@ -25,8 +24,7 @@ export const providerNames = {
   claude: 'Claude Code',
   antigravity: 'Antigravity',
 } as const;
-export const providersInScope = (provider: ProviderFilter): Provider[] =>
-  provider === 'all' ? ['codex', 'claude'] : provider === 'antigravity' ? [] : [provider];
+export { providersInScope, tokenProvidersIn } from '../shared/token-providers.ts';
 
 export const periodNotHappened = 'This period hasn’t happened yet.';
 export const noTrackedRepos = 'No tracked repositories';

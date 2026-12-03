@@ -61,7 +61,7 @@ export function NativeAntigravityDiscovery({
         <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 4 }}>
           <NativeAntigravityLocations discovery={discovery} />
           <NativeText tone="foregroundMuted" size={12}>
-            Refresh imports retained CLI activity. Token totals unavailable.
+            Refresh imports retained CLI activity and recorded token counts.
           </NativeText>
           <NativeText tone="foregroundMuted" size={12}>
             Plan limits unavailable

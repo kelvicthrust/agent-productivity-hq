@@ -114,7 +114,7 @@ In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Cl
 to use your existing Claude Code sign-in, which HQ reads with Apple's `security` tool as Claude Code and Paseo do, so macOS does not ask for Keychain access. After the first successful Claude check, **Refresh** and
 **Refresh all** also update those limits. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
 
-**Antigravity.** Setup and Sources check for Antigravity transcript files. HQ identifies Antigravity agents and their recorded models from the Paseo roster. Historical token totals are unavailable, and plan limits appear only when Paseo reports them. [Antigravity support](docs/product/antigravity-support.md)
+**Antigravity.** Setup and Sources check for Antigravity transcript files. HQ identifies Antigravity agents and their recorded models from the Paseo roster. HQ reads recorded input, output and cache-read counts from the CLI transcripts, with cache reads shown apart from the total. Thinking tokens and cache writes are not recorded, and plan limits appear only when Paseo reports them. [Antigravity support](docs/product/antigravity-support.md)
 
 ### Node compatibility
 

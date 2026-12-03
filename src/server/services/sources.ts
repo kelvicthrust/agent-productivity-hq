@@ -167,7 +167,8 @@ export function buildSources(db: Db, options: { timezone: string; now?: () => nu
         ...row,
         oldestEventAt: antigravity.oldest,
         extra: {
-          retentionNote: 'CLI activity only. Token totals and plan limits are unavailable.',
+          retentionNote:
+            'CLI activity with recorded input, output and cache-read counts. Thinking tokens, cache writes and plan limits are unavailable.',
           ...(antigravity.stale > 0 && {
             note: 'Some activity comes from the last verified read.',
           }),

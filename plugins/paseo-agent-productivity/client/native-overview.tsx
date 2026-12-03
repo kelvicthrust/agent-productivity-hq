@@ -16,13 +16,13 @@ import {
   int,
   periodNotHappened,
   providerNames,
-  providersInScope,
   RangeNotices,
   ReportCard,
   ReportEmptyRepos,
   ReportNotice,
   ReportProviderLabel,
   ReportPrRow,
+  tokenProvidersIn,
   usageScope,
   useReportStyles,
 } from './native-report-details.tsx';
@@ -371,6 +371,10 @@ function Kpis({
   const deliveryWidth = gridWidth(width, desktop ? 3 : medium ? 4 : 6);
   const tokensWidth = gridWidth(width, desktop ? 3 : medium ? 4 : 12);
   const splitTokens = (tokensWidth ?? 0) >= 234;
+  const tokenProviders = tokenProvidersIn(
+    scope.provider,
+    kpis.localTokens?.antigravity !== undefined,
+  );
   const noSessions = merged?.delivery === 'future' ? periodNotHappened : 'No local records';
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
@@ -423,7 +427,11 @@ function Kpis({
         label="Recorded local tokens"
         scope={usageScope(scope)}
         width={tokensWidth}
-        detail="Provider totals aren’t combined."
+        detail={
+          kpis.localTokens?.antigravity
+            ? 'Provider totals aren’t combined. Antigravity counts input plus output; cache reads aren’t included.'
+            : 'Provider totals aren’t combined.'
+        }
       >
         <View
           style={{
@@ -432,7 +440,7 @@ function Kpis({
             gap: splitTokens ? 12 : 8,
           }}
         >
-          {providersInScope(scope.provider).map((provider) => {
+          {tokenProviders.map((provider) => {
             const tokens = kpis.localTokens?.[provider];
             if (!tokens) return null;
             const note =
@@ -440,9 +448,21 @@ function Kpis({
                 ? `From ${formatDay(tokens.coveredFrom)} only`
                 : tokens.note === 'Cached; recent days missing'
                   ? 'Cached; recent days missing'
-                  : undefined;
+                  : tokens.note === 'From the last verified read'
+                    ? 'Activity from the last verified read'
+                    : undefined;
             return (
-              <View key={provider} style={splitTokens ? { flex: 1, minWidth: 0 } : undefined}>
+              <View
+                key={provider}
+                style={
+                  splitTokens
+                    ? // As on the web: Codex and Claude Code side by side, Antigravity on a full-width row below them.
+                      provider === 'antigravity' && tokenProviders.length > 2
+                      ? { flexBasis: '100%', minWidth: 0 }
+                      : { flex: 1, minWidth: 0 }
+                    : undefined
+                }
+              >
                 <View
                   style={{
                     flexDirection: splitTokens ? 'column' : 'row',
@@ -466,7 +486,10 @@ function Kpis({
                     >
                       {tokens.coverage === 'future'
                         ? periodNotHappened
-                        : coverageLabel(tokens.coverage)}
+                        : provider === 'antigravity' &&
+                            (tokens.coverage === 'partial' || tokens.coverage === 'stale')
+                          ? 'Token totals unavailable'
+                          : coverageLabel(tokens.coverage)}
                     </Text>
                   ) : (
                     <View style={{ alignItems: splitTokens ? 'flex-start' : 'flex-end' }}>
@@ -475,7 +498,11 @@ function Kpis({
                         <View style={{ marginTop: 4 }}>
                           <Sparkline
                             values={trend.map((bucket) => bucket.tokens[provider] ?? null)}
-                            color={colors[`series-${provider}`]}
+                            color={
+                              provider === 'antigravity'
+                                ? colors.action
+                                : colors[`series-${provider}`]
+                            }
                             name={providerNames[provider]}
                             format={compact}
                           />
@@ -488,12 +515,6 @@ function Kpis({
               </View>
             );
           })}
-          {data.antigravity && (
-            <View style={{ gap: 4, width: '100%' }}>
-              <ReportProviderLabel provider="antigravity" />
-              <Unavailable>Token totals unavailable</Unavailable>
-            </View>
-          )}
         </View>
       </Tile>
       <Tile
@@ -679,7 +700,10 @@ function Repositories({ data, narrow }: { data: OverviewResponse; narrow: boolea
   const colors = usePalette();
   const { reportCaption, reportData } = useReportStyles();
   const { navigate } = useDashboard();
-  const providers = providersInScope(data.scope.provider);
+  const providers = tokenProvidersIn(
+    data.scope.provider,
+    data.kpis.localTokens?.antigravity !== undefined,
+  );
   const columns = [
     'Merged PRs',
     'Linked',

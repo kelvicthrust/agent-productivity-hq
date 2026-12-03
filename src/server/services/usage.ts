@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ActivityProvider, Scope } from '../../shared/contracts/common.ts';
+import type { ActivityProvider, Scope, UsageCoverage } from '../../shared/contracts/common.ts';
 import { ApiError } from '../../shared/contracts/errors.ts';
 import type {
   Session,
@@ -28,7 +28,11 @@ import {
 } from '../../shared/domain/scope.ts';
 import { claudeTotal, codexTotal } from '../../shared/domain/tokens.ts';
 import type { Db } from '../db/open.ts';
-import { countActivitySessions, summarizeActivity } from '../db/queries/antigravity.ts';
+import {
+  countActivitySessions,
+  readAntigravityLedger,
+  summarizeActivity,
+} from '../db/queries/antigravity.ts';
 import { getSourceState } from '../db/queries/sources.ts';
 import { readRepoAliases } from '../db/queries/repos.ts';
 import {
@@ -156,42 +160,109 @@ export function buildCategories(db: Db, scope: Scope, ctx: UsageContext): UsageC
 
   const out: UsageCategories = { scope, paseoNote: paseoNote(sources.get('paseo')) };
   const antigravity = antigravityActivityOf(db, scope, today);
-  if (antigravity) out.antigravity = antigravity;
+  if (antigravity) out.antigravity = antigravityLedgerOf(db, scope, antigravity);
   for (const provider of providersInScope(scope.provider)) {
     const input = sourceCoverage(sources.get(provider), ctx.timezone, today);
     const coverage = providerCoverage(span, input, today);
     const head = { coverage, coveredFrom: input.found ? (input.oldestDate ?? null) : null };
-    const hasFigures = coverage !== 'none' && coverage !== 'unavailable' && coverage !== 'future';
     const row = ledgers.get(provider);
-    if (provider === 'codex') out.codex = hasFigures ? { ...head, ...codexLedger(row) } : head;
-    else out.claude = hasFigures ? { ...head, ...claudeLedger(row) } : head;
+    if (provider === 'codex') {
+      out.codex = hasFigures(coverage) ? { ...head, ...codexLedger(row) } : head;
+    } else out.claude = hasFigures(coverage) ? { ...head, ...claudeLedger(row) } : head;
   }
   return out;
 }
 
-/** Activity coverage describes retained records. It never establishes a numeric token total. */
+/** What the retained Antigravity CLI records say about the machine: where they start and whether a read of them failed. */
+export interface AntigravityState {
+  coveredFrom: string | null;
+  stale: boolean;
+}
+
+/** The records' state, or undefined when Antigravity is outside the provider filter or was never found under "all". */
+export function antigravityStateOf(
+  db: Db,
+  scope: Pick<Scope, 'provider' | 'timezone'>,
+): AntigravityState | undefined {
+  if (!includesAntigravity(scope.provider)) return undefined;
+  if (!getSourceState(db, 'antigravity') && scope.provider === 'all') return undefined;
+  const { oldest, stale } = summarizeActivity(db);
+  return {
+    coveredFrom: oldest === null ? null : dateInZone(oldest, scope.timezone),
+    stale: stale > 0,
+  };
+}
+
+/**
+ * Coverage of the retained records over `span`. It is never better than partial: the CLI keeps only the records it still holds, so
+ * a date after the first one is "recorded", not proven complete. A failed read of any conversation makes it stale.
+ */
+export function antigravityCoverage(
+  span: { start: string; end: string },
+  state: AntigravityState,
+  today: string,
+): UsageCoverage {
+  const coverage = providerCoverage(
+    span,
+    { found: state.coveredFrom !== null, oldestDate: state.coveredFrom },
+    today,
+  );
+  return coverage === 'ok' || coverage === 'partial'
+    ? state.stale
+      ? 'stale'
+      : 'partial'
+    : coverage;
+}
+
+/** Activity coverage describes retained records. Token figures are added by `antigravityLedgerOf`. */
 export function antigravityActivityOf(
   db: Db,
   scope: Scope,
   today: string,
 ): UsageCategories['antigravity'] {
-  if (!includesAntigravity(scope.provider)) return undefined;
-  const state = getSourceState(db, 'antigravity');
-  if (!state && scope.provider === 'all') return undefined;
-  const { oldest, stale } = summarizeActivity(db);
-  const coveredFrom = oldest === null ? null : dateInZone(oldest, scope.timezone);
+  const state = antigravityStateOf(db, scope);
+  if (!state) return undefined;
   const bounds = rangeBounds(scope.start, scope.end, scope.timezone);
   const sessions = scope.repos.length ? 0 : countActivitySessions(db, bounds.start, bounds.end);
-  const coverage = providerCoverage(
-    { start: scope.start, end: minDate(scope.end, today) },
-    { found: coveredFrom !== null, oldestDate: coveredFrom },
-    today,
-  );
   return {
-    coverage:
-      coverage === 'ok' || coverage === 'partial' ? (stale ? 'stale' : 'partial') : coverage,
-    coveredFrom,
+    coverage: antigravityCoverage(
+      { start: scope.start, end: minDate(scope.end, today) },
+      state,
+      today,
+    ),
+    coveredFrom: state.coveredFrom,
     sessions,
+  };
+}
+
+/** A coverage that has dates to report on: not `none`, `unavailable` or `future`. */
+export const hasFigures = (coverage: UsageCoverage): boolean =>
+  coverage !== 'none' && coverage !== 'unavailable' && coverage !== 'future';
+
+/**
+ * Antigravity's token categories for the scope. The recorded total is input + output, and cache reads are separate and never in
+ * it. A category appears only when every step in scope carries it: a step without a counter (written before token storage) makes
+ * the category unavailable rather than a partial sum, and the activity is returned alone.
+ */
+export function antigravityLedgerOf(
+  db: Db,
+  scope: Scope,
+  activity: NonNullable<UsageCategories['antigravity']>,
+): NonNullable<UsageCategories['antigravity']> {
+  if (!hasFigures(activity.coverage)) return activity;
+  const bounds = rangeBounds(scope.start, scope.end, scope.timezone);
+  const ledger = readAntigravityLedger(db, {
+    fromMs: bounds.start,
+    toMs: bounds.end,
+    repos: scope.repos,
+  });
+  if (ledger.tokenSteps !== ledger.steps) return activity;
+  return {
+    ...activity,
+    input: ledger.input,
+    output: ledger.output,
+    ...(ledger.cacheSteps === ledger.steps && { cacheRead: ledger.cacheRead }),
+    total: ledger.input + ledger.output,
   };
 }
 
@@ -225,25 +296,36 @@ type Group = NonNullable<UsageGroups['groups']>[number];
  * One summary per tracked repo (shown even with no sessions in scope, as the design does), then the Untracked and Unknown
  * groups when they have sessions. `roots` and `sessions` count sessions with an event in scope; `tokens` is per provider.
  */
-export function buildGroups(db: Db, scope: Scope): UsageGroups {
+export function buildGroups(db: Db, scope: Scope, ctx: UsageContext): UsageGroups {
   const providers = providersInScope(scope.provider);
   const totals = new Map<
     string,
-    { roots: number; sessions: number; tokens: Record<string, number> }
+    { roots: number; sessions: number; tokens: Record<string, number>; unmeasured: Set<string> }
   >();
   for (const row of readGroupTotals(db, filterOf(scope))) {
-    const entry = totals.get(row.group) ?? { roots: 0, sessions: 0, tokens: {} };
+    const entry = totals.get(row.group) ?? {
+      roots: 0,
+      sessions: 0,
+      tokens: {},
+      unmeasured: new Set<string>(),
+    };
     entry.roots += row.roots;
     entry.sessions += row.sessions;
     if (row.tokens !== null)
       entry.tokens[row.provider] = (entry.tokens[row.provider] ?? 0) + row.tokens;
+    else entry.unmeasured.add(row.provider);
     totals.set(row.group, entry);
   }
+  const antigravity = antigravityActivityOf(db, scope, todayIn(ctx.nowMs, ctx.timezone));
 
   const summary = (key: string, label: string, note: string | null): Group => {
     const entry = totals.get(key);
-    const tokens: { codex?: number; claude?: number } = {};
+    const tokens: { codex?: number; claude?: number; antigravity?: number } = {};
     for (const provider of providers) tokens[provider] = entry?.tokens[provider] ?? 0;
+    // A group's Antigravity tokens are a figure when the records have dates in scope and none of its steps lacks a counter.
+    if (antigravity && hasFigures(antigravity.coverage) && !entry?.unmeasured.has('antigravity')) {
+      tokens.antigravity = entry?.tokens['antigravity'] ?? 0;
+    }
     return { key, label, note, roots: entry?.roots ?? 0, sessions: entry?.sessions ?? 0, tokens };
   };
 

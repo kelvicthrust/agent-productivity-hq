@@ -42,7 +42,7 @@ export function AntigravityDiscoveryRow({
       </div>
       <div className="flex min-w-0 flex-col gap-1 text-caption text-ink-muted">
         <AntigravityLocations discovery={discovery} />
-        <span>Refresh imports retained CLI activity. Token totals unavailable.</span>
+        <span>Refresh imports retained CLI activity and recorded token counts.</span>
         <span>Plan limits unavailable</span>
         <span>
           Checked{' '}

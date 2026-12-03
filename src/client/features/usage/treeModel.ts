@@ -1,4 +1,4 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import type { Session } from '../../../shared/contracts/usage';
 import { relationshipOf } from '../../components/SessionIdentity';
 import type { TokenTotals } from '../../components/TokenStack';
@@ -15,9 +15,9 @@ import { useGroupSessions, type GroupSessions, type UsageGroup } from './queries
 export interface TreeContext {
   filters: Filters;
   /** The providers in scope: a token total is shown for each of them and never added to the other. */
-  providers: readonly Provider[];
+  providers: readonly ActivityProvider[];
   /** Providers whose coverage has no figures for the period: their totals read "—", not a covered 0. */
-  uncovered: ReadonlySet<Provider>;
+  uncovered: ReadonlySet<ActivityProvider>;
   /** The report timezone, for the Started time. */
   timeZone: string;
   expanded: ExpandedSet;
@@ -134,7 +134,12 @@ export function useGroupView(group: UsageGroup, ctx: TreeContext): GroupView {
   const sessions = useGroupSessions(key, ctx.filters, open);
   const tokens: TokenTotals = {};
   for (const provider of ctx.providers) {
-    tokens[provider] = ctx.uncovered.has(provider) ? null : (group.tokens?.[provider] ?? 0);
+    // Antigravity's group total is left out of the API when a step lacks counters: that is "—", never a 0.
+    tokens[provider] = ctx.uncovered.has(provider)
+      ? null
+      : provider === 'antigravity'
+        ? (group.tokens?.antigravity ?? null)
+        : (group.tokens?.[provider] ?? 0);
   }
   return {
     group,
