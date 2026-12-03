@@ -168,7 +168,7 @@ Finish calls `POST /api/setup/complete`, remains on Repositories while pending, 
 | `GET /api/sources` | Local sources, accounts, GitHub, refresh state | Sources & repos, coverage strip, banner |
 | `GET /api/hq` | Live roster of agents on this machine, grouped into sessions, plus each feed's status. Polled every 2 s while visible; no SSE | HQ |
 | `GET /api/hq/claude-hooks`, `PUT /api/hq/claude-hooks` | Preview, and turn on or off, the Claude Code hooks that tell HQ exactly when an agent needs the owner (the owner's opt-in switch) | Sources & repos › Know when Claude Code needs you, and the first-visit HQ dialog |
-| `POST /api/hq/hooks/claude` | What Claude Code's hook script posts: five fields and a bearer token. Loopback listener only, never the browser's | The hook script |
+| `POST /api/hq/hooks/claude` | What Claude Code's hook script posts: five fields (and, on `Stop`, a bounded background-task snapshot) and a bearer token. Loopback listener only, never the browser's | The hook script |
 | `POST /api/refresh`, `GET /api/refresh/{runId}` | Start or poll a refresh | App bar Refresh, banner Retry, source Retry |
 | `GET` / `POST /api/repos`, `DELETE /api/repos/{owner}/{name}`, `POST /api/repos/{owner}/{name}/recheck` | Tracked repo management | Sources & repos, Setup step 3 |
 | `POST /api/accounts/{account}/connect`, `GET /api/accounts/{account}/connect/{loginId}`, `POST /api/accounts/{account}/disconnect` | Provider-owned connection flows | Setup step 2, Sources |

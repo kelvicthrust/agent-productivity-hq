@@ -701,13 +701,13 @@ export function NativeSources({
           <ReportText size={14}>
             Usage metrics and link metadata are kept for 12 months on this machine so history
             survives log cleanup. HQ keeps raw prompts, responses, tool output and credentials out
-            of dashboard history. Generating a Work Review with its separate ChatGPT connection
+            of dashboard history. Generating a Work Review with your ChatGPT sign-in from Sources
             sends selected session excerpts and pull request metadata to OpenAI for cloud
             processing. This happens when you confirm generation or opt in to automatic refresh. HQ
-            saves the generated notes, reviews and evidence links on this machine and protects the
-            Work Review credentials in macOS Keychain. Checking Claude plan limits contacts
-            Anthropic using your existing Claude Code sign-in and saves the limit percentages, reset
-            times and check status.
+            saves the generated notes, reviews and evidence links on this machine. Codex keeps its
+            own sign-in; an older separate Work Review connection keeps its credentials in macOS
+            Keychain. Checking Claude plan limits contacts Anthropic using your existing Claude Code
+            sign-in and saves the limit percentages, reset times and check status.
           </ReportText>
         </View>
       </NativeCard>

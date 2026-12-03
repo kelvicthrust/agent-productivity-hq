@@ -128,7 +128,7 @@ test.describe('Data kept on this machine', () => {
         'sends selected session excerpts and pull request metadata to OpenAI for cloud processing.',
       );
       await expect(card).toContainText(
-        'saves the generated notes, reviews and evidence links on this machine and protects the Work Review credentials in macOS Keychain.',
+        'saves the generated notes, reviews and evidence links on this machine. Codex keeps its own sign-in; an older separate Work Review connection keeps its credentials in macOS Keychain.',
       );
       // The reset section follows the two sections it affects.
       const titles = await page

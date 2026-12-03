@@ -81,18 +81,19 @@ const hook = (server: RunningServer, token: string, body: unknown) =>
   });
 
 describe('Claude Code hooks through boot', () => {
-  it('keeps task reports while the hooks are on and drops them when they are turned off', async () => {
-    const { server, registry } = await start();
-    await put(server, true);
-    const token = tokenOf(registry);
-    const report = async () => {
+  it('keeps task reports from the current hooks activation and clears them when turned off', async () => {
+    let now = NOW;
+    const { server, registry } = await start({ now: () => now });
+    expect((await put(server, true)).status).toBe(200);
+    const firstToken = tokenOf(registry);
+    const report = async (token: string, observedAt: number) => {
       expect(
         (
           await hook(server, token, {
             hook_event_name: 'Stop',
             session_id: 'task-session',
             background_work: {
-              observed_at: NOW,
+              observed_at: observedAt,
               tasks: [{ id: 'opaque-job', type: 'shell', status: 'running' }],
             },
           })
@@ -100,9 +101,19 @@ describe('Claude Code hooks through boot', () => {
       ).toBe(204);
       return (await roster(server)).agents[0];
     };
-    expect((await report())?.backgroundWork?.shellJobs).toBe(1);
+    now += 100;
+    const firstObservation = now;
+    expect((await report(firstToken, firstObservation))?.backgroundWork?.shellJobs).toBe(1);
+    now += 100;
     expect((await put(server, false)).status).toBe(200);
-    expect(await report()).toBeUndefined();
+    expect(await report(firstToken, firstObservation)).toBeUndefined();
+    now += 100;
+    expect((await put(server, true)).status).toBe(200);
+    now += 100;
+    // The script records its observation time before opening the registry.
+    const currentToken = tokenOf(registry);
+    expect((await report(currentToken, firstObservation))?.backgroundWork).toBeUndefined();
+    expect((await report(currentToken, now))?.backgroundWork?.shellJobs).toBe(1);
   });
 
   it('starts off: no registry, no script, nothing written to the Claude Code folder', async () => {

@@ -250,7 +250,7 @@ export function ClaudeHooksSwitch({
       <p className="text-caption font-semibold text-ink">{COPY.status[state]}</p>
       {reasonNote !== null && <p className="text-caption text-ink-muted">{reasonNote}</p>}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 max-[719px]:justify-start">
+      <div className="flex flex-wrap items-center justify-end gap-2 max-[720px]:justify-start">
         <Button
           label={COPY.disclosure}
           size="sm"

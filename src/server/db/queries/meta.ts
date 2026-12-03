@@ -22,3 +22,8 @@ export function setMetaIfMissing(db: Db, key: string, value: string): string {
 }
 
 export const getSchemaVersion = (db: Db): number => Number(getMeta(db, 'schema_version') ?? 0);
+
+/** Removes a key (a no-op when it is not set). */
+export function deleteMeta(db: Db, key: string): void {
+  db.prepare('DELETE FROM app_meta WHERE key = ?').run(key);
+}

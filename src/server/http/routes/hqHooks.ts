@@ -199,6 +199,8 @@ export interface HookIngest {
   token: string;
   /** Checked after reading the request so a late event cannot undo the owner's opt-out. */
   acceptsEvents?: () => boolean;
+  /** Whether a task report observed at this time belongs to the current hooks activation (a report from before it is dropped). */
+  acceptsBackgroundWork?: (observedAt: number) => boolean;
 }
 
 export function hqHooksRoutes(deps: {
@@ -284,7 +286,17 @@ export function hqHookIngestRoutes(ingest: HookIngest): Hono<HttpEnv> {
     }
     const event = HqClaudeHookEvent.safeParse(json);
     if (!event.success) throw invalid();
-    if (ingest.acceptsEvents?.() !== false) ingest.store.record(event.data);
+    if (ingest.acceptsEvents?.() !== false) {
+      const observedAt = event.data.background_work?.observed_at;
+      if (observedAt !== undefined && ingest.acceptsBackgroundWork?.(observedAt) === false) {
+        // A report observed before the hooks were last turned on: keep the wait event, not counts that were cleared since.
+        const waitEvent = { ...event.data };
+        delete waitEvent.background_work;
+        ingest.store.record(waitEvent);
+      } else {
+        ingest.store.record(event.data);
+      }
+    }
     return c.body(null, 204);
   });
   return app;

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, cp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const MARKER = '.hq-seeded';
@@ -34,6 +34,23 @@ export interface WarmState {
   restore(key: string, destination: string, signal: AbortSignal, seed: Seed): Promise<boolean>;
   /** Removes the template for `key` after a run suggests it is damaged. */
   discard(key: string): Promise<void>;
+}
+
+/** Removes `path`, first making any folder in it that a copy left read-only writable again. */
+async function removeAll(path: string): Promise<void> {
+  try {
+    await rm(path, { recursive: true, force: true });
+  } catch {
+    await writable(path);
+    await rm(path, { recursive: true, force: true });
+  }
+}
+
+async function writable(path: string): Promise<void> {
+  const entry = await lstat(path).catch(() => null);
+  if (entry === null || !entry.isDirectory()) return;
+  await chmod(path, 0o700);
+  for (const name of await readdir(path)) await writable(join(path, name));
 }
 
 /**
@@ -128,10 +145,11 @@ export function createWarmState(options: WarmStateOptions): WarmState {
         onTiming?.('warm_restore', Math.round(performance.now() - started));
         return true;
       } catch {
-        await rm(templatePath(key), { recursive: true, force: true }).catch(() => undefined);
-        // A partial copy must never reach Codex. Leave the empty folder the fresh path starts from.
-        await rm(destination, { recursive: true, force: true }).catch(() => undefined);
-        await mkdir(destination, { mode: 0o700 }).catch(() => undefined);
+        await removeAll(templatePath(key)).catch(() => undefined);
+        // A partial copy must never reach Codex: the fresh path starts only from an empty private folder. If that cannot be made,
+        // the operation fails instead of starting Codex on what is left.
+        await removeAll(destination);
+        await mkdir(destination, { mode: 0o700 });
         return false;
       }
     },
