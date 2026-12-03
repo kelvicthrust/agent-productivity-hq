@@ -12,7 +12,7 @@
 //      to the very shape the server accepts (a field that is not that shape is left out; the server refuses any other). The
 //      rest of the event (`message`, `tool_name`, `tool_input`, `tool_response`, `prompt`, `transcript_path`, the assistant's text,
 //      permission suggestions, ...) is never copied, held or sent;
-//   3. checks the local registry and its process. With background reporting enabled, a Stop adds a bounded task snapshot.
+//   3. checks the local registry and its process. A Stop adds a bounded task snapshot.
 //      It sends only IDs, known categories and states, and a timestamp. POSTs to http://127.0.0.1:<port> with the registry token.
 //
 // It has no dependencies, prints nothing (a hook's stdout can steer Claude Code; this one must not), and ALWAYS exits 0, quickly:
@@ -71,7 +71,7 @@ const isCwd = (value) =>
  * The message for one hook event, or null when it is not one. Only allowlisted fields are read, each checked and bounded;
  * a field that is missing or not the right shape is left out. `hook_event_name` and `session_id` are required.
  */
-export function messageFor(input, backgroundWork = false, observedAt = Date.now()) {
+export function messageFor(input, observedAt = Date.now()) {
   if (!isRecord(input)) return null;
   const hook_event_name = shaped(input.hook_event_name, EVENT_NAME);
   const session_id = shaped(input.session_id, ID);
@@ -82,7 +82,7 @@ export function messageFor(input, backgroundWork = false, observedAt = Date.now(
   const reason = shaped(input.reason, WORD);
   if (reason !== undefined) message.reason = reason;
   if (isCwd(input.cwd)) message.cwd = input.cwd;
-  if (backgroundWork && hook_event_name === 'Stop') {
+  if (hook_event_name === 'Stop') {
     message.background_work = {
       observed_at: observedAt,
       tasks: activeTasks(input.background_tasks),
@@ -173,7 +173,7 @@ export function parseRegistryBytes(bytes) {
     if (!Number.isSafeInteger(pid) || pid <= 0 || !alive(pid)) return null;
     if (!Number.isSafeInteger(port) || port < 1 || port > 65535) return null;
     if (typeof token !== 'string' || !TOKEN.test(token)) return null;
-    return { pid, port, token, ...(registry.backgroundWork === true && { backgroundWork: true }) };
+    return { pid, port, token };
   } catch {
     return null;
   }
@@ -186,8 +186,8 @@ export async function findApp(dir) {
     if (bytes === null) return null;
     const registry = parseRegistryBytes(bytes);
     if (registry === null) return null;
-    const { port, token, backgroundWork } = registry;
-    return { port, token, ...(backgroundWork === true && { backgroundWork: true }) };
+    const { port, token } = registry;
+    return { port, token };
   } catch {
     return null;
   }
@@ -275,7 +275,7 @@ export async function runHook({ dir, stdin, timeoutMs = DEADLINE_MS }) {
     const input = JSON.parse(strictUtf8.decode(stdin));
     const app = await findApp(dir);
     if (app === null) return;
-    const message = messageFor(input, app.backgroundWork === true, observedAt);
+    const message = messageFor(input, observedAt);
     if (message === null) return;
     await post(app, message, timeoutMs);
   } catch {

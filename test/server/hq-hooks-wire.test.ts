@@ -81,25 +81,18 @@ const hook = (server: RunningServer, token: string, body: unknown) =>
   });
 
 describe('Claude Code hooks through boot', () => {
-  it('ignores a task report from an earlier opt-in period after reporting is re-enabled', async () => {
-    let now = NOW;
-    const { server, registry } = await start({ now: () => now });
+  it('keeps task reports while the hooks are on and drops them when they are turned off', async () => {
+    const { server, registry } = await start();
     await put(server, true);
     const token = tokenOf(registry);
-    const set = (enabled: boolean) =>
-      call(server.app, '/api/hq/claude-hooks/background-work', {
-        method: 'PUT',
-        headers: WRITE,
-        body: JSON.stringify({ enabled }),
-      });
-    const report = async (observed_at: number) => {
+    const report = async () => {
       expect(
         (
           await hook(server, token, {
             hook_event_name: 'Stop',
             session_id: 'task-session',
             background_work: {
-              observed_at,
+              observed_at: NOW,
               tasks: [{ id: 'opaque-job', type: 'shell', status: 'running' }],
             },
           })
@@ -107,15 +100,9 @@ describe('Claude Code hooks through boot', () => {
       ).toBe(204);
       return (await roster(server)).agents[0];
     };
-    expect((await set(true)).status).toBe(200);
-    now += 1_000;
-    expect((await report(now))?.backgroundWork?.shellJobs).toBe(1);
-    expect((await set(false)).status).toBe(200);
-    now += 1_000;
-    expect((await set(true)).status).toBe(200);
-    now += 1_000;
-    expect((await report(NOW + 1_000))?.backgroundWork).toBeUndefined();
-    expect((await report(now))?.backgroundWork?.shellJobs).toBe(1);
+    expect((await report())?.backgroundWork?.shellJobs).toBe(1);
+    expect((await put(server, false)).status).toBe(200);
+    expect(await report()).toBeUndefined();
   });
 
   it('starts off: no registry, no script, nothing written to the Claude Code folder', async () => {

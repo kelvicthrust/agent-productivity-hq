@@ -315,10 +315,10 @@ export function createOwnFiles(paths: HookPaths): OwnFiles {
   };
 }
 
-/** The shape of a registry HQ writes, including the optional background-reporting flag. */
+/** The shape of a registry HQ writes. Releases up to v1.4.0 could add `backgroundWork: true`; one that has it is still HQ's own. */
 export function parseRegistry(
   bytes: Buffer,
-): { v: 1; pid: number; port: number; token: string; backgroundWork?: true } | null {
+): { v: 1; pid: number; port: number; token: string } | null {
   try {
     const value: unknown = JSON.parse(bytes.toString('utf8'));
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -333,13 +333,7 @@ export function parseRegistry(
       return null;
     if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(port) || typeof token !== 'string')
       return null;
-    return {
-      v: 1,
-      pid: pid as number,
-      port: port as number,
-      token,
-      ...(backgroundWork === true ? { backgroundWork } : {}),
-    };
+    return { v: 1, pid: pid as number, port: port as number, token };
   } catch {
     return null;
   }

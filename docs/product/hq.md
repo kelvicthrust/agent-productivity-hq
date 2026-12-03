@@ -29,7 +29,7 @@ HQ uses recent local Claude Code and Codex session activity and, when available,
 
 For Claude Code sessions running outside Paseo, you can opt into more precise wait reporting. In **Sources & repos**, open **Know when Claude Code needs you** and press **Turn on**. Use **What will change** if you want to inspect the settings files and hook command first. You can also choose **Not now** on HQ’s first-visit prompt and use the roster immediately. The [setup guide](../delivery/setup.md#let-claude-code-tell-hq-when-it-needs-you-optional) explains the hook events, settings changes, repair, and removal.
 
-Once those hooks are on, choose **Report Claude Code background work** in the same settings card. In Paseo, open the owner settings from that card. Each Claude Code report keeps the session in the main roster for up to 15 minutes. An otherwise idle session then moves to **Recent idle**, where the last report stays visible for up to 24 hours. A later report can clear the job count sooner. To see what Claude Code is tracking between reports, open `/tasks` in the original Claude Code session.
+While those hooks are on, HQ also shows the background work Claude Code reports; there is no separate setting. Each Claude Code report keeps the session in the main roster for up to 15 minutes. An otherwise idle session then moves to **Recent idle**, where the last report stays visible for up to 24 hours. A later report can clear the job count sooner. To see what Claude Code is tracking between reports, open `/tasks` in the original Claude Code session.
 
 ## When the room is empty
 

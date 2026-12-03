@@ -67,7 +67,7 @@ describe('before the owner acts', () => {
         .filter((node) => (node.textContent ?? '') !== ''),
     ).toHaveLength(0);
     // The preview is not read, and nothing is written.
-    expect(paths(rig).sort()).toEqual(['GET /api/hq', 'GET /api/hq/claude-hooks/background-work']);
+    expect(paths(rig)).toEqual(['GET /api/hq']);
   });
 
   it('is a labelled region with a heading, and says it changes only what HQ can show', async () => {
@@ -114,42 +114,6 @@ describe('before the owner acts', () => {
     expect(alert.getAttribute('role')).toBe('alert');
     expect(screen.getByRole('region', { name: 'Know when Claude Code needs you' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull();
-  });
-});
-
-describe('Claude Code background reporting consent', () => {
-  const name = 'Report Claude Code background work';
-  const path = '/api/hq/claude-hooks/background-work';
-
-  it('previews the extra fields with the switch disabled while the wait hooks are off', async () => {
-    const rig = mount();
-    const toggle = await screen.findByRole('switch', { name });
-    expect((toggle as HTMLInputElement).checked).toBe(false);
-    expect(toggle.getAttribute('aria-disabled')).toBe('true');
-    expect(
-      screen.getByText(/background task IDs, categories, states and observation times/),
-    ).toBeTruthy();
-    expect(await screen.findByText(/Turn on or repair the wait hooks above/)).toBeTruthy();
-    fireEvent.click(toggle);
-    expect(rig.calls.some((call) => call.method === 'PUT')).toBe(false);
-  });
-
-  it('requires an explicit switch action and turns background reporting off independently', async () => {
-    const rig = mount({ state: 'on' });
-    const toggle = (await screen.findByRole('switch', { name })) as HTMLInputElement;
-    await waitFor(() => expect(toggle.hasAttribute('aria-disabled')).toBe(false));
-    expect(toggle.checked).toBe(false);
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle.checked).toBe(true));
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle.checked).toBe(false));
-    expect(
-      rig.calls.filter((call) => call.method === 'PUT').map(({ path, body }) => [path, body]),
-    ).toEqual([
-      [path, { enabled: true }],
-      [path, { enabled: false }],
-    ]);
-    expect(screen.getByText('On. Claude Code tells HQ when it needs you.')).toBeTruthy();
   });
 });
 
@@ -237,7 +201,6 @@ describe('turning it on and off', () => {
   it('turns on with one PUT that carries the app header, says so politely, and the page follows', async () => {
     const rig = mount();
     const panel = await section();
-    // The background-work switch can announce loading in Astryx's shared live region.
     expect(
       within(panel)
         .queryAllByRole('status')
@@ -309,6 +272,53 @@ describe('turning it on and off', () => {
       enabled: true,
       preview: PREVIEW,
     });
+  });
+
+  it('repairs with one press on a fresh repair plan, without opening the disclosure', async () => {
+    let fingerprint = 'aa'.repeat(32);
+    const rig = mount({
+      state: 'needs_repair',
+      preview: () =>
+        json(
+          status({
+            state: 'needs_repair',
+            reason: 'script_missing',
+            plans: {
+              repair: { preview: fingerprint, files: [], ownFiles: ['script'] },
+              off: { preview: 'ee'.repeat(32), files: [], ownFiles: [] },
+            },
+          }),
+        ),
+    });
+    const panel = await section();
+    fingerprint = 'bb'.repeat(32);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Repair' }));
+    expect(
+      await within(panel).findByText('Repaired. HQ’s entries match this version of the app again.'),
+    ).toBeTruthy();
+    expect(rig.calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+      { enabled: true, preview: fingerprint },
+    ]);
+    expect(
+      within(panel).getByRole('button', { name: 'What will change' }).getAttribute('aria-expanded'),
+    ).toBe('false');
+  });
+
+  it('writes nothing when the fresh read no longer offers a repair', async () => {
+    const rig = mount({
+      state: 'needs_repair',
+      preview: () =>
+        json(
+          status({
+            state: 'needs_repair',
+            plans: { off: { preview: 'ee'.repeat(32), files: [], ownFiles: [] } },
+          }),
+        ),
+    });
+    const panel = await section();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Repair' }));
+    await within(panel).findByText(/available Claude Code settings actions changed/);
+    expect(rig.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
   });
 
   it('says the pending words while it works, and does not send a second request for a second press', async () => {
@@ -547,7 +557,7 @@ describe('confirming a change', () => {
   );
 
   it('says in plain words why HQ needs repair, once the plan is on screen', async () => {
-    mount({
+    mountReview({
       state: 'needs_repair',
       preview: () => json(status({ state: 'needs_repair', reason: 'registry_unpublished' })),
     });

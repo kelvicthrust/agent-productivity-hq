@@ -168,7 +168,6 @@ Finish calls `POST /api/setup/complete`, remains on Repositories while pending, 
 | `GET /api/sources` | Local sources, accounts, GitHub, refresh state | Sources & repos, coverage strip, banner |
 | `GET /api/hq` | Live roster of agents on this machine, grouped into sessions, plus each feed's status. Polled every 2 s while visible; no SSE | HQ |
 | `GET /api/hq/claude-hooks`, `PUT /api/hq/claude-hooks` | Preview, and turn on or off, the Claude Code hooks that tell HQ exactly when an agent needs the owner (the owner's opt-in switch) | Sources & repos › Know when Claude Code needs you, and the first-visit HQ dialog |
-| `GET /api/hq/claude-hooks/background-work`, `PUT /api/hq/claude-hooks/background-work` | Read or change the separate opt-in for Claude Code background task reporting | Sources & repos › Know when Claude Code needs you |
 | `POST /api/hq/hooks/claude` | What Claude Code's hook script posts: five fields and a bearer token. Loopback listener only, never the browser's | The hook script |
 | `POST /api/refresh`, `GET /api/refresh/{runId}` | Start or poll a refresh | App bar Refresh, banner Retry, source Retry |
 | `GET` / `POST /api/repos`, `DELETE /api/repos/{owner}/{name}`, `POST /api/repos/{owner}/{name}/recheck` | Tracked repo management | Sources & repos, Setup step 3 |
@@ -1054,26 +1053,6 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
-  /api/hq/claude-hooks/background-work:
-    get:
-      description: Read the saved background-reporting preference and whether the wait hooks are ready to deliver it. The default is off.
-      responses:
-        "200": { description: Background reporting setting, content: { application/json: { schema: { type: object, required: [enabled, available], properties: { enabled: { type: boolean }, available: { type: boolean } } } } } }
-        "500": { $ref: "#/components/responses/Error" }
-    put:
-      description: >
-        Enable or withdraw consent for reporting Claude Code background work. Enabling requires working wait hooks (422
-        claude_hooks_unavailable if they are off or need repair). HQ updates its own private settings and hook registry.
-        Turning this setting off clears the task snapshots from memory and keeps wait reporting active. Turning off the
-        wait hooks also turns off background reporting. If the registry cannot be rewritten on opt-out, the server still
-        discards task snapshots and accepts ordinary wait events from that registry.
-      parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [enabled], additionalProperties: false, properties: { enabled: { type: boolean } } } } } }
-      responses:
-        "200": { description: Updated background reporting setting, content: { application/json: { schema: { type: object, required: [enabled, available], properties: { enabled: { type: boolean }, available: { type: boolean } } } } } }
-        "400": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-        "500": { $ref: "#/components/responses/Error" }
   /api/hq/hooks/claude:
     post:
       description: >
@@ -1085,7 +1064,7 @@ paths:
         any other form are the same `401`. The content type must be `application/json` (optionally `; charset=utf-8`), else `400`. The
         body is bounded (8 KiB, else `413` with an empty body), decoded as strict UTF-8 (invalid bytes or a byte-order mark are `400`;
         nothing becomes a replacement character). Any extra key, wrong type or shape is `400` with one fixed message.
-        `background_work` is valid only on `Stop`. The server discards it when background reporting is off. An event name HQ
+        `background_work` is valid only on `Stop`, and the script sends it with every `Stop` while the hooks are on. An event name HQ
         does not use is accepted and ignored (`204`). Events and task snapshots are kept in memory per session.
       parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       requestBody:

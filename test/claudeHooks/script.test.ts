@@ -142,7 +142,7 @@ const full = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('the message', () => {
-  it('sends a bounded task projection only through an opted-in local registry', async () => {
+  it('sends a bounded task projection with every Stop event', async () => {
     const { port, seen } = await listen();
     const input = full({
       hook_event_name: 'Stop',
@@ -153,8 +153,7 @@ describe('the message', () => {
         { id: 'other', type: 'cloud session', status: 'running' },
       ],
     });
-    const enabled = folder(registryFor(port, { backgroundWork: true }));
-    expect(await run(enabled, JSON.stringify(input))).toMatchObject({
+    expect(await run(folder(registryFor(port)), JSON.stringify(input))).toMatchObject({
       code: 0,
       stdout: '',
       stderr: '',
@@ -168,7 +167,9 @@ describe('the message', () => {
       ],
     });
     expect(seen[0]!.body).not.toMatch(/SENTINEL/);
-    expect(await run(folder(registryFor(port)), JSON.stringify(input))).toMatchObject({ code: 0 });
+    // Only a Stop event carries a snapshot.
+    const prompt = full({ hook_event_name: 'Notification', background_tasks: [] });
+    expect(await run(folder(registryFor(port)), JSON.stringify(prompt))).toMatchObject({ code: 0 });
     expect(JSON.parse(seen[1]!.body)).not.toHaveProperty('background_work');
   });
 
@@ -181,7 +182,6 @@ describe('the message', () => {
             cwd: '/' + '嗨'.repeat(1023),
             background_tasks: tasks,
           }),
-          true,
         ),
       );
     expect(project(undefined).background_work?.tasks).toBe(null);
@@ -215,19 +215,19 @@ describe('the message', () => {
   });
 
   it('leaves out a field that is missing or is not the right shape, and refuses an event without an id or a name', () => {
-    expect(messageFor({ hook_event_name: 'Stop', session_id: 's1', cwd: '' })).toEqual({
-      hook_event_name: 'Stop',
+    expect(messageFor({ hook_event_name: 'Notification', session_id: 's1', cwd: '' })).toEqual({
+      hook_event_name: 'Notification',
       session_id: 's1',
     });
     expect(
       messageFor({
-        hook_event_name: 'Stop',
+        hook_event_name: 'Notification',
         session_id: 's1',
         notification_type: 'has space',
         reason: 5,
         cwd: 'x'.repeat(1025),
       }),
-    ).toEqual({ hook_event_name: 'Stop', session_id: 's1' });
+    ).toEqual({ hook_event_name: 'Notification', session_id: 's1' });
     for (const bad of [
       null,
       [],
@@ -312,9 +312,10 @@ const IDS: [string, boolean][] = [
 
 describe('the script and the server hold every field to the same rule', () => {
   const accepted = (over: Record<string, unknown>) =>
-    HqClaudeHookEvent.safeParse({ hook_event_name: 'Stop', session_id: 's1', ...over }).success;
+    HqClaudeHookEvent.safeParse({ hook_event_name: 'Notification', session_id: 's1', ...over })
+      .success;
   const sent = (over: Record<string, unknown>) =>
-    messageFor({ hook_event_name: 'Stop', session_id: 's1', ...over });
+    messageFor({ hook_event_name: 'Notification', session_id: 's1', ...over });
 
   it.each(CWDS)(
     'working directory %j: accepted by the server is %s, and the script sends it only then',
@@ -354,7 +355,10 @@ describe('the script and the server hold every field to the same rule', () => {
     for (const bad of [5, null, true, ['a'], { a: 1 }])
       for (const field of ['cwd', 'reason', 'notification_type']) {
         expect(accepted({ [field]: bad })).toBe(false);
-        expect(sent({ [field]: bad })).toEqual({ hook_event_name: 'Stop', session_id: 's1' });
+        expect(sent({ [field]: bad })).toEqual({
+          hook_event_name: 'Notification',
+          session_id: 's1',
+        });
       }
   });
 

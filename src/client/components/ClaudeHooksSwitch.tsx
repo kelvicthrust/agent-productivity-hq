@@ -17,8 +17,8 @@ import { Icon } from './Icon';
 // The switch that has Claude Code tell HQ exactly when an agent needs you (data-and-sources › Claude Code hooks). The control itself, with
 // no heading or frame of its own: what it is for, what it is now, a "What will change" disclosure read from the server's preview, and
 // the buttons. It lives on the Sources screen (a card with the heading) and, once, in the dialog HQ opens the first time (the dialog's
-// title is the heading). Sources applies on and off with one press after checking a fresh plan.
-// First-run and repair still ask the owner to review the action's plan. Every write carries its fingerprint.
+// title is the heading). Sources applies on, repair and off with one press after checking a fresh plan; the plan stays readable in the
+// disclosure. The first-run dialog still asks the owner to review the action's plan. Every write carries its fingerprint.
 
 const COPY = HOOKS_COPY;
 /** A press target of 44px on a phone, and a busy button that keeps the focus (aria-disabled, not `disabled`). */
@@ -149,7 +149,12 @@ export function ClaudeHooksSwitch({
   const planOnScreen = onScreen === null ? undefined : preview.data?.plans[onScreen];
   async function send(action: Action) {
     if (busy || checkingRef.current) return;
-    const quick = quickToggle && (action === 'on' || (action === 'off' && state !== 'off'));
+    // Repair only rewrites HQ's own entries and files that the owner already approved, so it needs no second review.
+    const quick =
+      quickToggle &&
+      (action === 'on' ||
+        (action === 'repair' && state === 'needs_repair') ||
+        (action === 'off' && state !== 'off'));
     setResult(null);
     setCheckProblem(null);
     let plan = reviewed === action ? current?.plans[action] : undefined;
@@ -245,7 +250,7 @@ export function ClaudeHooksSwitch({
       <p className="text-caption font-semibold text-ink">{COPY.status[state]}</p>
       {reasonNote !== null && <p className="text-caption text-ink-muted">{reasonNote}</p>}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2 max-[719px]:justify-start">
         <Button
           label={COPY.disclosure}
           size="sm"

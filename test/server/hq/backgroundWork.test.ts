@@ -105,10 +105,6 @@ it('clears a confirmed empty, unavailable, ended or opted-out snapshot and rejec
   hooks.record({ hook_event_name: 'SessionEnd', session_id: 'parent' });
   hooks.record(stop());
   expect(roster()).toEqual([]);
-  advance(1_000);
-  hooks.record(stop());
-  hooks.clearBackground();
-  expect(roster()[0]?.backgroundWork).toBeUndefined();
 });
 
 it('uses the managed Paseo signal without adding a Claude count to it', () => {

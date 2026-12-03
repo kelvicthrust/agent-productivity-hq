@@ -729,15 +729,18 @@ test.describe('Sources hooks switch', () => {
   test('offers Repair when the entries no longer match, and says when it is not available', async ({
     page,
   }) => {
-    await openSources(page, 1280, 'needs_repair');
+    const world = await openSources(page, 1280, 'needs_repair');
     const section = hooksSection(page);
     await expect(section).toContainText('Needs repair.');
     await section.getByRole('button', { name: 'What will change' }).click();
     await expect(section).toContainText(': agent-productivity-hq-hook;');
+    await section.getByRole('button', { name: 'What will change' }).click();
+    // One press repairs, with the plan read in that same press.
     await section.getByRole('button', { name: 'Repair' }).click();
     await expect(
       section.getByText('Repaired. HQ’s entries match this version of the app again.'),
     ).toBeVisible();
+    expect(world.hooks!.changes).toEqual([true]);
     await openSources(page, 1280, 'blocked');
     const blocked = hooksSection(page);
     await expect(blocked).toContainText('Not available.');
@@ -780,6 +783,14 @@ test.describe('Sources hooks switch', () => {
         contentType: 'application/json',
       });
       expect(failures(report), JSON.stringify(report, null, 2)).toEqual([]);
+      // The actions sit at the right edge of the card like the other Sources cards, and at the start on a phone.
+      const card = (await section.boundingBox())!;
+      const first = (await section
+        .getByRole('button', { name: 'What will change' })
+        .boundingBox())!;
+      const last = (await section.getByRole('button', { name: 'Turn on' }).boundingBox())!;
+      if (width >= 720) expect(card.x + card.width - (last.x + last.width)).toBeLessThanOrEqual(20);
+      else expect(first.x - card.x).toBeLessThanOrEqual(20);
       // A press target of 44px on a phone.
       if (width < 720) {
         for (const name of ['What will change', 'Turn on']) {
