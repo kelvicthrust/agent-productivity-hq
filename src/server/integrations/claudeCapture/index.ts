@@ -26,21 +26,26 @@ import {
   verifyRemove,
   type RemovalPreview,
 } from './revert.ts';
-import { commandOf, readSettings, withoutBom, type SettingsRead } from './settings.ts';
-import { readSnapshot, snapshotStamp, type SnapshotRead } from './snapshot.ts';
 import {
-  activeSnapshotPath,
-  InvalidCaptureState,
-  readState,
-  writeState,
-  type CaptureState,
-} from './state.ts';
+  commandOf,
+  readSettings,
+  settingsTarget,
+  withoutBom,
+  type SettingsRead,
+} from './settings.ts';
+import { readSnapshot, snapshotStamp, type SnapshotRead } from './snapshot.ts';
+import { activeSnapshotPath, InvalidCaptureState, readState, type CaptureState } from './state.ts';
 
 export { CaptureError, CAPTURE_ERROR_CODES, type CaptureErrorCode };
 export type { CaptureHealth, CapturePaths, CapturePlan };
 export type { CaptureHealthState } from './health.ts';
 export { readSnapshot, snapshotStamp, type ClaudeSnapshot, type SnapshotRead } from './snapshot.ts';
 export { capturePaths, claudeSettingsPath } from './paths.ts';
+
+interface RemovalGuard {
+  files: Map<string, string>;
+  destinationUnchanged(): void;
+}
 
 export interface ClaudeCaptureOptions {
   dataDir: string;
@@ -54,7 +59,7 @@ export interface ClaudeCaptureOptions {
 
 type InstallPreview = Omit<
   CapturePlan,
-  'previousCommand' | 'previousStatusLine' | 'settingsHash'
+  'previousCommand' | 'previousStatusLine' | 'settingsHash' | 'previousStatusLineSource'
 > & {
   projectOverrides: number;
 };
@@ -217,8 +222,11 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     return value['statusLine'];
   };
 
-  /** `guard`: the fingerprint each settings file must still have (a paused capture's removal, as previewed by turning on). */
-  async function turnOff(guard: Map<string, string> | null = null): Promise<void> {
+  /**
+   * `guard` (a paused capture removed by turning on): the fingerprint each file the removal edits must still have, and the settings
+   * file turning on will then edit, which must still be as previewed before anything is written.
+   */
+  async function turnOff(guard: RemovalGuard | null = null): Promise<void> {
     const state = stateForChange();
     if (state === null) return;
     beginRemove(ctx, state);
@@ -230,8 +238,11 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     for (const read of readRemovalPaths(removing)) {
       if (!referencesHook(read, removing)) continue;
       await writeSettings(read.realPath, (text) => {
-        if (guard !== null && settingsHashOf(text) !== guard.get(read.realPath))
-          throw conflict(read.realPath);
+        if (guard !== null) {
+          if (settingsHashOf(text) !== guard.files.get(read.realPath))
+            throw conflict(read.realPath);
+          guard.destinationUnchanged();
+        }
         // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
         // HQ's script) is left as it is, and removal then asks the owner to edit it.
         const line = parsedStatusLine(text);
@@ -258,28 +269,36 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     // removal edits (the preview showed it as already removed); that removal then refuses a file changed since.
     const { plan: previewed, guard } = planFor(existing);
     if (previewed.previewDigest !== digest) throw conflict(previewed.settingsPath);
-    if (paused) await turnOff(guard);
-    // After that removal, HQ's own edit is the only change since the preview: the plan is the same change, freshly read.
+    /** The settings file turning on edits must still be the previewed file, at the previewed target. */
+    const destinationUnchanged = (): void => {
+      const read = readSettings(settingsPath);
+      if (read.realPath !== previewed.resolvedSettingsPath) throw conflict(settingsPath);
+      if (!guard?.has(read.realPath) && settingsHashOf(read.text) !== previewed.settingsHash)
+        throw conflict(settingsPath);
+    };
+    if (paused && guard !== null) await turnOff({ files: guard, destinationUnchanged });
+    // After that removal, HQ's own edit is the only change since the preview: the fresh plan must be the change the owner saw.
     const before = paused ? installPlan(ctx, stateForChange()) : previewed;
+    if (
+      paused &&
+      (!isDeepStrictEqual(before.next, previewed.next) ||
+        !isDeepStrictEqual(before.previousStatusLine, previewed.previousStatusLine) ||
+        before.resolvedSettingsPath !== previewed.resolvedSettingsPath)
+    )
+      throw conflict(settingsPath);
     prepareInstall(ctx, stateForChange(), before.previewDigest);
     const prepared = stateForChange();
     if (prepared?.v !== 2 || prepared.expectedStatusLine === null) throw conflict(settingsPath);
     const expected = prepared.expectedStatusLine;
-    // The owner's line as written, kept so turning off restores the same text (a repair keeps the one recorded at first install).
-    let source: string | null =
-      existing?.v === 2 && isDeepStrictEqual(existing.previousStatusLine, before.previousStatusLine)
-        ? (existing.previousStatusLineSource ?? null)
-        : null;
     await writeSettings(prepared.settingsRealPath ?? prepared.settingsPath, (text) => {
-      // The file must still be the one the preview was made from, byte for byte.
+      // The profile must still point where the preview read it, and the file must be the one the preview was made from, byte for byte.
+      if (settingsTarget(settingsPath) !== before.resolvedSettingsPath)
+        throw conflict(prepared.settingsPath);
       if (settingsHashOf(text) !== before.settingsHash) throw conflict(prepared.settingsPath);
       const line = parsedStatusLine(text) ?? null;
       if (isDeepStrictEqual(line, expected)) return null;
-      if (line !== null && isDeepStrictEqual(line, before.previousStatusLine))
-        source = topLevelSource(text, 'statusLine') ?? null;
       return setTopLevelMember(text, 'statusLine', expected);
     });
-    if (source !== null) writeState(paths, { ...prepared, previousStatusLineSource: source });
     verifyInstall(ctx, stateForChange());
   }
 

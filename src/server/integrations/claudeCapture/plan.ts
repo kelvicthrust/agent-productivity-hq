@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { topLevelSource } from '../claudeHooks/splice.ts';
 import { isRecord } from './files.ts';
 import { unsupported } from './errors.ts';
 import type { CapturePaths } from './paths.ts';
@@ -29,6 +30,8 @@ export interface CapturePlan {
   previewDigest: string;
   /** A fingerprint of the whole settings file the plan was read from; the write refuses a file that no longer matches it. */
   settingsHash: string;
+  /** The owner's status line exactly as written in that file, when the plan keeps it (so turning off can put back the same text). */
+  previousStatusLineSource: string | null;
 }
 
 /** A fingerprint of a settings file's text (null: no file). */
@@ -99,5 +102,9 @@ export function buildPlan({
       .update(JSON.stringify([read.path, read.realPath, settingsHashOf(read.text), observed, next]))
       .digest('hex'),
     settingsHash: settingsHashOf(read.text),
+    previousStatusLineSource:
+      current !== null && previous === current
+        ? (topLevelSource(read.text, 'statusLine') ?? null)
+        : null,
   };
 }

@@ -107,6 +107,12 @@ export function prepareInstall(
       script: ctx.paths.script,
       wrapper: plan.wrapperCommand,
       previousStatusLine: plan.previousStatusLine,
+      // Recorded before the settings are written, so an interrupted turn on can still be undone to the same text.
+      previousStatusLineSource:
+        plan.previousStatusLineSource ??
+        (state?.v === 2 && isDeepStrictEqual(state.previousStatusLine, plan.previousStatusLine)
+          ? (state.previousStatusLineSource ?? null)
+          : null),
       expectedStatusLine: plan.next,
       backupPath: state?.backupPath ?? null,
       installedAt: state?.installedAt ?? ctx.now(),
