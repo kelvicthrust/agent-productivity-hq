@@ -590,27 +590,35 @@ rows, sessions and links.
 
 ## Claude account report
 
-**Show Claude plan limits** on Sources makes one protected local POST. The server reads the current
-profile’s native sign-in, sends a single GET to the exact HTTPS subscription usage endpoint, and
-stores the recognized percentages, reset times and observation time. It keeps credentials in
-memory for that check. Redirects are refused. Any sign-in or credential renewal happens in Claude
-Code. Concurrent checks share one request; rate-limited checks honor the provider cooldown.
+Claude Code passes its 5-hour and 7-day plan windows (`rate_limits.five_hour` and `rate_limits.seven_day`, each with
+`used_percentage` and `resets_at`) to its status-line command after a reply, for Pro, Max and Ultra subscribers.
+[Claude Code status line](https://code.claude.com/docs/en/statusline)
 
-After a successful check, **Refresh** and **Refresh all** use a separate protected POST to
-check again for the same active profile. Collection runs independently. Sources and Overview
-read the saved report. Setup, startup, navigation, scheduled refreshes and single-source refreshes
-use the saved report. A failed check keeps the last successful reading, with its original time and source.
-Expired or missing windows do not become zeroes. Limits have no effect on local transcript counts,
-historical trends, or attribution.
+**Claude plan limits** on Sources is an opt-in switch. **Turn on** shows the change first: Claude Code's `statusLine` before and
+after, with notes on what Claude Code shows. Confirming sends back the preview's fingerprint; a settings file that changed since
+is refused and nothing is written. HQ then writes its private status-line script, sets only the `statusLine` key in Claude Code's
+user-level `settings.json` (the owner's own status line keeps running inside HQ's and prints as before), and verifies it. The
+write uses the Claude Code hooks' settings writer: atomic, a one-time copy of the original file beside it
+(`settings.json.agent-productivity-backup`), rolled back on failure. **Turn off** restores the status line HQ found, or removes the
+key it added, and deletes HQ's capture files; anything the owner saved there meanwhile is left alone.
 
-### Status-line snapshot: design (owner choice P3 = a)
+The script keeps a private snapshot of the two windows in HQ's data folder. The Claude account service reads it when Sources,
+Overview or the quota card asks, importing it only when the file changed. No credential is read and no request is made.
+Expired or missing windows do not become zeroes. A project folder with its own status line, or a Claude Code session that has
+not replied yet, reports nothing; Sources says so. Limits have no effect on local transcript counts, historical trends, or
+attribution.
 
-The earlier status-line design is historical. Upgrades suspend it and retain the recorded
-profile, resolved target, previous value and recovery files until verified removal. Use **Remove
-old status line** on Sources to restore the original setting yourself. Complete removal in the
-original installation before [moving to Agent Productivity HQ](../delivery/setup.md#move-from-kelvin-agent-crew).
-The [decision report](../archive/implementation/decision-report.md#standalone-claude-plan-checks)
-records the trade-off in choosing an undocumented endpoint.
+In a Paseo session, Paseo's own report supplies Claude's limits (see the quota paragraph under
+[Antigravity integration boundary](#antigravity-integration-boundary)); the status-line reading is the fallback, and Sources shows
+the switch only to turn an existing one off. An installation from an earlier version is kept working at start-up and is never
+edited then; one that an earlier version paused is offered **Turn off**, which restores the owner's status line.
+
+### Decision: status line instead of the Keychain check (2026-12-02)
+
+The owner chose the status line so Claude plan limits appear automatically, without macOS asking to approve Keychain access each
+time. The explicit check that read Claude Code's sign-in and called Anthropic's undocumented subscription endpoint is removed,
+together with its outbound scope. Rejected: keeping the Keychain check as a fallback (the approval prompt was the problem), and
+Paseo only (installations without Paseo would show nothing).
 
 ## Resetting Agent Productivity HQ
 

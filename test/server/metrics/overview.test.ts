@@ -647,9 +647,9 @@ describe('coverage and accounts', () => {
         id: 'claude',
         name: 'Claude',
         status: 'notconnected',
-        statusText: 'Plan limits haven’t been checked',
+        statusText: 'Plan limits are off',
         via: null,
-        planLimits: { state: 'unchecked', lastCheckedAt: null, retryAt: null, report: null },
+        planLimits: { state: 'unchecked', lastCheckedAt: null, report: null },
       },
     ]);
     expect(coverage.lastRefreshAt).toBe('2026-11-04T19:30:00.000Z');

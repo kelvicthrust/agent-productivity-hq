@@ -9,7 +9,6 @@ import {
   CAPTURE_PREVIEW_PATH,
   CHATGPT_CONNECT_PATH,
   CHATGPT_DISCONNECT_PATH,
-  CLAUDE_PLAN_LIMITS_CHECK_PATH,
   POLL_MS,
   captureErrorKind,
   chatgptPollPath,
@@ -23,7 +22,6 @@ import {
   useChatgptConnect,
   useChatgptDisconnect,
   useChatgptPoll,
-  useClaudePlanLimitsCheck,
 } from '../../src/client/lib/accounts';
 import { ApiRequestError } from '../../src/client/lib/api';
 import { createQueryClient } from '../../src/client/lib/queryClient';
@@ -73,7 +71,7 @@ const CLAUDE = {
   id: 'claude',
   name: 'Claude',
   status: 'notconnected',
-  planLimits: { state: 'unchecked', lastCheckedAt: null, retryAt: null, report: null },
+  planLimits: { state: 'unchecked', lastCheckedAt: null, report: null },
 };
 const PREVIEW = {
   action: 'remove',
@@ -114,18 +112,21 @@ describe('the requests', () => {
     expect(calls[0]?.init.method).toBe('GET');
   });
 
-  it('sends a read-only GET for the removal preview', async () => {
+  it('sends a read-only GET for the switch preview', async () => {
     const calls = stub(reply(PREVIEW));
-    expect(await readCapturePreview()).toEqual(PREVIEW);
+    expect(await readCapturePreview('remove')).toEqual(PREVIEW);
     expect(calls[0]?.url).toBe(`${CAPTURE_PREVIEW_PATH}?action=remove`);
     expect(calls[0]?.init.method).toBe('GET');
     expect(calls[0]?.init.body).toBeUndefined();
     expect(header(calls[0], 'X-Agent-Productivity-Request')).toBeUndefined();
   });
 
-  it('sends only the legacy removal action', async () => {
+  it('sends the switch actions, turning on with the preview fingerprint', async () => {
     const calls = stub(reply({ account: CLAUDE }), reply({ account: CLAUDE }));
-    const requests = [{ action: 'begin_remove' }, { action: 'verify_remove' }] as const;
+    const requests = [
+      { action: 'turn_on', confirm: 'a'.repeat(64) },
+      { action: 'turn_off' },
+    ] as const;
     for (const request of requests) await sendCapture(request);
     for (const [index, call] of calls.entries()) {
       expect(call.url).toBe(CAPTURE_PATH);
@@ -137,7 +138,7 @@ describe('the requests', () => {
 
   it('treats an answer that is outside the contract as unreadable', async () => {
     stub(reply({ action: 'install' }));
-    await expect(readCapturePreview()).rejects.toMatchObject({ code: 'unreadable' });
+    await expect(readCapturePreview('install')).rejects.toMatchObject({ code: 'unreadable' });
   });
 });
 
@@ -226,50 +227,20 @@ describe('useCapturePreview', () => {
     const updated = { ...PREVIEW, backupPath: '/tmp/crew test/backup.json' };
     const calls = stub(reply(PREVIEW), reply(updated));
     const client = createQueryClient();
-    const first = renderHook(() => useCapturePreview(), { wrapper: wrapper(client) });
+    const first = renderHook(() => useCapturePreview('remove'), { wrapper: wrapper(client) });
     await waitFor(() => expect(first.result.current.data).toEqual(PREVIEW));
     first.unmount();
-    await waitFor(() => expect(client.getQueryData(CAPTURE_PREVIEW_KEY)).toBeUndefined());
-    const second = renderHook(() => useCapturePreview(), { wrapper: wrapper(client) });
+    await waitFor(() =>
+      expect(client.getQueryData([...CAPTURE_PREVIEW_KEY, 'remove'])).toBeUndefined(),
+    );
+    const second = renderHook(() => useCapturePreview('remove'), { wrapper: wrapper(client) });
     await waitFor(() => expect(second.result.current.data).toEqual(updated));
     expect(calls).toHaveLength(2);
   });
 });
 
-describe('useClaudePlanLimitsCheck', () => {
-  it('waits for the owner, posts no credential, and publishes the returned status', async () => {
-    const account = {
-      ...CLAUDE,
-      planLimits: {
-        ...CLAUDE.planLimits,
-        state: 'signed_out',
-        lastCheckedAt: '2026-11-04T17:42:00Z',
-      },
-    };
-    const calls = stub(reply({ account }));
-    const client = createQueryClient();
-    client.setQueryData(['sources'], { accounts: [ACCOUNT, CLAUDE] });
-    const spy = vi.spyOn(client, 'invalidateQueries');
-    const { result } = renderHook(() => useClaudePlanLimitsCheck(), {
-      wrapper: wrapper(client),
-    });
-    expect(calls).toHaveLength(0);
-    await act(async () => {
-      await result.current.mutateAsync();
-    });
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe(CLAUDE_PLAN_LIMITS_CHECK_PATH);
-    expect(calls[0]?.init.method).toBe('POST');
-    expect(header(calls[0], 'X-Agent-Productivity-Request')).toBe('1');
-    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({});
-    expect(client.getQueryData(['sources'])).toEqual({ accounts: [ACCOUNT, account] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['analytics'] });
-  });
-});
-
 describe('useCaptureChange', () => {
-  const VERIFY = { action: 'verify_remove' } as const;
+  const VERIFY = { action: 'turn_off' } as const;
 
   it('a change that saved reads the sources again', async () => {
     stub(reply({ account: { ...ACCOUNT, id: 'claude', status: 'connected' } }));

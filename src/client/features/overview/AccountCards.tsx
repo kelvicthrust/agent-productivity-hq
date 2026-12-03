@@ -28,24 +28,8 @@ const isReporting = (account: AccountStatus): account is ReportingAccount =>
 /** Sources actions are for initial setup and sign-in problems. */
 function nextStep(account: ReportingAccount): { label: string; primary: boolean } | null {
   if (account.id === 'claude') {
-    if (
-      account.status === 'connected' ||
-      account.status === 'existing' ||
-      account.reason === 'check_unavailable'
-    ) {
-      return null;
-    }
-    const state = account.planLimits?.state ?? 'unchecked';
-    switch (state) {
-      case 'unchecked':
-      case 'signed_out':
-      case 'unsupported':
-      case 'reconnect':
-      case 'credential_denied':
-        return { label: COPY.action.claude, primary: false };
-      default:
-        return null;
-    }
+    // Off: Sources has the switch. On (waiting or reading): nothing to do here.
+    return account.status === 'connected' ? null : { label: COPY.action.claude, primary: false };
   }
   const named = COPY.action.chatgpt;
   switch (account.status) {

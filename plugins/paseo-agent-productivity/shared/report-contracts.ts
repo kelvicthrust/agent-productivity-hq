@@ -240,7 +240,7 @@ export interface AccountReport {
   windowDiffers?: boolean | undefined;
   refreshedAt: string;
   stale?: boolean | undefined;
-  provenance?: 'claude_code_oauth' | 'claude_statusline' | undefined;
+  provenance?: 'claude_statusline' | undefined;
 }
 
 export interface AccountStatus {
@@ -257,21 +257,12 @@ export interface AccountStatus {
     | 'failed';
   statusText?: string | undefined;
   login?: string | null | undefined;
-  via?: 'gh' | 'app' | 'codex' | 'statusline' | 'claude_code' | null | undefined;
+  via?: 'gh' | 'app' | 'codex' | 'statusline' | null | undefined;
   appClientIdSaved?: boolean | null | undefined;
   planLimits?:
     | {
-        state:
-          | 'unchecked'
-          | 'ok'
-          | 'signed_out'
-          | 'credential_denied'
-          | 'unsupported'
-          | 'reconnect'
-          | 'limited'
-          | 'failed';
+        state: 'unchecked' | 'ok';
         lastCheckedAt: string | null;
-        retryAt: string | null;
         report: AccountReport | null;
       }
     | undefined;

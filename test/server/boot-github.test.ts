@@ -212,13 +212,12 @@ describe('the live ports belong to the standalone and Paseo-managed entry points
     expect(live).toMatch(/chatgpt:\s*\{\s*launch:\s*createLiveLauncher\(\)/);
   });
 
-  it('keeps Keychain access in the two provider ports and starts `gh` only in its port', () => {
+  it('keeps Keychain access in the GitHub port and starts `gh` only in its port', () => {
     const files = sourceFiles(join(ROOT, 'src'))
       .filter((path) => /\.(ts|tsx)$/.test(path))
       .map((path) => [relative(ROOT, path), readFileSync(path, 'utf8')] as const);
     expect(files.filter(([, text]) => text.includes('@napi-rs/keyring')).map(([p]) => p)).toEqual([
       'src/server/collectors/github/live.ts',
-      'src/server/integrations/claudePlan/credentials.ts',
     ]);
     expect(
       files.filter(([, text]) => /from 'node:child_process'/.test(text)).map(([p]) => p),

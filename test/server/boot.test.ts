@@ -172,7 +172,8 @@ describe('boot order: migrate, mark interrupted runs, retention, scheduler, list
         const sources = await call(server.app as never, '/api/sources', { headers: HOST });
         expect(await sources.json()).toMatchObject({
           accounts: [
-            { id: 'claude', captureEnabled: false, captureHealth: { phase: 'awaiting_removal' } },
+            // An install from before is kept working (never paused), and Claude Code's settings are not touched.
+            { id: 'claude', captureEnabled: true, captureHealth: { phase: 'active' } },
           ],
         });
         expect(readFileSync(settingsPath, 'utf8')).toBe(providerSettings);

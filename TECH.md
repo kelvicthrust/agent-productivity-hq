@@ -1,8 +1,8 @@
 # Agent Productivity HQ — Technical specification
 
-The current Sources flow uses a user-initiated Claude plan check, rechecks on manual refresh
-after a successful reading for the active profile, and a GitHub repository picker with grouped
-source coverage. The [data and sources](docs/tech/data-and-sources.md) and
+The current Sources flow uses an opt-in, previewed and reversible Claude Code status-line switch
+for Claude plan limits (Paseo's report in a Paseo session), and a GitHub repository picker with
+grouped source coverage. The [data and sources](docs/tech/data-and-sources.md) and
 [local API](docs/tech/local-api.md) contracts describe these boundaries.
 
 **HQ addition (M0):** a view-only live view of the coding agents running on this machine. `GET /api/hq` ([local API](docs/tech/local-api.md)) answers from an in-memory roster behind a server-side `HqService`, which the page polls every 2 s while visible. Nothing is written to SQLite, no new outbound host or dependency is added, and the contract carries no prompt, response, tool name or argument, permission detail or error text. M1 wires the Paseo feeder: a listing polled every 2 s over one connection to the local daemon (the same loopback address the batch collector uses, so no new outbound host), opened by the first request and closed after 30 s without one; see [Live roster (HQ)](docs/tech/data-and-sources.md#live-roster-hq). The `claude` and `codex` feeds follow the Claude Code and Codex transcripts that are being written, in memory, in the folders the batch importers already read: HQ therefore also shows agents started outside Paseo (a terminal, the Claude and Codex desktop apps) and Claude Code's own subagents, with a coarse activity for working agents. Their states are inferred from the transcript, never reported, and are marked `confidence: 'inferred'`; a transcript has no permission prompt or liveness, so those cannot be known ([the transcript feeds](docs/tech/data-and-sources.md#the-transcript-feeds)). The Tailscale listener serves `/api/hq` under the same owner-checked guards from the same service.
@@ -689,7 +689,7 @@ Commits are integrated milestone commits per slice (product-implementation owns 
 The historical design selected local collection, `gh` sign-in reuse with a GitHub App fallback,
 and Codex-owned ChatGPT sign-in. Legacy Claude status-line installation required an explicit,
 previewed, reversible user action; it does not authorize changing provider settings generally.
-The current standalone Claude plan-check boundary is described in the source contract.
+The current Claude plan limits switch is described in the source contract.
 
 These feasibility gates remain evidence requirements, not a public-release approval. Historical
 acceptance and missing observations do not establish a current candidate assessment.

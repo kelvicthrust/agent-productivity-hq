@@ -18,7 +18,8 @@ const claude = {
   id: 'claude',
   name: 'Claude',
   status: 'connected',
-  planLimits: { state: 'ok', lastCheckedAt: null, retryAt: null, report: null },
+  via: 'statusline',
+  planLimits: { state: 'ok', lastCheckedAt: null, report: null },
 } as const;
 
 const weekly = {
@@ -91,7 +92,7 @@ describe('the account section', () => {
     ).toBe('/sources');
     expect(
       screen
-        .getByRole('link', { name: 'Check Claude plan limits in Sources' })
+        .getByRole('link', { name: 'Turn on Claude plan limits in Sources' })
         .getAttribute('href'),
     ).toBe('/sources');
   });
@@ -156,7 +157,7 @@ describe('the Claude account card', () => {
     expect(screen.queryByText(/95%/)).toBeNull();
   });
 
-  it('identifies a legacy snapshot and hides old percentages for independently reset windows', () => {
+  it('marks a saved status-line reading as out of date and hides old percentages for independently reset windows', () => {
     const resetsAt = '2026-11-04T17:00:00Z';
     show(claude, {
       ...limitReport('claude', [
@@ -166,7 +167,7 @@ describe('the Claude account card', () => {
       provenance: 'claude_statusline',
       stale: true,
     });
-    expect(screen.getByText(/Saved status-line snapshot/)).toBeTruthy();
+    expect(screen.getByText(/Saved limits from/)).toBeTruthy();
     expect(screen.getByText('Weekly window reset today, 9:00 AM.')).toBeTruthy();
     expect(screen.getByText('5-hour window reset today, 9:00 AM.')).toBeTruthy();
     expect(screen.queryByText(/23%|62%/)).toBeNull();

@@ -13,10 +13,6 @@ import { openDatabase, type Db } from '../../../src/server/db/open.ts';
 import { createApp } from '../../../src/server/http/app.ts';
 import type { HttpEnv } from '../../../src/server/http/errors.ts';
 import { createClaudeCapture } from '../../../src/server/integrations/claudeCapture/index.ts';
-import {
-  claudePlanProfile,
-  type CredentialResult,
-} from '../../../src/server/integrations/claudePlan/credentials.ts';
 import { createLogger } from '../../../src/server/lib/logger.ts';
 import type { Sleep } from '../../../src/server/lib/sleep.ts';
 import { createChatgptAccounts } from '../../../src/server/services/accounts.ts';
@@ -110,16 +106,19 @@ export interface World {
     /** Runs a ChatGPT-only read and waits for it to end. */
     read(): Promise<void>;
   };
-  /** Synthetic Claude plan usage on the real route, and settings for legacy removal in a temporary config directory. */
+  /**
+   * Claude plan limits through the real status-line switch, in a temporary Claude Code config directory. `report` writes the snapshot
+   * HQ's status-line hook would write after a Claude Code reply (percent used, reset in hours from the world's clock).
+   */
   claude: {
     settingsPath: string;
     writeSettings(value: unknown): void;
     settings(): string | null;
+    /** A capture an earlier version installed and then paused on start-up. */
     seedLegacyHook(settings: Record<string, unknown>): Promise<void>;
-    useCredential(state: CredentialResult['state']): void;
-    usePlanResponse(response: () => Response): void;
-    planRequests(): number;
-    check(): Promise<void>;
+    report(windows: { fiveHour?: number; sevenDay?: number }): void;
+    /** Turns the switch on (as its preview would) and has Claude Code report 23% (5-hour) and 62% (weekly). */
+    turnOn(): Promise<void>;
   };
   /**
    * Temporary homes for Setup's discovery (test/e2e/helpers/homes.ts): the fixture Claude Code and Codex folders where a spec asks
@@ -233,31 +232,9 @@ export function createWorld(options: WorldOptions = {}): World {
     home: dir,
     now: () => now,
   });
-  // The shared seed includes an older limit. Start each browser world with no plan check or retained snapshot.
+  // The shared seed includes an older limit. Start each browser world with no saved Claude reading.
   replaceRateLimits(db, 'claude', [], now);
-  let credential: CredentialResult['state'] = 'ok';
-  let requests = 0;
-  let planResponse = () =>
-    Response.json({
-      five_hour: { utilization: 23, resets_at: new Date(now + 3_600_000).toISOString() },
-      seven_day: { utilization: 62, resets_at: new Date(now + 86_400_000).toISOString() },
-    });
-  const claude = createClaudeAccounts({
-    capture,
-    db,
-    now: () => now,
-    profile: () => claudePlanProfile({ CLAUDE_CONFIG_DIR: configDir }, dir),
-    planLimits: {
-      readCredential: async () =>
-        credential === 'ok'
-          ? { state: credential, accessToken: 'synthetic-oauth-token' }
-          : { state: credential },
-      net: async () => {
-        requests += 1;
-        return planResponse();
-      },
-    },
-  });
+  const claude = createClaudeAccounts({ capture, db, now: () => now });
   const hq = options.hq ? createScriptedHq(rosterFor(options.hq, now)) : null;
   const hooks = options.hooks ? createScriptedHooks(options.hooks) : null;
   const paseoQuota =
@@ -266,9 +243,29 @@ export function createWorld(options: WorldOptions = {}): World {
       : createPaseoQuotaService({
           listUsage: async () => options.paseoUsage,
           checkCodex: async () => null,
-          checkClaude: async () => (await claude.check()).account.planLimits?.report ?? null,
+          savedClaude: () => claude.planStatus().planLimits?.report ?? null,
           now: () => now,
         });
+  const reportClaude = ({ fiveHour, sevenDay }: { fiveHour?: number; sevenDay?: number }) => {
+    const path = capture.activeSnapshotPath();
+    if (path === null) throw new Error('Turn Claude plan limits on before reporting');
+    const at = Math.floor(now / 1000);
+    const window = (percent: number | undefined, hours: number) =>
+      percent === undefined ? null : { used_percentage: percent, resets_at: at + hours * 3600 };
+    writeFileSync(
+      path,
+      JSON.stringify({
+        v: 1,
+        captured_at: at,
+        invoked_at: at,
+        claude_version: '2.1.332',
+        five_hour: window(fiveHour, 1),
+        seven_day: window(sevenDay, 24),
+      }),
+      { mode: 0o600 },
+    );
+  };
+
   const writeClaudeSettings = (value: unknown) => {
     writeFileSync(capture.settingsPath, `${JSON.stringify(value, null, 2)}\n`);
   };
@@ -338,24 +335,14 @@ export function createWorld(options: WorldOptions = {}): World {
         capture.change({ action: 'prepare_install', confirm: preview.previewDigest });
         writeClaudeSettings({ ...settings, statusLine: preview.next });
         capture.change({ action: 'verify_install' });
-        capture.retire();
+        capture.change({ action: 'begin_remove' });
       },
-      useCredential: (state) => {
-        credential = state;
+      turnOn: async () => {
+        const preview = await capture.preview('install');
+        await capture.turnOn(preview.previewDigest);
+        reportClaude({ fiveHour: 23, sevenDay: 62 });
       },
-      usePlanResponse: (response) => {
-        planResponse = response;
-      },
-      planRequests: () => requests,
-      check: async () => {
-        const result = await answerApi(app, {
-          method: 'POST',
-          path: '/api/accounts/claude/plan-limits/check',
-          headers: { 'x-agent-productivity-request': '1', 'content-type': 'application/json' },
-          body: new TextEncoder().encode('{}'),
-        });
-        if (result.status !== 200) throw new Error(`Claude check failed (${result.status})`);
-      },
+      report: reportClaude,
       settings: () => {
         try {
           return readFileSync(capture.settingsPath, 'utf8');

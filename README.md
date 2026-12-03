@@ -109,10 +109,9 @@ To refresh the current week automatically, turn on **Keep this week up to date**
 
 **Session links.** A session that names a pull request or commit supplies evidence. A session active in the same repository in the 48 hours before a merge may appear as a suggestion. You can confirm or correct the match and use **Undo** to reverse it.
 
-**Optional account reports.** In Paseo, HQ shows the weekly limits that Paseo reports for Codex, Claude Code and Antigravity. When Paseo has no current Codex or Claude Code reading, HQ shows its last saved reading, and **Check Codex directly** or **Check Claude Code directly** reads a fresh one using the provider’s existing sign-in. Antigravity limits appear only when a Paseo Antigravity quota source is on.
-In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Claude plan limits**
-to use your existing Claude Code sign-in. After the first successful Claude check, **Refresh** and
-**Refresh all** also update those limits. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
+**Optional account reports.** In Paseo, HQ shows the weekly limits that Paseo reports for Codex, Claude Code and Antigravity. When Paseo has no current Codex or Claude Code reading, HQ shows its last saved reading, and **Check Codex directly** reads a fresh Codex one using its existing sign-in. Antigravity limits appear only when a Paseo Antigravity quota source is on.
+In the standalone dashboard, connect ChatGPT for Codex quota, and turn on **Claude plan limits** in Sources to read
+the limits Claude Code passes its status line as you work. No sign-in or Keychain prompt is involved. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
 
 **Antigravity.** Setup and Sources check for Antigravity transcript files. HQ identifies Antigravity agents and their recorded models from the Paseo roster. Historical token totals are unavailable, and plan limits appear only when Paseo reports them. [Antigravity support](docs/product/antigravity-support.md)
 

@@ -545,7 +545,7 @@ const M8_SHOTS: readonly Shot[] = [
 /** Both account reports come from the real app over the synthetic Codex and Claude providers. */
 async function readBothAccounts(world: World): Promise<void> {
   await world.chatgpt.read();
-  await world.claude.check();
+  await world.claude.turnOn();
 }
 
 const accountsRegion = (page: Page): Locator =>

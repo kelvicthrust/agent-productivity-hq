@@ -226,7 +226,6 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
       github: deps.github,
       chatgpt: deps.chatgpt,
       claude: deps.claude,
-      paseoManaged,
       disconnectChatgpt: (disconnect) =>
         workReview.whileChangingAccount(async () => {
           const stopped = disconnect();

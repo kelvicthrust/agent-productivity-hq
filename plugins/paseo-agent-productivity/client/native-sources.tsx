@@ -101,8 +101,10 @@ function accountStatus(account: AccountStatus, report: SourceReport['chatgptCove
         : { text: 'Limits only', tone: 'ok' };
     }
     if (plan?.state === 'ok') return { text: 'No current windows', tone: 'neutral' };
-    if (!plan || plan.state === 'unchecked') return { text: 'Not checked yet', tone: 'neutral' };
-    return { text: account.statusText || 'Last check unsuccessful', tone: 'warn' };
+    // In Paseo, Claude's limits come from Paseo's own report; this row only reflects HQ's status-line reading.
+    return account.via === 'statusline'
+      ? { text: 'Waiting for Claude Code', tone: 'neutral' }
+      : { text: 'From Paseo', tone: 'neutral' };
   }
   if (account.status === 'reconnect') return { text: 'Reconnect needed', tone: 'warn' };
   if (account.status === 'failed')

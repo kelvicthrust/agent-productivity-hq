@@ -69,7 +69,7 @@ export const OVERVIEW_COPY = {
         connect: 'Connect ChatGPT in Sources',
         reconnect: 'Reconnect ChatGPT in Sources',
       },
-      claude: 'Check Claude plan limits in Sources',
+      claude: 'Turn on Claude plan limits in Sources',
     },
   },
 

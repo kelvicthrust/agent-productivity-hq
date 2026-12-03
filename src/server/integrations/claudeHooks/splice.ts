@@ -366,3 +366,49 @@ export function spliceSettings(text: string, before: Json, plan: EntryPlan): str
     return null;
   }
 }
+
+/**
+ * `text` (a settings file, BOM included; null for a file that does not exist) with its top-level `key` set to `value`, or removed
+ * when `value` is undefined. Only that member's text changes: an existing value is replaced where it stands, a new member goes after
+ * the last one in the file's own layout. Null means "nothing to change". Throws `unsupported_layout` when the file repeats the key at
+ * the top level or its text cannot be edited this way, and when the result would not read back as exactly the intended settings.
+ */
+export function setTopLevelMember(text: string | null, key: string, value: unknown): string | null {
+  if (text === null && value === undefined) return null;
+  const source = text ?? '{}\n';
+  const bom = source.startsWith('﻿') ? '﻿' : '';
+  const body = source.slice(bom.length);
+  const before = JSON.parse(body) as unknown;
+  if (typeof before !== 'object' || before === null || Array.isArray(before)) return unsupported();
+  const root = parseTree(body);
+  const matches = root.members.filter((member) => member.key === key);
+  if (matches.length > 1) return unsupported();
+  const existing = matches[0];
+  if (value === undefined && existing === undefined) return null;
+  if (
+    existing !== undefined &&
+    isDeepStrictEqual(JSON.parse(body.slice(existing.value.start, existing.value.end)), value)
+  )
+    return null;
+  const style = styleOf(body);
+  let next: string;
+  if (value === undefined) {
+    next = removeChild(body, root, root.members.indexOf(existing!));
+  } else if (existing !== undefined) {
+    const indent = indentOfLine(body, existing.keyStart);
+    next = cut(body, existing.value.start, existing.value.end, print(value, style, indent));
+  } else {
+    const layout = childLayout(body, root, style);
+    next = insertChild(
+      body,
+      root,
+      memberText(key, print(value, layout.style, layout.indent), style),
+      style,
+    );
+  }
+  const expected = { ...(before as Json) };
+  if (value === undefined) delete expected[key];
+  else expected[key] = value;
+  if (!isDeepStrictEqual(JSON.parse(next), expected)) return unsupported();
+  return bom + next;
+}

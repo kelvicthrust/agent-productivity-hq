@@ -22,16 +22,15 @@ const where = (pattern: RegExp): string[] =>
   files.filter(({ text }) => pattern.test(text)).map(({ path }) => path);
 
 describe('Claude plan usage and ChatGPT: what the code may not do', () => {
-  it('names the sole Claude usage address in the outbound allowlist only', () => {
-    expect(where(/https?:\/\/api\.anthropic\.com/i)).toEqual(['src/server/lib/net.ts']);
-    expect(where(/oauth-2025-04-20/)).toEqual(['src/server/integrations/claudePlan/usage.ts']);
+  it('never contacts Anthropic for Claude plan limits: they come from Claude Code’s status line', () => {
+    expect(where(/https?:\/\/api\.anthropic\.com/i)).toEqual([]);
+    expect(where(/oauth-2025-04-20|\/api\/oauth\/usage/)).toEqual([]);
   });
 
-  it('confines Claude Code’s credential store to its explicit check adapter', () => {
-    const reader = 'src/server/integrations/claudePlan/credentials.ts';
-    expect(where(/\.credentials\.json|Claude Code-credentials/i)).toEqual([reader]);
+  it('never reads Claude Code’s credential store', () => {
+    expect(where(/\.credentials\.json|Claude Code-credentials/i)).toEqual([]);
     expect(where(/find-generic-password|\bsecurity\s+find/)).toEqual([]);
-    expect(where(/@napi-rs\/keyring/)).toEqual(['src/server/collectors/github/live.ts', reader]);
+    expect(where(/@napi-rs\/keyring/)).toEqual(['src/server/collectors/github/live.ts']);
   });
 
   it('names Claude Code’s settings files only inside integrations/claudeCapture and, for the owner’s opt-in hooks switch, integrations/claudeHooks', () => {

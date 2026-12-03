@@ -174,8 +174,7 @@ Finish calls `POST /api/setup/complete`, remains on Repositories while pending, 
 | `GET` / `POST /api/repos`, `DELETE /api/repos/{owner}/{name}`, `POST /api/repos/{owner}/{name}/recheck` | Tracked repo management | Sources & repos, Setup step 3 |
 | `POST /api/accounts/{account}/connect`, `GET /api/accounts/{account}/connect/{loginId}`, `POST /api/accounts/{account}/disconnect` | Provider-owned connection flows | Setup step 2, Sources |
 | `PUT /api/accounts/github/app` | Save the GitHub App client ID (owner choice P2) | Setup step 2 / Sources, when gh isn't signed in |
-| `POST /api/accounts/claude/plan-limits/check` | One account check, returning current status and the saved report | Sources › Show Claude plan limits |
-| `GET /api/accounts/claude/usage-capture/preview`, `PUT /api/accounts/claude/usage-capture` | Read restoration instructions and verify legacy hook removal | Sources › Remove old status line |
+| `GET /api/accounts/claude/usage-capture/preview`, `PUT /api/accounts/claude/usage-capture` | Preview, then turn on or off, the Claude plan limits switch (Claude Code's `statusLine` only) | Sources › Claude plan limits › Turn on / Turn off |
 | `GET /api/repos/discover` | One page of repository metadata for the specified connected account | Setup and Sources › Find a repository |
 | `POST /api/setup/discover`, `POST /api/setup/complete` | First-launch flow | Setup |
 | `POST /api/setup/reset` | Clear local state and return to onboarding | Sources & repos |
@@ -431,14 +430,13 @@ components:
         status: { type: string, enum: [existing, connected, notconnected, needsapp, reconnect, unavailable, connecting, failed] }
         statusText: { type: string }
         login: { type: [string, "null"], description: GitHub login (github only) }
-        via: { type: [string, "null"], enum: [gh, app, codex, statusline, claude_code, null] }
+        via: { type: [string, "null"], enum: [gh, app, codex, statusline, null] }
         planLimits:
           type: object
-          required: [state, lastCheckedAt, retryAt, report]
+          required: [state, lastCheckedAt, report]
           properties:
-            state: {type: string, enum: [unchecked, ok, signed_out, credential_denied, unsupported, reconnect, limited, failed]}
+            state: {type: string, enum: [unchecked, ok], description: ok once Claude Code's status line has reported plan limits through HQ's capture}
             lastCheckedAt: {type: [string, "null"], format: date-time}
-            retryAt: {type: [string, "null"], format: date-time}
             report: {anyOf: [{$ref: "#/components/schemas/AccountReport"}, {type: "null"}]}
         appClientIdSaved: { type: [boolean, "null"], description: github only; true once a GitHub App client ID is stored }
         captureEnabled: { type: [boolean, "null"], description: claude only; legacy field, false after retirement }
@@ -467,7 +465,7 @@ components:
         rateLimits:
           type: array
           items: { type: object, required: [limitId, usedPercent], properties: { limitId: { type: string }, label: { type: [string, "null"] }, usedPercent: { type: number }, windowMinutes: { type: [integer, "null"] }, resetsAt: { type: [string, "null"], format: date-time } } }
-        provenance: {type: string, enum: [claude_code_oauth, claude_statusline]}
+        provenance: {type: string, enum: [claude_statusline]}
         scopeLabel: { type: string, example: "ChatGPT subscription plan limits" }
         localSameWindow: { type: [integer, "null"], description: this machine's Codex provider_total over the same dates; shown beside, never added }
         windowDiffers: { type: boolean }
@@ -907,8 +905,8 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
   /api/paseo-quota/{provider}/check:
     post:
-      description: Use the selected provider's existing sign-in for an explicit limits check.
-      parameters: [ { name: provider, in: path, required: true, schema: { $ref: "#/components/schemas/Provider" } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
+      description: Use the Mac's Codex sign-in for an explicit Codex limits check. Only codex is accepted; Claude Code's limits come from Paseo or its status line, Antigravity's from Paseo.
+      parameters: [ { name: provider, in: path, required: true, schema: { type: string, const: codex } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       responses:
         "200": { description: Updated quota readings, content: { application/json: { schema: { $ref: "#/components/schemas/PaseoQuotaResponse" } } } }
         "404": { $ref: "#/components/responses/Error" }
@@ -1202,7 +1200,7 @@ paths:
         Starts a provider-owned flow. github: if `gh` is signed in, returns {mode: existing}; else if a GitHub App client ID
         is saved, starts the device flow and returns userCode + verificationUri (server polls GitHub at its interval);
         else 422 github_app_required. chatgpt (owner choice P4): Codex app-server account/login/start returns authUrl
-        (browser) — the UI states "This signs Codex in on this computer too." claude: 422. Use POST /api/accounts/claude/plan-limits/check to check limits with the current Claude Code sign-in.
+        (browser) — the UI states "This signs Codex in on this computer too." claude: 422. Claude plan limits are turned on and off with PUT /api/accounts/claude/usage-capture.
       parameters: [ { name: account, in: path, required: true, schema: { type: string, enum: [github, chatgpt, claude] } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       responses:
         "200": { description: Flow started or already connected, content: { application/json: { schema: { type: object, properties: { loginId: { type: [string, "null"] }, mode: { type: string, enum: [existing, browser, device] }, authUrl: { type: [string, "null"], format: uri }, userCode: { type: [string, "null"] }, verificationUri: { type: [string, "null"], format: uri }, expiresAt: { type: [string, "null"], format: date-time } } } } } }
@@ -1219,48 +1217,54 @@ paths:
       responses:
         "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/AccountStatus" } } } }
         "400": { $ref: "#/components/responses/Error" }
-  /api/accounts/claude/plan-limits/check:
-    post:
-      description: Check the active Claude Code profile once in a standalone session. Refresh mode requires a previous successful check for that profile. Expected provider failures are returned as account states. Managed sessions use /api/paseo-quota/claude/check.
-      parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
-      requestBody: { content: { application/json: { schema: { type: object, properties: { mode: { type: string, const: refresh } }, additionalProperties: false } } } }
-      responses:
-        "200": { description: Saved reading and check outcome, content: { application/json: { schema: {type: object, required: [account], properties: {account: {$ref: "#/components/schemas/AccountStatus"}}} } } }
-        "400": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
   /api/accounts/claude/usage-capture/preview:
     get:
-      description: Read the restoration instructions for a recorded legacy installation.
-      parameters: [ { name: action, in: query, schema: { type: string, const: remove } } ]
+      description: What the Claude plan limits switch would change in Claude Code's settings. install (the default) shows the statusLine before and after and the fingerprint turning on must send back; remove shows what turning off restores. Reads the settings file only.
+      parameters: [ { name: action, in: query, schema: { type: string, enum: [install, remove] } } ]
       responses:
         "200":
-          description: Instructions for restoring the recorded profile
+          description: The change the switch would make
           content:
             application/json:
               schema:
-                type: object
-                required: [action, settingsPath, files, backupPath]
-                properties:
-                  action: { type: string, const: remove }
-                  settingsPath: { type: string }
-                  files:
-                    type: array
-                    items:
-                      type: object
-                      required: [path, exists, current, next, hookReferenced]
-                      properties:
-                        path: { type: string }
-                        exists: { type: boolean }
-                        current: {}
-                        next: { type: [object, "null"] }
-                        hookReferenced: { type: boolean }
-                  backupPath: { type: [string, "null"] }
+                oneOf:
+                  - type: object
+                    required: [action, settingsPath, resolvedSettingsPath, settingsFileExists, current, next, wrapperCommand, notes, sampleStatusRow, previewDigest, projectOverrides]
+                    properties:
+                      action: { type: string, const: install }
+                      settingsPath: { type: string }
+                      resolvedSettingsPath: { type: string }
+                      settingsFileExists: { type: boolean }
+                      current: { type: [object, "null"] }
+                      next: { type: object }
+                      wrapperCommand: { type: string }
+                      notes: { type: array, items: { type: string, enum: [footer_hints_hidden, project_status_lines_override, previous_status_line_kept, compact_usage_line_shown] } }
+                      sampleStatusRow: { type: [string, "null"] }
+                      previewDigest: { type: string }
+                      projectOverrides: { type: integer, minimum: 0 }
+                  - type: object
+                    required: [action, settingsPath, files, backupPath]
+                    properties:
+                      action: { type: string, const: remove }
+                      settingsPath: { type: string }
+                      files:
+                        type: array
+                        items:
+                          type: object
+                          required: [path, exists, current, next, hookReferenced]
+                          properties:
+                            path: { type: string }
+                            exists: { type: boolean }
+                            current: {}
+                            next: { type: [object, "null"] }
+                            hookReferenced: { type: boolean }
+                      backupPath: { type: [string, "null"] }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
   /api/accounts/claude/usage-capture:
     put:
-      description: Verify the recorded profile before removing legacy hook files. The owner makes all provider settings edits.
+      description: The owner's Claude plan limits switch. turn_on sends back the install preview's previewDigest; HQ prepares its status-line script, writes only Claude Code's statusLine (the owner's own status line keeps running inside it, and a one-time copy of the settings file is kept beside it) and verifies it. A file that changed since the preview is refused with 409 and nothing is written. turn_off restores the status line HQ found, or removes the key it added, and removes HQ's capture files.
       parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       requestBody:
         required: true
@@ -1268,8 +1272,8 @@ paths:
           application/json:
             schema:
               oneOf:
-                - { type: object, required: [action], additionalProperties: false, properties: { action: { type: string, const: begin_remove } } }
-                - { type: object, required: [action], additionalProperties: false, properties: { action: { type: string, const: verify_remove } } }
+                - { type: object, required: [action, confirm], additionalProperties: false, properties: { action: { type: string, const: turn_on }, confirm: { type: string, pattern: "^[0-9a-f]{64}$" } } }
+                - { type: object, required: [action], additionalProperties: false, properties: { action: { type: string, const: turn_off } } }
       responses:
         "200": { description: New state, content: { application/json: { schema: { type: object, required: [account], properties: { account: { $ref: "#/components/schemas/AccountStatus" } } } } } }
         "400": { $ref: "#/components/responses/Error" }

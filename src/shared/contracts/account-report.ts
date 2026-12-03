@@ -25,6 +25,6 @@ export const AccountReport = z.object({
   windowDiffers: z.boolean().optional(),
   refreshedAt: Instant,
   stale: z.boolean().optional(),
-  provenance: z.enum(['claude_code_oauth', 'claude_statusline']).optional(),
+  provenance: z.enum(['claude_statusline']).optional(),
 });
 export type AccountReport = z.infer<typeof AccountReport>;

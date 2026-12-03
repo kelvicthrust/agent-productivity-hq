@@ -2,8 +2,6 @@ import { z } from 'zod';
 import {
   AccountParam,
   CapturePreviewAction,
-  ClaudePlanLimitsCheckRequest,
-  ClaudePlanLimitsCheckResponse,
   ConnectPollResponse,
   ConnectResponse,
   DisconnectableAccount,
@@ -18,7 +16,7 @@ import {
   BrowserHandoffResponse,
   PASEO_HANDOFF_PATH,
 } from './browser-handoff.ts';
-import { Int, Provider } from './common.ts';
+import { Int } from './common.ts';
 import { ErrorEnvelope } from './errors.ts';
 import { FilterQuery, LimitQuery } from './filters.ts';
 import {
@@ -175,7 +173,7 @@ export const ROUTES: readonly RouteContract[] = [
   {
     method: 'post',
     path: '/api/paseo-quota/{provider}/check',
-    params: { provider: Provider },
+    params: { provider: z.literal('codex') },
     csrf: true,
     responses: { '200': PaseoQuotaResponse, '404': E },
   },
@@ -299,13 +297,6 @@ export const ROUTES: readonly RouteContract[] = [
     csrf: true,
     body: { schema: GithubAppRequest, required: true },
     responses: { '200': AccountStatus, '400': E },
-  },
-  {
-    method: 'post',
-    path: '/api/accounts/claude/plan-limits/check',
-    csrf: true,
-    body: { schema: ClaudePlanLimitsCheckRequest, required: false },
-    responses: { '200': ClaudePlanLimitsCheckResponse, '400': E, '422': E },
   },
   get('/api/accounts/claude/usage-capture/preview', UsageCapturePreview, {
     query: { action: CapturePreviewAction.optional() },

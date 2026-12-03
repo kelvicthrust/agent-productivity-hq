@@ -579,10 +579,10 @@ test.describe('the account cards', () => {
     await expect(items.nth(0)).toContainText('Not connected');
     await expect(items.nth(1)).toContainText('Claude');
     await expect(items.nth(1)).toContainText('Claude Code plan');
-    await expect(items.nth(1)).toContainText('Not checked');
+    await expect(items.nth(1)).toContainText('Off');
   });
 
-  test('say Unavailable for an account that cannot report', async ({ page }) => {
+  test('say what needs attention for an account that cannot report', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const world = await openWorld(page);
     await patchApi(page, world, '/api/overview', (body) => {
@@ -595,13 +595,10 @@ test.describe('the account cards', () => {
             account['id'] === 'claude'
               ? {
                   ...account,
-                  status: 'unavailable',
-                  planLimits: {
-                    state: 'unsupported',
-                    lastCheckedAt: null,
-                    retryAt: null,
-                    report: null,
-                  },
+                  status: 'connected',
+                  via: 'statusline',
+                  planLimits: { state: 'unchecked', lastCheckedAt: null, report: null },
+                  captureHealth: { phase: 'active', state: 'replaced', recorded: true },
                 }
               : account,
           ),
@@ -610,7 +607,7 @@ test.describe('the account cards', () => {
     });
     await page.goto(`${ORIGIN}/`);
     const items = card(page, 'Account-reported usage').getByRole('listitem');
-    await expect(items.nth(1)).toContainText('Unsupported sign-in');
+    await expect(items.nth(1)).toContainText('Status line changed');
     await expect(items.nth(0)).toContainText('Not connected');
   });
 

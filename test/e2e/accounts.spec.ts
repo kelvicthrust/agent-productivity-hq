@@ -7,8 +7,8 @@ import { expect, test } from './fixtures';
 import { cutLabels, failures, measureContainment } from './helpers/containment';
 import { ORIGIN } from './helpers/virtualOrigin';
 
-// Exercise account actions through the production build and real API. Codex and Claude plan responses
-// come from the scripted world, with temporary Claude Code settings for legacy removal.
+// Exercise account actions through the production build and real API. Codex responses come from the scripted world; Claude plan
+// limits go through the real status-line switch in a temporary Claude Code settings folder.
 const CAPTION = 'This signs Codex in on this computer too.';
 const SIGN_IN_URL = 'https://auth.example.test/oauth/authorize?state=SENTINEL_STATE_e2';
 
@@ -21,15 +21,12 @@ const row = (page: Page, name: 'ChatGPT' | 'Claude'): Locator =>
     .filter({
       has: page.getByText(name === 'Claude' ? 'Claude plan limits' : name, { exact: true }),
     });
-const checkPlan = (page: Page, again = false): Locator =>
-  row(page, 'Claude').getByRole('button', {
-    name: again ? 'Check again' : 'Show Claude plan limits',
-    exact: true,
-  });
+const turnOn = (page: Page): Locator =>
+  row(page, 'Claude').getByRole('button', { name: 'Turn on', exact: true });
 const removeHook = (page: Page): Locator =>
-  row(page, 'Claude').getByRole('button', { name: 'Remove old status line', exact: true });
+  row(page, 'Claude').getByRole('button', { name: 'Turn off', exact: true });
 const panel = (page: Page): Locator =>
-  row(page, 'Claude').getByRole('group', { name: /Claude capture removal/ });
+  row(page, 'Claude').getByRole('group', { name: /Turn (on|off) Claude plan limits/ });
 const card = (page: Page, name: string): Locator => page.getByRole('region', { name, exact: true });
 const overviewCards = (page: Page): Locator =>
   card(page, 'Account-reported usage').getByRole('listitem');
@@ -134,11 +131,14 @@ async function holdSignIn(page: Page): Promise<{ release: () => void }> {
   };
 }
 
-async function verifyRemoval(page: Page): Promise<void> {
-  await panel(page).getByRole('button', { name: 'Verify removal', exact: true }).click();
+/** Confirms the open switch panel and waits for it to close. */
+async function confirmPanel(page: Page, name: 'Turn on' | 'Turn off'): Promise<void> {
+  await panel(page).getByRole('button', { name, exact: true }).click();
   await expect(panel(page)).toHaveCount(0);
-  await expect(removeHook(page)).toHaveCount(0);
 }
+
+const statusLineOf = (text: string | null): unknown =>
+  text === null ? undefined : (JSON.parse(text) as Record<string, unknown>)['statusLine'];
 
 // ===========================================================================================================================
 // Sources: ChatGPT
@@ -333,266 +333,100 @@ test.describe('the ChatGPT row', () => {
 // ===========================================================================================================================
 
 test.describe('Claude plan limits in Sources', () => {
-  test('checks only on explicit request and displays each window with its own reset', async ({
+  test('turns on after a preview, reads Claude Code’s report and turns off restoring the owner’s status line', async ({
     page,
     world,
   }) => {
-    world.claude.writeSettings({
-      theme: 'dark',
-      statusLine: { type: 'command', command: 'echo mine' },
-    });
-    const settings = world.claude.settings();
-    const checkRequests: { method: string; body: unknown; guard: string | undefined }[] = [];
-    let release = () => {};
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route(`${ORIGIN}/api/accounts/claude/plan-limits/check`, async (route) => {
-      const request = route.request();
-      checkRequests.push({
-        method: request.method(),
-        body: request.postDataJSON(),
-        guard: request.headers()['x-agent-productivity-request'],
-      });
-      await pending;
-      await route.fallback();
-    });
+    const mine = { type: 'command', command: 'echo mine', padding: 2 };
+    world.claude.writeSettings({ theme: 'dark', statusLine: mine });
+    const before = world.claude.settings();
     await page.goto(`${ORIGIN}/sources`);
     const claude = row(page, 'Claude');
-    await expect(claude).toContainText('Not checked');
+    await expect(claude.getByRole('status')).toContainText('Off');
+    await expect(claude).not.toContainText('Keychain');
     await expect(claude.getByRole('link', { name: 'View usage on Claude.ai' })).toHaveAttribute(
       'href',
       'https://claude.ai/settings/usage',
     );
-    await expect(removeHook(page)).toHaveCount(0);
-    expect(checkRequests).toHaveLength(0);
-    expect(world.claude.planRequests()).toBe(0);
 
-    await checkPlan(page).focus();
-    await page.keyboard.press('Enter');
-    try {
-      await expect(checkPlan(page)).toBeDisabled();
-      await expect(checkPlan(page)).toBeFocused();
-      await expect(claude.getByRole('status').filter({ hasText: 'Checking…' })).toBeVisible();
-      expect(checkRequests).toEqual([{ method: 'POST', body: {}, guard: '1' }]);
-    } finally {
-      release();
-    }
+    await turnOn(page).click();
+    await expect(panel(page).getByLabel('Status line now')).toContainText('echo mine');
+    await expect(panel(page).getByLabel('Status line after')).toContainText('statusline');
+    expect(world.claude.settings()).toBe(before);
+    await confirmPanel(page, 'Turn on');
+    await expect(toastWith(page, 'Claude plan limits are on.')).toBeVisible();
+    await expect(claude.getByRole('status')).toContainText('Waiting for Claude Code');
+    const on = JSON.parse(world.claude.settings() ?? '{}') as Record<string, unknown>;
+    expect(on['theme']).toBe('dark');
+    expect(JSON.stringify(on['statusLine'])).toContain('echo mine');
 
-    await expect(checkPlan(page, true)).toBeEnabled();
-    await expect(checkPlan(page, true)).toBeFocused();
-    await expect(claude).toContainText('Weekly · 62% used · resets Nov 5, 9:42 AM');
-    await expect(claude).toContainText('5-hour · 23% used · resets today, 10:42 AM');
-    await expect(claude).toContainText('Last checked today, 9:42 AM');
-    await expect(claude).not.toContainText('macOS may ask for Keychain access');
-    expect(world.claude.settings()).toBe(settings);
-
+    world.claude.report({ fiveHour: 23, sevenDay: 62 });
+    await page.reload();
+    await expect(claude.getByRole('status')).toContainText('Reading from Claude Code');
+    await expect(claude).toContainText('Weekly · 62% used');
+    await expect(claude).toContainText('5-hour · 23% used');
     await page.getByRole('link', { name: 'Overview' }).first().click();
-    const card = overviewCards(page).nth(1);
-    await expect(card).toContainText('62%');
-    await expect(card).toContainText('Last checked today, 9:42 AM');
-    await expect(card.getByText('5-hour window: 23% · resets today, 10:42 AM')).toBeVisible();
-    expect(world.claude.planRequests()).toBe(1);
+    await expect(overviewCards(page).nth(1)).toContainText('62%');
+
+    await page.getByRole('link', { name: 'Sources & repos' }).first().click();
+    await removeHook(page).click();
+    await expect(panel(page).getByLabel('Status line after')).toContainText('echo mine');
+    await confirmPanel(page, 'Turn off');
+    await expect(toastWith(page, 'Claude plan limits are off.')).toBeVisible();
+    expect(statusLineOf(world.claude.settings())).toEqual(mine);
+    await expect(claude.getByRole('status')).toContainText('Off');
+    await expect(turnOn(page)).toBeFocused();
   });
 
-  test('a plan-check connection error is visible when source collection succeeds', async ({
+  test('without a status line of its own, turning off removes the key HQ added', async ({
     page,
     world,
   }) => {
-    await world.claude.check();
-    await page.route(`${ORIGIN}/api/accounts/claude/plan-limits/check`, (route) =>
-      route.abort('connectionfailed'),
-    );
+    world.claude.writeSettings({ theme: 'dark' });
     await page.goto(`${ORIGIN}/sources`);
-    await page.getByRole('button', { name: 'Refresh all', exact: true }).click();
-    await expect(
-      toastWith(page, 'Couldn’t reach the Claude plan check. Retry in Sources.'),
-    ).toBeVisible();
-    await expect(toastWith(page, 'Refreshed all sources · no duplicates.')).toBeVisible();
+    await turnOn(page).click();
+    await expect(panel(page).getByLabel('Status line now')).toContainText('None');
+    await confirmPanel(page, 'Turn on');
+    await removeHook(page).click();
+    await confirmPanel(page, 'Turn off');
+    expect(JSON.parse(world.claude.settings() ?? '{}')).toEqual({ theme: 'dark' });
   });
 
-  test('only the two global refresh buttons recheck enabled Claude limits', async ({
+  test('refuses settings that changed after the preview and changes nothing', async ({
     page,
     world,
   }) => {
-    const requests: unknown[] = [];
-    await page.route(`${ORIGIN}/api/accounts/claude/plan-limits/check`, (route) => {
-      requests.push(route.request().postDataJSON());
-      return route.fallback();
+    world.claude.writeSettings({ theme: 'dark' });
+    await page.goto(`${ORIGIN}/sources`);
+    await turnOn(page).click();
+    await expect(panel(page).getByLabel('Status line now')).toBeVisible();
+    world.claude.writeSettings({
+      theme: 'light',
+      statusLine: { type: 'command', command: 'echo new' },
     });
-    await page.goto(`${ORIGIN}/sources`);
-    const claude = row(page, 'Claude');
-    const refreshAll = page.getByRole('button', { name: 'Refresh all', exact: true });
-    await expect(claude).toContainText('After the first successful check');
-    await expect(checkPlan(page)).toHaveAccessibleDescription(/Refresh and Refresh all/);
-    await refreshAll.click();
-    await expect(toastWith(page, 'Refreshed all sources · no duplicates.')).toBeVisible();
-    expect(requests).toEqual([{ mode: 'refresh' }]);
-    expect(world.claude.planRequests()).toBe(0);
-
-    await checkPlan(page).click();
-    await expect(claude).toContainText('62% used');
-    expect(world.claude.planRequests()).toBe(1);
-    await page.reload();
-    await expect(claude).toContainText('62% used');
-    const localClaude = page
-      .getByRole('region', { name: 'On this machine', exact: true })
-      .getByRole('listitem')
-      .filter({ has: page.getByText('Claude Code', { exact: true }) });
-    const localRefresh = localClaude.getByRole('button', { name: 'Refresh', exact: true });
-    await localRefresh.click();
-    await expect(toastWith(page, 'Claude Code: This source can’t be refreshed yet.')).toBeVisible();
-    expect(world.claude.planRequests()).toBe(1);
-    expect(requests).toEqual([{ mode: 'refresh' }, {}]);
-
-    world.claude.usePlanResponse(() =>
-      Response.json({ seven_day: { utilization: 79, resets_at: null } }),
-    );
-    await refreshAll.click();
-    await expect(claude).toContainText('79% used');
-    expect(world.claude.planRequests()).toBe(2);
-    await page.getByRole('link', { name: 'Overview' }).first().click();
-    const overview = overviewCards(page).nth(1);
-    await expect(overview).toContainText('79%');
-    await expect(overview.getByText('5-hour window unavailable.')).toBeVisible();
-    world.claude.usePlanResponse(() =>
-      Response.json({ seven_day: { utilization: 86, resets_at: null } }),
-    );
-    const refresh = page.getByRole('banner').getByRole('button', { name: 'Refresh', exact: true });
-    await expect(refresh).toHaveAccessibleDescription(/recheck any previously enabled Claude/);
-    await refresh.click();
-    await expect(overview).toContainText('86%');
-    expect(world.claude.planRequests()).toBe(3);
-    expect(requests).toEqual([{ mode: 'refresh' }, {}, { mode: 'refresh' }, { mode: 'refresh' }]);
+    const changed = world.claude.settings();
+    await panel(page).getByRole('button', { name: 'Turn on', exact: true }).click();
+    await expect(panel(page).getByRole('alert')).toContainText('settings changed');
+    expect(world.claude.settings()).toBe(changed);
   });
 
-  for (const [scenario, expected] of [
-    ['signed_out', 'Sign in with your subscription in Claude Code on this machine'],
-    ['unsupported', 'Use a Claude subscription sign-in in Claude Code'],
-    ['reconnect', 'Renew your sign-in in Claude Code on this machine'],
-    ['credential_denied', 'Allow access to the Claude Code sign-in in macOS'],
-  ] as const) {
-    test(`shows an inline next step when the Claude sign-in is ${scenario}`, async ({
-      page,
-      world,
-    }) => {
-      world.claude.useCredential(scenario);
-      await page.goto(`${ORIGIN}/sources`);
-      await checkPlan(page).click();
-
-      await expect(row(page, 'Claude').getByRole('alert')).toContainText(expected);
-      await expect(checkPlan(page, true)).toBeEnabled();
-      expect(world.claude.planRequests()).toBe(0);
-    });
-  }
-
-  test('keeps the previous report and honors the provider cooldown', async ({ page, world }) => {
-    await world.claude.check();
-    const firstCheck = FIXED_NOW + 60_000;
-    world.setNow(firstCheck);
-    await page.clock.setFixedTime(new Date(firstCheck));
-    world.claude.usePlanResponse(
-      () =>
-        new Response(null, {
-          status: 429,
-          headers: { 'Retry-After': '120' },
-        }),
-    );
-    await page.goto(`${ORIGIN}/sources`);
-    await checkPlan(page, true).click();
-
-    const claude = row(page, 'Claude');
-    await expect(claude.getByRole('alert')).toContainText('Try again today, 9:45 AM.');
-    await expect(claude).toContainText('62% used');
-    await expect(claude).toContainText('Saved limits from today, 9:42 AM');
-    await expect(checkPlan(page, true)).toBeDisabled();
-    await page.reload();
-    await expect(checkPlan(page, true)).toBeDisabled();
-    expect(world.claude.planRequests()).toBe(2);
-
-    world.setNow(firstCheck + 120_000);
-    await page.clock.setFixedTime(new Date(firstCheck + 120_000));
-    await page.reload();
-    await expect(checkPlan(page, true)).toBeEnabled();
-    expect(world.claude.planRequests()).toBe(2);
-  });
-
-  test('labels a legacy report until a successful plan check replaces it', async ({
-    page,
-    world,
-  }) => {
-    replaceRateLimits(
-      world.db,
-      'claude',
-      [
-        {
-          limitId: 'seven_day',
-          usedPercent: 31,
-          windowMinutes: 10_080,
-          resetsAt: FIXED_NOW + 86_400_000,
-        },
-      ],
-      FIXED_NOW - 60_000,
-    );
-    await page.goto(`${ORIGIN}/`);
-    const card = overviewCards(page).nth(1);
-    await expect(card).toContainText('31%');
-    await expect(card).toContainText('Saved status-line snapshot from today, 9:41 AM');
-
-    await card.getByRole('link', { name: 'Check Claude plan limits in Sources' }).click();
-    const claude = row(page, 'Claude');
-    await expect(claude).toContainText('Saved status-line snapshot from today, 9:41 AM');
-    await expect(removeHook(page)).toHaveCount(0);
-    await checkPlan(page).click();
-    await expect(claude).toContainText('62%');
-    await expect(claude).not.toContainText('Saved status-line snapshot');
-  });
-});
-
-test.describe('Claude legacy hook removal', () => {
-  test('requires a manual edit and verifies the previous status line was restored', async ({
+  test('a capture an earlier version paused is offered for removal and restores the status line', async ({
     page,
     world,
   }) => {
     const original = { type: 'command', command: 'echo mine', padding: 2 };
     await world.claude.seedLegacyHook({ theme: 'dark', statusLine: original });
-    const wired = world.claude.settings();
     await page.goto(`${ORIGIN}/sources`);
-
     await removeHook(page).click();
-    expect(world.claude.settings()).toBe(wired);
-    await panel(page).getByRole('button', { name: 'Verify removal' }).click();
-    await expect(panel(page).getByRole('alert')).toContainText('still references the capture hook');
-    await expect(panel(page).getByLabel('Previous statusLine value')).toContainText('echo mine');
-
-    world.claude.writeSettings({ theme: 'dark', model: 'opus', statusLine: original });
-    const manuallyEdited = world.claude.settings();
-    await verifyRemoval(page);
-    expect(world.claude.settings()).toBe(manuallyEdited);
-    await expect(checkPlan(page)).toBeFocused();
-  });
-
-  test('keeps a replacement status line through removal', async ({ page, world }) => {
-    await world.claude.seedLegacyHook({ theme: 'dark' });
-    world.claude.writeSettings({
-      theme: 'dark',
-      statusLine: { type: 'command', command: 'echo other' },
-    });
-    const edited = world.claude.settings();
-    await page.goto(`${ORIGIN}/sources`);
-
-    await removeHook(page).click();
-    await expect(panel(page)).toContainText('Keep your current settings.');
-    await verifyRemoval(page);
-    expect(world.claude.settings()).toBe(edited);
+    await confirmPanel(page, 'Turn off');
+    expect(statusLineOf(world.claude.settings())).toEqual(original);
+    await expect(turnOn(page)).toBeVisible();
   });
 
   test('shows unreadable settings without changing them', async ({ page, world }) => {
-    await world.claude.seedLegacyHook({});
     writeFileSync(world.claude.settingsPath, '{ broken');
     await page.goto(`${ORIGIN}/sources`);
-    await removeHook(page).click();
-
+    await turnOn(page).click();
     await expect(panel(page).getByRole('alert')).toContainText('settings file can’t be read');
     expect(world.claude.settings()).toBe('{ broken');
   });
@@ -611,10 +445,10 @@ test.describe('the Overview account cards', () => {
     await expect(chatgpt).toContainText('Not connected');
     await expect(chatgpt.getByRole('link', { name: 'Connect ChatGPT in Sources' })).toBeVisible();
     const claude = items.nth(1);
-    await expect(claude).toContainText('Claude plan limits haven’t been checked yet.');
+    await expect(claude).toContainText('Claude plan limits are off. Turn them on in Sources.');
     await expect(claude.getByText('5-hour window unavailable.')).toBeVisible();
     await expect(
-      claude.getByRole('link', { name: 'Check Claude plan limits in Sources' }),
+      claude.getByRole('link', { name: 'Turn on Claude plan limits in Sources' }),
     ).toBeVisible();
   });
 
@@ -623,7 +457,7 @@ test.describe('the Overview account cards', () => {
     world,
   }) => {
     await world.chatgpt.read();
-    await world.claude.check();
+    await world.claude.turnOn();
     await page.goto(`${ORIGIN}/`);
     const items = overviewCards(page);
     await expect(items).toHaveCount(2);
@@ -675,7 +509,7 @@ test.describe('the Overview account cards', () => {
   });
 
   test('evaluates reset times independently in Overview and Sources', async ({ page, world }) => {
-    await world.claude.check();
+    await world.claude.turnOn();
 
     const twoHoursLater = FIXED_NOW + 2 * 3_600_000;
     await page.clock.setFixedTime(new Date(twoHoursLater));
@@ -703,7 +537,7 @@ test.describe('the Overview account cards', () => {
     world,
   }) => {
     await world.chatgpt.read();
-    await world.claude.check();
+    await world.claude.turnOn();
     await page.goto(`${ORIGIN}/`);
     await expect(overviewCards(page)).toHaveCount(2);
     const before = await overviewCards(page).allInnerTexts();
@@ -778,7 +612,7 @@ test.describe('managed weekly subscription quota', () => {
     },
   });
 
-  test('shows Paseo quota and checks Claude only on request @a11y @responsive', async ({
+  test('shows Paseo quota, offers no Claude check and falls back to the status-line reading @a11y @responsive', async ({
     page,
     world,
   }) => {
@@ -788,24 +622,15 @@ test.describe('managed weekly subscription quota', () => {
     await expect(quota).toContainText('41% of general weekly limit used');
     await expect(quota).toContainText('Paseo report');
     await expect(quota).toContainText('GPT X · Weekly · 17% used');
-    await expect(quota.getByRole('button', { name: 'Check Codex quota' })).toHaveCount(0);
-    const checkClaude = quota.getByRole('button', { name: 'Check Claude Code quota' });
-    await expect(checkClaude).toHaveAccessibleDescription(/existing Claude Code sign-in/);
-    expect(world.claude.planRequests()).toBe(0);
-    await checkClaude.click();
-    await expect(quota).toContainText('62% of general weekly limit used');
-    await expect(quota).toContainText('Direct Claude Code check');
-    expect(world.claude.planRequests()).toBe(1);
+    await expect(quota.getByRole('button')).toHaveCount(0);
     expect(failures(await measureContainment(page))).toEqual([]);
     expect(await axeViolations(page)).toEqual([]);
 
-    await page.goto(`${ORIGIN}/sources`);
-    await expect(section(page)).toBeVisible();
-    await expect(checkPlan(page)).toHaveCount(0);
-    const refresh = page.getByRole('button', { name: 'Refresh all', exact: true });
-    await refresh.click();
-    await expect(refresh).toBeEnabled();
-    expect(world.claude.planRequests()).toBe(1);
+    await world.claude.turnOn();
+    await page.reload();
+    await expect(quota).toContainText('62% of general weekly limit used');
+    await expect(quota).toContainText('Claude Code status line');
+    await expect(quota.getByRole('button')).toHaveCount(0);
   });
 });
 
@@ -904,7 +729,7 @@ test.describe('layout and accessibility', () => {
       world,
     }) => {
       await world.chatgpt.read();
-      await world.claude.check();
+      await world.claude.turnOn();
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${ORIGIN}/`);
       await expect(overviewCards(page)).toHaveCount(2);

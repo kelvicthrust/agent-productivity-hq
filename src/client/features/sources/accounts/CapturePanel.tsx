@@ -1,7 +1,12 @@
 import { Button } from '@astryxdesign/core/Button';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Icon } from '../../../components/Icon';
-import { captureErrorKind, useCapturePreview, type CaptureErrorKind } from '../../../lib/accounts';
+import {
+  captureErrorKind,
+  useCapturePreview,
+  type CaptureAction,
+  type CaptureErrorKind,
+} from '../../../lib/accounts';
 import { ACCOUNTS_COPY } from './copy';
 import { messageOf } from './data';
 import { Alert, BUTTON } from './parts';
@@ -42,21 +47,28 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/**
+ * What the Claude plan limits switch would change, read fresh from Claude Code's settings, and the button that does it. Turning on
+ * sends back the preview's fingerprint, so a file that changed since is refused rather than overwritten.
+ */
 export function CapturePanel({
+  action,
   pending,
   refusal,
   onClose,
   onSubmit,
 }: {
+  action: CaptureAction;
   pending: boolean;
   refusal: ReturnType<typeof refusalOf> | null;
   onClose: () => void;
-  onSubmit: () => void;
+  onSubmit: (previewDigest: string | null) => void;
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
-  const preview = useCapturePreview();
+  const preview = useCapturePreview(action);
+  const text = action === 'install' ? COPY.install : COPY.remove;
   const data = preview.data;
   const previewRefusal = preview.isError ? refusalOf(preview.error, ACCOUNTS_COPY.fallback) : null;
   const ready = !pending && !preview.isFetching;
@@ -74,9 +86,9 @@ export function CapturePanel({
           tabIndex={-1}
           className="text-label font-semibold text-ink"
         >
-          {COPY.heading}
+          {text.heading}
         </h3>
-        <p className="text-caption text-ink-muted">{COPY.intro}</p>
+        <p className="text-caption text-ink-muted">{text.intro}</p>
       </div>
 
       {previewRefusal ? (
@@ -91,6 +103,31 @@ export function CapturePanel({
           <Icon name="spinner" />
           {COPY.loading}
         </p>
+      ) : data.action === 'install' ? (
+        <div aria-busy={preview.isFetching || undefined} className="flex flex-col gap-3">
+          <dl className="m-0 flex flex-col gap-3">
+            <Field label={COPY.file}>
+              <code className="font-mono text-ink [overflow-wrap:anywhere]">
+                {data.settingsPath}
+              </code>
+            </Field>
+            <Field label={COPY.current}>
+              <Json label={COPY.current} value={data.current} />
+            </Field>
+            <Field label={COPY.next}>
+              <Json label={COPY.next} value={data.next} />
+            </Field>
+          </dl>
+          <ul className="m-0 flex list-disc flex-col gap-1 ps-5 text-caption text-ink-muted">
+            {data.notes.includes('previous_status_line_kept') && <li>{COPY.notes.kept}</li>}
+            {data.notes.includes('compact_usage_line_shown') && (
+              <li>{COPY.notes.compact(data.sampleStatusRow ?? '')}</li>
+            )}
+            {data.notes.includes('footer_hints_hidden') && <li>{COPY.notes.footer}</li>}
+            {data.projectOverrides > 0 && <li>{COPY.notes.overrides(data.projectOverrides)}</li>}
+            <li>{COPY.notes.undo}</li>
+          </ul>
+        </div>
       ) : (
         <div aria-busy={preview.isFetching || undefined} className="flex flex-col gap-3">
           <dl className="m-0 flex flex-col gap-3">
@@ -158,14 +195,15 @@ export function CapturePanel({
           />
         )}
         <Button
-          label={pending ? ACCOUNTS_COPY.claude.saving : COPY.button}
+          label={pending ? ACCOUNTS_COPY.claude.saving : text.button}
           size="sm"
           variant="primary"
           aria-busy={pending || undefined}
           aria-disabled={!ready || undefined}
           className={BUTTON}
           onClick={() => {
-            if (ready) onSubmit();
+            if (ready && data !== undefined)
+              onSubmit(data.action === 'install' ? data.previewDigest : null);
           }}
         />
       </div>

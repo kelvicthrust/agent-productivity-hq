@@ -227,7 +227,7 @@ export function attemptLine(source: string, consecutiveFailures: number, when: s
 export const REFRESH_COPY = {
   refresh: 'Refresh',
   refreshAll: 'Refresh all',
-  allDescription: 'Refresh sources and recheck any previously enabled Claude plan limits.',
+  allDescription: 'Refresh local sources, GitHub and account reports.',
   refreshing: 'Refreshing…',
   retry: 'Retry',
   retrying: 'Retrying…',
@@ -331,11 +331,9 @@ export const SOURCES_COPY = {
     purpose: {
       chatgpt: 'Optional · account-reported Codex usage',
       claude:
-        'Uses your Claude Code sign-in to check your subscription limits. After the first successful check, Refresh and Refresh all also check these limits. macOS may ask for Keychain access.',
+        'Reads the 5-hour and weekly limits Claude Code shows its status line as you work. Turning this on adds HQ to your Claude Code status line; your own status line keeps running.',
       github: 'Needed for merged PR history and private repo access',
     },
-    claudeRefresh:
-      'Refresh and Refresh all also check these limits using your Claude Code sign-in.',
     identity: (login: string) => `Identity: ${login} (used for “Authored by you”)`,
     noReport: 'Usage report: none until connected',
     tokensReport: (window: string, scope: string) => `Usage report: tokens · ${window} · ${scope}`,

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { CaptureRequest } from '../../../shared/contracts/accounts.ts';
+import { isDeepStrictEqual } from 'node:util';
 import { adoptLegacy, installPlan, prepareInstall, verifyInstall } from './apply.ts';
 import { CaptureError, CAPTURE_ERROR_CODES, conflict, type CaptureErrorCode } from './errors.ts';
 import {
@@ -11,15 +11,21 @@ import {
 } from './health.ts';
 import { capturePaths, claudeSettingsPath, type CapturePaths } from './paths.ts';
 import type { CapturePlan } from './plan.ts';
+import { ClaudeHooksError } from '../claudeHooks/errors.ts';
+import { BACKUP_SUFFIX } from '../claudeHooks/paths.ts';
+import { setTopLevelMember } from '../claudeHooks/splice.ts';
+import { editSettings } from '../claudeHooks/write.ts';
+import { CaptureError as SettingsChangeError } from './errors.ts';
 import {
   beginRemove,
   previewRemoval,
-  retireCapture,
+  readRemovalPaths,
+  referencesHook,
   verifyRemove,
   type RemovalPreview,
 } from './revert.ts';
 import { commandOf, readSettings, type SettingsRead } from './settings.ts';
-import { readSnapshot, snapshotStamp, type ClaudeSnapshot, type SnapshotRead } from './snapshot.ts';
+import { readSnapshot, snapshotStamp, type SnapshotRead } from './snapshot.ts';
 import { activeSnapshotPath, InvalidCaptureState, readState, type CaptureState } from './state.ts';
 
 export { CaptureError, CAPTURE_ERROR_CODES, type CaptureErrorCode };
@@ -43,14 +49,17 @@ type InstallPreview = Omit<CapturePlan, 'previousCommand' | 'previousStatusLine'
 };
 export type CapturePreview = InstallPreview | RemovalPreview;
 type CapturePreviewAction = 'install' | 'remove';
-type HistoricalCaptureRequest =
-  { action: 'prepare_install'; confirm: string } | { action: 'verify_install' } | CaptureRequest;
+/** The individual steps the switch is built from (used by `turnOn`/`turnOff` and by tests). */
+type CaptureStep =
+  | { action: 'prepare_install'; confirm: string }
+  | { action: 'verify_install' }
+  | { action: 'begin_remove' }
+  | { action: 'verify_remove' };
 
 export interface ClaudeCapture {
   readonly settingsPath: string;
   readonly paths: CapturePaths;
   initialize(): void;
-  retire(retainSnapshot?: (snapshot: ClaudeSnapshot) => void): void;
   removalHealth(): Pick<
     CaptureHealth,
     'phase' | 'state' | 'recorded' | 'settingsPath' | 'backupPath'
@@ -59,7 +68,15 @@ export interface ClaudeCapture {
   preview(action: 'install'): Promise<InstallPreview>;
   preview(action: 'remove'): Promise<RemovalPreview>;
   preview(action: CapturePreviewAction): Promise<CapturePreview>;
-  change(request: HistoricalCaptureRequest): void;
+  change(request: CaptureStep): void;
+  /**
+   * The owner's switch, on: prepares HQ's status-line script, writes the previewed `statusLine` into Claude Code's settings (keeping
+   * the owner's own status line running inside it) and verifies it. `digest` is the install preview's: a file that changed since the
+   * preview is refused. A capture an earlier version paused is removed first.
+   */
+  turnOn(digest: string): Promise<void>;
+  /** The owner's switch, off: restores the status line HQ found (or removes the key it added) and removes HQ's capture files. */
+  turnOff(): Promise<void>;
   canCollect(): boolean;
   activeSnapshotPath(): string | null;
   snapshot(): SnapshotRead;
@@ -86,7 +103,11 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     }
   }
 
-  const plan = (): CapturePlan => installPlan(ctx, stateForChange());
+  /** The install plan. A capture an earlier version paused is planned as if its removal (which turning on does first) were done. */
+  const plan = (): CapturePlan => {
+    const state = stateForChange();
+    return installPlan(ctx, state?.v === 2 && state.phase === 'awaiting_removal' ? null : state);
+  };
   const snapshotPath = (): string | null => activeSnapshotPath(paths);
   const snapshot = (): SnapshotRead => {
     const path = snapshotPath();
@@ -118,15 +139,89 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     };
   }
 
+  /** Changes one settings file through the same safe writer as the Claude Code hooks (one-time backup, atomic, rolled back on failure). */
+  async function writeSettings(path: string, edit: (text: string | null) => string | null) {
+    try {
+      await editSettings(path, edit, {
+        backup: `${path}${BACKUP_SUFFIX}`,
+        forbidden: [paths.dataDir],
+      });
+    } catch (error) {
+      if (error instanceof SettingsChangeError) throw error;
+      if (error instanceof ClaudeHooksError) {
+        if (error.failure === 'conflict' || error.failure === 'stale_preview') throw conflict(path);
+        if (error.failure === 'unsupported_layout') {
+          throw new CaptureError(
+            'claude_settings_unreadable',
+            'Claude Code’s settings file is laid out in a way the dashboard can’t edit safely, so nothing was changed.',
+            path,
+          );
+        }
+      }
+      throw new CaptureError(
+        'claude_settings_unreadable',
+        'Claude Code’s settings file couldn’t be changed, so nothing was changed.',
+        path,
+      );
+    }
+  }
+
+  const parsedStatusLine = (text: string | null): unknown => {
+    if (text === null) return undefined;
+    const value = JSON.parse(text.startsWith('\ufeff') ? text.slice(1) : text) as Record<
+      string,
+      unknown
+    >;
+    return value['statusLine'];
+  };
+
+  async function turnOff(): Promise<void> {
+    const state = stateForChange();
+    if (state === null) return;
+    beginRemove(ctx, state);
+    const removing = stateForChange();
+    if (removing === null) return;
+    for (const read of readRemovalPaths(removing)) {
+      if (!referencesHook(read, removing)) continue;
+      await writeSettings(read.realPath, (text) => {
+        const line = parsedStatusLine(text);
+        // Only HQ's own wrapper is replaced: anything else the owner saved meanwhile stays.
+        if (!referencesHook({ ...read, value: { statusLine: line } }, removing)) return null;
+        return setTopLevelMember(text, 'statusLine', removing.previousStatusLine ?? undefined);
+      });
+    }
+    verifyRemove(ctx, stateForChange());
+  }
+
   return {
     settingsPath,
     paths,
+    async turnOn(digest) {
+      const existing = stateForChange();
+      if (existing?.v === 2 && existing.phase === 'awaiting_removal') await turnOff();
+      const paused = existing?.v === 2 && existing.phase === 'awaiting_removal';
+      const before = installPlan(ctx, stateForChange());
+      // A paused capture was previewed as already removed; after that removal the plan is the same change, freshly read.
+      if (before.previewDigest !== digest && !paused) {
+        throw conflict(before.settingsPath);
+      }
+      prepareInstall(ctx, stateForChange(), before.previewDigest);
+      const prepared = stateForChange();
+      if (prepared?.v !== 2 || prepared.expectedStatusLine === null) throw conflict(settingsPath);
+      const expected = prepared.expectedStatusLine;
+      await writeSettings(prepared.settingsRealPath ?? prepared.settingsPath, (text) => {
+        const line = parsedStatusLine(text) ?? null;
+        if (isDeepStrictEqual(line, expected)) return null;
+        // The file must still hold what the preview showed: the owner's status line (or none).
+        if (!isDeepStrictEqual(line, before.current)) throw conflict(prepared.settingsPath);
+        return setTopLevelMember(text, 'statusLine', expected);
+      });
+      verifyInstall(ctx, stateForChange());
+    },
+    turnOff,
     initialize() {
       const state = readState(paths);
       if (state !== null) adoptLegacy(ctx, state);
-    },
-    retire(retainSnapshot) {
-      retireCapture(ctx, stateForChange(), retainSnapshot);
     },
     removalHealth() {
       try {

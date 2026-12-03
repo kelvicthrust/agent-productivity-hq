@@ -2,7 +2,6 @@ import { homedir } from 'node:os';
 import type { BootDeps } from './boot.ts';
 import { createLiveLauncher } from './collectors/chatgpt/live.ts';
 import { createLiveGithub } from './collectors/github/live.ts';
-import { createClaudePlanCredentialReader } from './integrations/claudePlan/credentials.ts';
 import { createWorkReviewCodex } from './integrations/workReviewCodex/index.ts';
 import { createNet } from './lib/net.ts';
 
@@ -22,13 +21,6 @@ export function liveBootDeps(): BootDeps {
     github,
     paseo: {},
     chatgpt: { launch: createLiveLauncher() },
-    claude: {
-      env,
-      home,
-      planLimits: {
-        readCredential: createClaudePlanCredentialReader(),
-        net: createNet({ scope: 'claude-plan' }),
-      },
-    },
+    claude: { env, home },
   };
 }

@@ -1,19 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { z } from 'zod';
 import {
-  ClaudePlanLimitsCheckResponse,
   type CaptureRequest,
-  type ClaudePlanLimitsCheckRequest,
   ConnectPollResponse,
   ConnectResponse,
   UsageCapturePreview,
   UsageCaptureResponse,
 } from '../../shared/contracts/accounts';
-import { AccountStatus, type SourcesResponse } from '../../shared/contracts/sources';
+import { AccountStatus } from '../../shared/contracts/sources';
 import { ApiRequestError, apiGet, apiSend } from './api';
-import { invalidateServerState, queryKeys } from './queryClient';
+import { invalidateServerState } from './queryClient';
 
-// Server state for ChatGPT connect, Claude plan checks and legacy Claude capture removal.
+// Server state for ChatGPT connect and the Claude plan limits switch (Claude Code's status line).
 // The Sources page and the Overview account cards both read accounts, and features may not import one another, so the requests
 // and hooks live here.
 //
@@ -35,7 +33,6 @@ export type { CaptureRequest };
 
 export const CHATGPT_CONNECT_PATH = '/api/accounts/chatgpt/connect';
 export const CHATGPT_DISCONNECT_PATH = '/api/accounts/chatgpt/disconnect';
-export const CLAUDE_PLAN_LIMITS_CHECK_PATH = '/api/accounts/claude/plan-limits/check';
 export const CAPTURE_PREVIEW_PATH = '/api/accounts/claude/usage-capture/preview';
 export const CAPTURE_PATH = '/api/accounts/claude/usage-capture';
 
@@ -52,8 +49,13 @@ export const disconnectChatgpt = (): Promise<Account> =>
 export const pollChatgpt = (loginId: string, signal?: AbortSignal): Promise<Poll> =>
   apiGet(chatgptPollPath(loginId), ConnectPollResponse, signal ? { signal } : {});
 
-export const readCapturePreview = (signal?: AbortSignal): Promise<CapturePreview> =>
-  apiGet(`${CAPTURE_PREVIEW_PATH}?action=remove`, UsageCapturePreview, signal ? { signal } : {});
+export type CaptureAction = 'install' | 'remove';
+
+export const readCapturePreview = (
+  action: CaptureAction,
+  signal?: AbortSignal,
+): Promise<CapturePreview> =>
+  apiGet(`${CAPTURE_PREVIEW_PATH}?action=${action}`, UsageCapturePreview, signal ? { signal } : {});
 
 export const sendCapture = (request: CaptureRequest): Promise<CaptureResult> =>
   apiSend('PUT', CAPTURE_PATH, UsageCaptureResponse, request);
@@ -61,37 +63,6 @@ export const sendCapture = (request: CaptureRequest): Promise<CaptureResult> =>
 /** Reads the sources (and every number) again. The caller waits for it only when what follows needs the new state. */
 const refresh = (client: ReturnType<typeof useQueryClient>): Promise<void> =>
   invalidateServerState(client).catch(() => undefined);
-
-export function useClaudePlanLimitsCheck(mode?: ClaudePlanLimitsCheckRequest['mode']) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: () =>
-      apiSend(
-        'POST',
-        CLAUDE_PLAN_LIMITS_CHECK_PATH,
-        ClaudePlanLimitsCheckResponse,
-        mode && { mode },
-      ),
-    onSuccess: async ({ account }) => {
-      if (mode === 'refresh' && account.planLimits?.report?.provenance !== 'claude_code_oauth')
-        return;
-      await client.cancelQueries({ queryKey: queryKeys.sources });
-      client.setQueryData<z.infer<typeof SourcesResponse>>(
-        queryKeys.sources,
-        (previous) =>
-          previous && {
-            ...previous,
-            ...(previous.accounts && {
-              accounts: previous.accounts.map((current) =>
-                current.id === account.id ? account : current,
-              ),
-            }),
-          },
-      );
-      void refresh(client);
-    },
-  });
-}
 
 /**
  * Starts ChatGPT's sign-in. Not awaited before the answer is shown: the page needs the address and login id at once, and the
@@ -139,10 +110,10 @@ export function useChatgptPoll(loginId: string | null) {
 
 export const CAPTURE_PREVIEW_KEY = ['claude-capture-preview'] as const;
 
-export function useCapturePreview() {
+export function useCapturePreview(action: CaptureAction) {
   return useQuery({
-    queryKey: CAPTURE_PREVIEW_KEY,
-    queryFn: ({ signal }) => readCapturePreview(signal),
+    queryKey: [...CAPTURE_PREVIEW_KEY, action],
+    queryFn: ({ signal }) => readCapturePreview(action, signal),
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,

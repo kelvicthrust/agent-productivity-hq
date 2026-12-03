@@ -5,7 +5,6 @@ import { useEffect, useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { Link } from 'react-router';
 import type { z } from 'zod';
 import { RefreshRun, SourcesResponse, type SourceStatus } from '../../shared/contracts/sources';
-import { useClaudePlanLimitsCheck } from '../lib/accounts';
 import { ApiRequestError, apiGet, apiSend } from '../lib/api';
 import { useBootstrap } from '../lib/bootstrap';
 import { BANNER_COPY, REFRESH_COPY, SOURCE_NAMES, recordsOf } from '../lib/copy';
@@ -193,7 +192,6 @@ export function useRefresh() {
   const client = useQueryClient();
   const toast = useToast();
   const bootstrap = useBootstrap().data;
-  const refreshClaudePlan = useClaudePlanLimitsCheck('refresh');
   const mutation = useMutation({
     mutationKey: REFRESH_KEY,
     mutationFn: async (request: RefreshInput) => followRun(await startOrAttach(request)),
@@ -221,11 +219,6 @@ export function useRefresh() {
     refresh(sources?: SourceId[]) {
       if (running.length > 0) return;
       mutation.mutate(sources ? { sources } : {});
-      if (!sources && bootstrap && !bootstrap.paseoManaged) {
-        void refreshClaudePlan.mutateAsync().catch(() => {
-          toast({ body: 'Couldn’t reach the Claude plan check. Retry in Sources.', type: 'error' });
-        });
-      }
     },
     /** Whether a run this tab follows covers this source. */
     isRefreshing(id: SourceId): boolean {

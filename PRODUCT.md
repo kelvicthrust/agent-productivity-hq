@@ -132,12 +132,11 @@ Use supported existing sign-in when available. Request only the relevant Claude/
 
 This is the required setup experience, not a claim that any provider login supplies a complete data feed. Connection success, local-read access, subscription-report availability, and historical coverage are separate states. If a source cannot be supported within this setup boundary, disclose that source as unavailable and return the concrete integration limitation to Product before introducing another credential/configuration step or reducing the core experience. No provider authentication or personal source access was exercised here. [Connection evidence and limits](docs/product/discovery-evidence.md#automatic-local-setup-and-connection-evidence) records what the public documentation establishes.
 
-Claude plan limits are optional. In Sources & repos, **Show Claude plan limits** checks the
-active local Claude Code sign-in and explains that, after a successful reading, pressing
-**Refresh** or **Refresh all** checks the same profile again. The result carries provider
-percentages, reset times and the time of the check. Setup, page loads, scheduled refreshes and
-single-source actions leave that sign-in alone. The owner approved this narrow exception to
-P-42/P-43 for the undocumented subscription endpoint. Local Claude Code token history imports independently.
+Claude plan limits are optional and need no sign-in. In Paseo, Paseo reports them. Otherwise the
+owner turns on **Claude plan limits** in Sources & repos: after previewing the one `statusLine` change,
+HQ reads the 5-hour and weekly percentages and reset times Claude Code passes its status line as the
+owner works, and **Turn off** restores the original. HQ never reads a Claude credential for them.
+Local Claude Code token history imports independently.
 
 Setup and Sources support searching the connected GitHub account’s accessible repositories and
 tracking individual results or pasted repository URLs. The account list is for discovery only.
