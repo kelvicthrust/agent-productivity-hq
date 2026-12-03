@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { rig } from './helpers.ts';
@@ -127,6 +135,58 @@ describe('status-line consent at the settings write', () => {
     await expect(capture.turnOff()).rejects.toMatchObject({ code: 'claude_settings_unreadable' });
     expect(readFileSync(newTarget, 'utf8')).toBe(installed);
     expect(readFileSync(originalTarget, 'utf8')).toBe(installed);
+  });
+
+  it('preserves both targets when the new profile still runs HQ’s wrapper with an owner edit', async () => {
+    const { capture, root, settingsPath } = rig();
+    const originalTarget = join(root, 'original.json');
+    const newTarget = join(root, 'new.json');
+    writeFileSync(originalTarget, '{"theme":"dark"}\n');
+    symlinkSync(originalTarget, settingsPath);
+    const preview = await capture.preview('install');
+    await capture.turnOn(preview.previewDigest);
+    const installed = readFileSync(originalTarget, 'utf8');
+
+    const ownerEdit = JSON.stringify({
+      theme: 'dark',
+      statusLine: { ...preview.next, padding: 4 },
+    });
+    writeFileSync(newTarget, ownerEdit);
+    rmSync(settingsPath);
+    symlinkSync(newTarget, settingsPath);
+
+    await expect(capture.turnOff()).rejects.toMatchObject({ code: 'claude_settings_conflict' });
+    expect(readFileSync(newTarget, 'utf8')).toBe(ownerEdit);
+    expect(readFileSync(originalTarget, 'utf8')).toBe(installed);
+  });
+
+  it('reports a settings file that cannot be restored after a later target refuses removal', async () => {
+    const { capture, root, settingsPath } = rig();
+    const originalTarget = join(root, 'original.json');
+    const newTarget = join(root, 'new.json');
+    const original = '{"theme":"dark"}\n';
+    writeFileSync(originalTarget, original);
+    symlinkSync(originalTarget, settingsPath);
+    await capture.turnOn((await capture.preview('install')).previewDigest);
+    const installed = readFileSync(originalTarget, 'utf8');
+
+    writeFileSync(newTarget, installed);
+    rmSync(settingsPath);
+    symlinkSync(newTarget, settingsPath);
+    beforeSettingsCommit
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => {
+        // A dotfiles edit makes both targets read-only after the first replacement.
+        chmodSync(originalTarget, 0o400);
+        chmodSync(newTarget, 0o400);
+      });
+
+    const error = await capture.turnOff().catch((failure: unknown) => failure);
+    expect(readFileSync(originalTarget, 'utf8')).toBe(original);
+    expect(readFileSync(newTarget, 'utf8')).toBe(installed);
+    // HQ names the file as it recorded it: resolved (on macOS the temporary folder is under /private).
+    expect(error).toMatchObject({ details: { settingsPath: realpathSync(originalTarget) } });
+    expect(error).not.toMatchObject({ message: expect.stringMatching(/nothing was changed/i) });
   });
 
   it('refuses to turn on while a capture in another profile is paused, writing nothing', async () => {

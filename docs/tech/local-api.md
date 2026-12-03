@@ -2,8 +2,9 @@
 
 The current contract exposes the Claude plan limits switch (a preview and a turn on or off, with no sign-in
 or Anthropic request) and a read-only GitHub repository picker. Earlier milestone deltas below describe their
-original revisions. The Sources response includes saved account coverage and does not read Claude Code's
-settings, any Claude credential or the Keychain, and never calls a provider. The browser's refresh buttons
+original revisions. The Sources response includes saved account coverage. To report the switch's health it reads
+Claude Code's user-level `settings.json` locally (only its `statusLine`); it never reads a Claude credential or the
+Keychain and never calls a provider. The browser's refresh buttons
 send only the ordinary `/api/refresh` run, which does not recheck Claude. Claude's saved limits change only
 when the owner turns the switch on or off, or when Claude Code's status line reports them.
 

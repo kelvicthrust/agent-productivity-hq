@@ -197,6 +197,15 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
       if (error instanceof SettingsChangeError) throw error;
       if (error instanceof ClaudeHooksError) {
         if (error.failure === 'conflict' || error.failure === 'stale_preview') throw conflict(path);
+        if (error.failure === 'rollback_failed') {
+          // Part of the change was written and could not be put back: say which file, never that nothing changed.
+          const file = error.files[0] ?? path;
+          throw new CaptureError(
+            'claude_settings_unreadable',
+            `Claude Code’s settings changed part-way and ${file} couldn’t be put back. Its original is saved beside it as ${file}${BACKUP_SUFFIX}.`,
+            file,
+          );
+        }
         if (error.failure === 'unsupported_layout') {
           throw new CaptureError(
             'claude_settings_unreadable',
@@ -240,8 +249,8 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
             const read = reads[index]!;
             // The name must still lead to the file inspected above: a link moved meanwhile is refused, not followed.
             if (file.target !== read.realPath) throw conflict(read.path);
-            // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
-            // HQ's script) is left as it is, and removal then asks the owner to edit it.
+            // Only HQ's own line, exactly as HQ wrote it, is replaced. A status line the owner edited since that still runs HQ's
+            // script refuses the whole change, so no file is written and the owner is asked to edit it.
             const line = parsedStatusLine(file.text);
             const ours =
               installed !== null
@@ -250,7 +259,7 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
                     ...(removing.previousStatusLine ?? { type: 'command' }),
                     command: removing.wrapper,
                   });
-            if (!ours) return null;
+            if (!ours) throw conflict(read.path);
             return setTopLevelMember(
               file.text,
               'statusLine',
