@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { rig } from './helpers.ts';
@@ -23,9 +23,17 @@ vi.mock(import('../../src/server/integrations/claudeHooks/write.ts'), async (imp
       afterSettingsWrite();
       return result;
     },
-    editSettingsFiles: async (...args: Parameters<typeof original.editSettingsFiles>) => {
+    editSettingsFiles: async (
+      ...[files, plan, options]: Parameters<typeof original.editSettingsFiles>
+    ) => {
       beforeSettingsWrite();
-      const result = await original.editSettingsFiles(...args);
+      const result = await original.editSettingsFiles(files, plan, {
+        ...options,
+        onStep(step, settingsPath) {
+          options?.onStep?.(step, settingsPath);
+          if (step === 'before_commit') beforeSettingsCommit();
+        },
+      });
       afterSettingsWrite();
       return result;
     },
@@ -100,6 +108,25 @@ describe('status-line consent at the settings write', () => {
       original: installed,
       current: installed,
     });
+  });
+
+  it('preserves both targets when a moved profile blocks removal from its new target', async () => {
+    const { capture, root, settingsPath } = rig();
+    const originalTarget = join(root, 'original.json');
+    const newTarget = join(root, 'new.json');
+    writeFileSync(originalTarget, '{"theme":"dark"}\n');
+    symlinkSync(originalTarget, settingsPath);
+    await capture.turnOn((await capture.preview('install')).previewDigest);
+    const installed = readFileSync(originalTarget, 'utf8');
+
+    writeFileSync(newTarget, installed);
+    chmodSync(newTarget, 0o400);
+    rmSync(settingsPath);
+    symlinkSync(newTarget, settingsPath);
+
+    await expect(capture.turnOff()).rejects.toMatchObject({ code: 'claude_settings_unreadable' });
+    expect(readFileSync(newTarget, 'utf8')).toBe(installed);
+    expect(readFileSync(originalTarget, 'utf8')).toBe(installed);
   });
 
   it('refuses to turn on while a capture in another profile is paused, writing nothing', async () => {

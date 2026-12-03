@@ -15,7 +15,7 @@ import { settingsHashOf, type CapturePlan } from './plan.ts';
 import { ClaudeHooksError } from '../claudeHooks/errors.ts';
 import { BACKUP_SUFFIX } from '../claudeHooks/paths.ts';
 import { setTopLevelMember, topLevelSource } from '../claudeHooks/splice.ts';
-import { editSettings } from '../claudeHooks/write.ts';
+import { editSettings, editSettingsFiles, type SeenFile } from '../claudeHooks/write.ts';
 import { CaptureError as SettingsChangeError } from './errors.ts';
 import {
   beginRemove,
@@ -170,11 +170,29 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
 
   /** Changes one settings file through the same safe writer as the Claude Code hooks (one-time backup, atomic, rolled back on failure). */
   async function writeSettings(path: string, edit: (text: string | null) => string | null) {
+    await settingsChange(path, () =>
+      editSettings(path, edit, { backup: `${path}${BACKUP_SUFFIX}`, forbidden: [paths.dataDir] }),
+    );
+  }
+
+  /** Several settings files in one change: each is staged first, and either all are written or none is. */
+  async function writeSettingsFiles(
+    names: readonly string[],
+    plan: (seen: readonly SeenFile[]) => (string | null)[],
+  ) {
+    await settingsChange(names[0]!, () =>
+      editSettingsFiles(
+        names.map((name) => ({ path: name, backup: `${name}${BACKUP_SUFFIX}` })),
+        plan,
+        { forbidden: [paths.dataDir] },
+      ),
+    );
+  }
+
+  /** Runs a settings change through the safe writer, reporting its refusals as capture errors about `path`. */
+  async function settingsChange(path: string, change: () => Promise<unknown>) {
     try {
-      await editSettings(path, edit, {
-        backup: `${path}${BACKUP_SUFFIX}`,
-        forbidden: [paths.dataDir],
-      });
+      await change();
     } catch (error) {
       if (error instanceof SettingsChangeError) throw error;
       if (error instanceof ClaudeHooksError) {
@@ -210,32 +228,37 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     const installed = removing.v === 2 ? removing.expectedStatusLine : null;
     const source =
       (removing.v === 2 ? removing.previousStatusLineSource : undefined) ?? backupSource(removing);
-    for (const read of readRemovalPaths(removing)) {
-      if (!referencesHook(read, removing)) continue;
-      // The name the read used (the profile path, or the recorded target when the link moved), so the one-time backup made beside
-      // the profile when turning on is the one reused.
-      await writeSettings(read.path, (text) => {
-        // The name must still lead to the file inspected above: a link moved meanwhile is refused, not followed.
-        if (settingsTarget(read.path) !== read.realPath) throw conflict(read.path);
-        // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
-        // HQ's script) is left as it is, and removal then asks the owner to edit it.
-        const line = parsedStatusLine(text);
-        const ours =
-          installed !== null
-            ? isDeepStrictEqual(line, installed)
-            : isDeepStrictEqual(line, {
-                ...(removing.previousStatusLine ?? { type: 'command' }),
-                command: removing.wrapper,
-              });
-        if (!ours) return null;
-        return setTopLevelMember(
-          text,
-          'statusLine',
-          removing.previousStatusLine ?? undefined,
-          source ?? undefined,
-        );
-      });
-    }
+    const reads = readRemovalPaths(removing).filter((read) => referencesHook(read, removing));
+    // One change across every file that still runs HQ's line (the profile, and its earlier target when the link moved): staged
+    // together, written together, or not at all. Each is named as the read named it (the profile path, or the recorded target), so
+    // the one-time backup made beside the profile when turning on is the one reused.
+    if (reads.length > 0)
+      await writeSettingsFiles(
+        reads.map((read) => read.path),
+        (seen) =>
+          seen.map((file, index) => {
+            const read = reads[index]!;
+            // The name must still lead to the file inspected above: a link moved meanwhile is refused, not followed.
+            if (file.target !== read.realPath) throw conflict(read.path);
+            // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
+            // HQ's script) is left as it is, and removal then asks the owner to edit it.
+            const line = parsedStatusLine(file.text);
+            const ours =
+              installed !== null
+                ? isDeepStrictEqual(line, installed)
+                : isDeepStrictEqual(line, {
+                    ...(removing.previousStatusLine ?? { type: 'command' }),
+                    command: removing.wrapper,
+                  });
+            if (!ours) return null;
+            return setTopLevelMember(
+              file.text,
+              'statusLine',
+              removing.previousStatusLine ?? undefined,
+              source ?? undefined,
+            );
+          }),
+      );
     verifyRemove(ctx, stateForChange());
   }
 
