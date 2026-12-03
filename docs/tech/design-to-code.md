@@ -29,7 +29,8 @@ Use synthetic data for captures attached to PRs. Keep captures of live reports p
 Paseo browser handoff allows. The plugin therefore offers **Open owner settings** for the Claude Code hooks switch (the
 browser offers **Turn on**, **Repair** and **Turn off** in place) and has no **Turn off** for a Claude plan limits switch
 that is on; in a Paseo session Claude's limits come from Paseo. Revisit this with the in-app action requirement in a
-separate change.
+separate change. A native capture of a Claude quota that Paseo itself reports needs a real Claude sign-in in Paseo, so an
+isolated Paseo cannot render it; the owner checks that state in their own Paseo instead.
 
 Attach the matched captures or a comparison artifact to the PR verification
 notes with the commit, viewports, states, and any host-owned visual affordances.

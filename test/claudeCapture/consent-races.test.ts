@@ -75,6 +75,33 @@ describe('status-line consent at the settings write', () => {
     expect(existsSync(`${target}.agent-productivity-backup`)).toBe(false);
   });
 
+  it('leaves both files untouched if the profile link moves while removal is staged', async () => {
+    const { capture, root, settingsPath } = rig();
+    const originalTarget = join(root, 'original.json');
+    const newTarget = join(root, 'new.json');
+    writeFileSync(originalTarget, '{"theme":"dark"}\n');
+    symlinkSync(originalTarget, settingsPath);
+    await capture.turnOn((await capture.preview('install')).previewDigest);
+    const installed = readFileSync(originalTarget, 'utf8');
+    writeFileSync(newTarget, installed);
+
+    beforeSettingsCommit.mockImplementationOnce(() => {
+      rmSync(settingsPath);
+      symlinkSync(newTarget, settingsPath);
+    });
+    const result = await capture.turnOff().catch((error: unknown) => error);
+
+    expect({
+      result,
+      original: readFileSync(originalTarget, 'utf8'),
+      current: readFileSync(newTarget, 'utf8'),
+    }).toEqual({
+      result: expect.objectContaining({ code: 'claude_settings_conflict' }),
+      original: installed,
+      current: installed,
+    });
+  });
+
   it('refuses to turn on while a capture in another profile is paused, writing nothing', async () => {
     const oldProfile = rig({ settings: 'command-with-padding.json' });
     const { capture } = oldProfile;
@@ -132,27 +159,33 @@ describe('status-line consent at the settings write', () => {
     });
   });
 
-  it('keeps the owner’s new status line when turning on again after a concurrent save', async () => {
-    const world = rig({
-      rawSettings: '{"statusLine":{"type":"command","command":"printf original"}}\n',
-    });
-    const { capture } = world;
-    const preview = await capture.preview('install');
-    const ownerEdit = '{"statusLine": { "type": "command", "command": "printf updated" }}\n';
-    beforeSettingsCommit.mockImplementationOnce(() => world.writeSettings(ownerEdit));
+  it.each([
+    { edit: 'changes the command', command: 'printf updated' },
+    { edit: 'only reformats the command', command: 'printf original' },
+  ])(
+    'restores the latest status line after retrying Turn on when an owner save $edit',
+    async ({ command }) => {
+      const world = rig({
+        rawSettings: '{"statusLine":{"type":"command","command":"printf original"}}\n',
+      });
+      const { capture } = world;
+      const preview = await capture.preview('install');
+      const ownerEdit = `{"statusLine": { "type": "command", "command": "${command}" }}\n`;
+      beforeSettingsCommit.mockImplementationOnce(() => world.writeSettings(ownerEdit));
 
-    await expect(capture.turnOn(preview.previewDigest)).rejects.toMatchObject({
-      code: 'claude_settings_conflict',
-    });
-    expect(world.readSettingsText()).toBe(ownerEdit);
+      await expect(capture.turnOn(preview.previewDigest)).rejects.toMatchObject({
+        code: 'claude_settings_conflict',
+      });
+      expect(world.readSettingsText()).toBe(ownerEdit);
 
-    const retry = await capture.preview('install');
-    expect(retry.current).toMatchObject({ command: 'printf updated' });
-    await capture.turnOn(retry.previewDigest);
-    await capture.turnOff();
+      const retry = await capture.preview('install');
+      expect(retry.current).toMatchObject({ command });
+      await capture.turnOn(retry.previewDigest);
+      await capture.turnOff();
 
-    expect(world.readSettingsText()).toBe(ownerEdit);
-  });
+      expect(world.readSettingsText()).toBe(ownerEdit);
+    },
+  );
 
   it('refuses to turn on into a new profile while the old one is paused, committing nothing', async () => {
     const oldProfile = rig({ settings: 'command-with-padding.json' });
@@ -197,38 +230,43 @@ describe('status-line consent at the settings write', () => {
     expect(world.readSettingsText()).toBe(original);
   });
 
-  it('leaves edits to a paused legacy status line when its wrapper command is unchanged', async () => {
-    const world = rig({
-      rawSettings: '{"statusLine": {"type":"command", "command":"printf owner", "padding":1}}\n',
-    });
-    const { capture } = world;
-    const preview = await capture.preview('install');
-    await capture.turnOn(preview.previewDigest);
+  it.each(['paused', 'active'])(
+    'preserves owner edits to a legacy status line with a %s capture record',
+    async (phase) => {
+      const world = rig({
+        rawSettings: '{"statusLine": {"type":"command", "command":"printf owner", "padding":1}}\n',
+      });
+      const { capture } = world;
+      const preview = await capture.preview('install');
+      await capture.turnOn(preview.previewDigest);
 
-    // Earlier releases paused captures without keeping the installed status-line object.
-    const state = JSON.parse(readFileSync(capture.paths.state, 'utf8')) as Record<string, unknown>;
-    delete state['previousStatusLineSource'];
-    writeFileSync(
-      capture.paths.state,
-      JSON.stringify({
-        ...state,
-        phase: 'awaiting_removal',
-        expectedStatusLine: null,
-        retired: true,
-      }),
-    );
-    world.writeSettings({ statusLine: { ...preview.next, padding: 4 } });
-    const ownerEdit = world.readSettingsText();
+      // Older records either had only the original and the wrapper or dropped the installed object when pausing.
+      const state = JSON.parse(readFileSync(capture.paths.state, 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      delete state['previousStatusLineSource'];
+      writeFileSync(
+        capture.paths.state,
+        JSON.stringify(
+          phase === 'active'
+            ? { ...state, v: 1 }
+            : { ...state, phase: 'awaiting_removal', expectedStatusLine: null, retired: true },
+        ),
+      );
+      world.writeSettings({ statusLine: { ...preview.next, padding: 4 } });
+      const ownerEdit = world.readSettingsText();
 
-    const restarted = world.another();
-    restarted.initialize();
-    const result = await restarted.turnOff().catch((error: unknown) => error);
+      const restarted = world.another();
+      restarted.initialize();
+      const result = await restarted.turnOff().catch((error: unknown) => error);
 
-    expect({ result, settings: world.readSettingsText() }).toEqual({
-      result: expect.objectContaining({ code: 'claude_settings_conflict' }),
-      settings: ownerEdit,
-    });
-  });
+      expect({ result, settings: world.readSettingsText() }).toEqual({
+        result: expect.objectContaining({ code: 'claude_settings_conflict' }),
+        settings: ownerEdit,
+      });
+    },
+  );
 
   it('restores the original bytes after an interruption immediately after the settings write', async () => {
     const original = '{"statusLine": {"type":"command", "command":"echo \\u0061"}}\n';

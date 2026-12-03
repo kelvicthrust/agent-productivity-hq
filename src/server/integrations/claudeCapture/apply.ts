@@ -81,8 +81,15 @@ export function prepareInstall(
     state.phase === 'awaiting_edit' &&
     hookRunnable(state) &&
     isDeepStrictEqual(plan.next, state.expectedStatusLine)
-  )
+  ) {
+    // The owner may have reformatted their line since: keep the text that turning off will put back current.
+    if (
+      plan.previousStatusLineSource !== null &&
+      plan.previousStatusLineSource !== state.previousStatusLineSource
+    )
+      writeState(ctx.paths, { ...state, previousStatusLineSource: plan.previousStatusLineSource });
     return;
+  }
   if (
     state?.v === 2 &&
     state.phase === 'active' &&
@@ -191,7 +198,11 @@ export function adoptLegacy(ctx: InstallContext, state: CaptureState): void {
     snapshotId,
     phase: 'active',
     settingsRealPath: read.realPath,
-    expectedStatusLine: statusLineOf(read),
+    // What the earlier version wrote, rebuilt the way it was built: a line the owner edited since is theirs and is not removed.
+    expectedStatusLine: {
+      ...(state.previousStatusLine ?? { type: 'command' }),
+      command: state.wrapper,
+    },
   };
   try {
     const prior = readSnapshot(ctx.paths.snapshot);

@@ -515,6 +515,19 @@ describe('reusable Codex state', () => {
     expect(after[0]).not.toBe(before);
   });
 
+  it('builds a new template when the same Codex launcher reports a new runtime version', async () => {
+    const first = await fixture({ warm: true });
+    await first.codexReview.status(signal());
+    const [before] = await readdir(first.stateDir);
+
+    const upgraded = await fixture({ warm: true, root: first.root });
+    upgraded.active.version = '0.172.0';
+    await upgraded.codexReview.status(signal());
+
+    expect(upgraded.launches).toContain('seed');
+    expect(await readdir(first.stateDir)).not.toContain(before);
+  });
+
   it('shares one seeding launch between simultaneous first uses', async () => {
     const { codexReview, launches } = await fixture({ warm: true });
     await Promise.all([codexReview.status(signal()), codexReview.status(signal())]);

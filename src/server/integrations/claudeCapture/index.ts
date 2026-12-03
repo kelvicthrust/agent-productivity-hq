@@ -215,6 +215,8 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
       // The name the read used (the profile path, or the recorded target when the link moved), so the one-time backup made beside
       // the profile when turning on is the one reused.
       await writeSettings(read.path, (text) => {
+        // The name must still lead to the file inspected above: a link moved meanwhile is refused, not followed.
+        if (settingsTarget(read.path) !== read.realPath) throw conflict(read.path);
         // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
         // HQ's script) is left as it is, and removal then asks the owner to edit it.
         const line = parsedStatusLine(text);

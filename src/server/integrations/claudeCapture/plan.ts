@@ -108,7 +108,7 @@ export function buildPlan({
       .digest('hex'),
     settingsHash: settingsHashOf(read.text),
     previousStatusLineSource:
-      current !== null && previous === current
+      current !== null && isDeepStrictEqual(previous, current)
         ? (topLevelSource(read.text, 'statusLine') ?? null)
         : null,
   };

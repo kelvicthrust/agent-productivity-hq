@@ -323,8 +323,18 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
       const stamp = warmState ? await fileStamp(program) : undefined;
       if (warmState && stamp) {
         const key = createHash('sha256')
-          // The log folder differs on every launch and never reaches the template, so it stays out of the key.
-          .update(JSON.stringify([program, stamp, home, NATIVE_PATH, seedArgs('')]))
+          // The log folder differs on every launch and never reaches the template, so it stays out of the key. The runtime version the
+          // probe reported is in it: a launcher that stays in place can start a newer Codex.
+          .update(
+            JSON.stringify([
+              program,
+              stamp,
+              metadata['appServerVersion'],
+              home,
+              NATIVE_PATH,
+              seedArgs(''),
+            ]),
+          )
           .digest('hex')
           .slice(0, 24);
         // A copy keeps the template unchanged. This operation's own data goes away with the scratch folder.
