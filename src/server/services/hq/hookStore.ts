@@ -66,7 +66,6 @@ export interface HookStore {
   read(): ReadonlyMap<string, HookRecord>;
   /** The latest nonempty background snapshot of each session. */
   readBackground(): ReadonlyMap<string, BackgroundSnapshot>;
-  clearBackground(): void;
   /**
    * Whether this session has delivered an event (so its permission guess is not needed: hooks are exact), for longer than its latest
    * event is kept. Asking counts as a sighting of the session (the feed asks for each session it follows at every read), which keeps
@@ -157,9 +156,6 @@ export function createHookStore(options: { now: () => number }): HookStore {
     readBackground() {
       expireBackground(options.now());
       return new Map([...background].filter(([, held]) => held.tasks.length > 0));
-    },
-    clearBackground() {
-      background.clear();
     },
     delivered(sessionId) {
       const now = options.now();

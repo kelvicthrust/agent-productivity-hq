@@ -417,6 +417,31 @@ describe('a corrupt or unusable database serves the recovery page and is never t
   });
 });
 
+it('drops the saved preference of the removed Claude background-work switch on start-up', async () => {
+  const config = tempConfig();
+  const { listen } = fakeListen();
+  ensureDir(config.dataDir);
+  const before = openDatabase(config.dbPath);
+  migrate(before);
+  before.prepare("INSERT INTO app_meta (key, value) VALUES ('claude_background_work', '1')").run();
+  before.close();
+  const server = await boot(config, {
+    logger: memoryLogger().logger,
+    listen,
+    now: () => NOW,
+    timezone: TZ,
+  });
+  await server.shutdown();
+  const after = new DatabaseSync(config.dbPath);
+  try {
+    expect(
+      after.prepare("SELECT value FROM app_meta WHERE key = 'claude_background_work'").get(),
+    ).toBeUndefined();
+  } finally {
+    after.close();
+  }
+});
+
 describe('one instance per data directory', () => {
   async function contender(dataDir: string, port: number, children: ChildProcess[]) {
     const child = spawn(

@@ -74,7 +74,9 @@ describe('a backup that is already there', () => {
     const backup = `${r.settings}${BACKUP_SUFFIX}`;
     // (an older copy of a settings file: an empty or unreadable one is refused, below)
     const older = asText({ older: 'the owner’s older copy' });
-    writeFileSync(backup, older, { mode: 0o640 });
+    writeFileSync(backup, older);
+    // Set explicitly: a creation mode is narrowed by the process umask, and the point is that HQ leaves this one as it is.
+    chmodSync(backup, 0o640);
     await r.hooks.set(true);
     await r.hooks.set(false);
     expect(read(backup)).toBe(older);

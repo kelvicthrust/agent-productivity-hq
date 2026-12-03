@@ -272,7 +272,7 @@ The [server configuration](../../src/server/lib/config.ts) defines these platfor
 Set `AGENT_PRODUCTIVITY_DATA_DIR` to select a different directory. The app creates it with mode
 `0700` and its data files with mode `0600`. It holds `agent-productivity.db`,
 `logs/agent-productivity.log`, the ownership database `agent-productivity-lock.sqlite` and the
-running instance details in `agent-productivity.lock`. Keep using the same directory to resume your
+running instance details in `agent-productivity.lock`. Work Review also keeps `work-review-codex/`, a content-free Codex startup cache that is safe to delete (see the [Work Review contract](../tech/data-and-sources.md#work-review)). Keep using the same directory to resume your
 existing setup. Select an empty directory for a fresh start.
 
 After Setup, normal startup reads the installation host's Codex and Claude Code history and starts
@@ -284,8 +284,8 @@ Setup. The GitHub App can suggest repos available to that installation.
 ### Check Claude plan limits
 
 In **Sources & repos → Accounts**, choose **Show Claude plan limits**. This reads the Claude Code
-sign-in on the machine running the dashboard and checks Anthropic once. macOS may ask for Keychain
-access. **Check again** requests a new reading. After the first successful check, clicking
+sign-in on the machine running the dashboard and checks Anthropic once. HQ reads that sign-in with
+Apple's `security` tool, as Claude Code and Paseo do, so macOS does not ask for Keychain access. **Check again** requests a new reading. After the first successful check, clicking
 **Refresh** in the app bar or **Refresh all** on Sources also updates the limits for that Claude
 Code profile. Opening the dashboard, scheduled refreshes and source-row refreshes use the saved
 reading. Local Claude Code sessions and tokens import without this step or Paseo.
@@ -310,8 +310,9 @@ first eligible HQ visit in each browser offers the same control in a dismissible
 are off. The switch affects only HQ.
 
 **What will change** shows the settings files, five hook events and exact command. In Sources &
-repos, **Turn on** and **Turn off** apply the change with one press. In HQ’s first-visit dialog,
-review the preview to confirm. Turning on adds one entry per event to the
+repos, **Turn on**, **Repair** and **Turn off** apply the change with one press, after HQ checks
+the current plan; **What will change** still shows it. In HQ’s first-visit dialog, review the
+preview to confirm. Turning on adds one entry per event to the
 user-level `settings.json` in each Claude Code folder (`$CLAUDE_CONFIG_DIR`, else `~/.claude` and
 `~/.config/claude`), keeps everything else in the file, copies the hook script into
 `claude-hooks/` in the data directory and saves a copy of the file beside it once, as
@@ -323,14 +324,15 @@ of notification, why a session ended and the working folder, and only to this da
 JSON, or is laid out in a way HQ can't edit safely; HQ never rewrites a settings file, it only edits
 its own entries in place); fix the file and look again. After an upgrade, **Repair** brings the
 entries up to date. If HQ can't delete its own files after **Turn off**, the page says so and names
-the folder. **Repair** and **Remove HQ's files** in Sources & repos show their own file list for
-confirmation.
+the folder. **Repair** rewrites only HQ's own entries and files; **Remove HQ's files** in Sources &
+repos shows its own file list for confirmation.
 
-With those hooks on, use **Report Claude Code background work** in the same card to let HQ show
-subagents, shell jobs, and monitors that Claude Code lists when it finishes a turn. The separate
-switch shares task IDs, categories, states, and the report time with HQ on this Mac. Turn it off to
-clear the background reports while keeping wait reporting. In Paseo, use **Open owner settings**
-from the card to change either setting. [How HQ shows background work](../product/hq.md#where-the-status-comes-from)
+While the hooks are on, HQ also shows the subagents, shell jobs, and monitors that Claude Code lists
+when it finishes a turn. This is part of the same switch, with no separate setting: the hook shares
+task IDs, categories, states, and the report time with HQ on this Mac, kept in memory, and turning
+the hooks off clears them. An earlier release that kept this off starts reporting after the upgrade
+or **Repair**. In Paseo, use **Open owner settings** from the card to change the hooks.
+[How HQ shows background work](../product/hq.md#where-the-status-comes-from)
 
 ## Environment variables
 

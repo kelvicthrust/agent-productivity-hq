@@ -16,6 +16,7 @@ export interface WorkReviewCodexPort {
   worker(connectionId: string): WorkReviewWorker;
   manualWorker?(): Promise<WorkReviewWorker>;
   invalidateStatus?(): void;
+  observeTiming?(listener: (phase: string, elapsedMs: number) => void): void;
 }
 
 export function sourcesReviewProvider(

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ import {
 import { WorkReviewWorkerError } from '../../services/work-review/worker-error.ts';
 import {
   CHATGPT_ORIGIN,
+  initializeOnly,
   isSupportedCodexVersion,
   modelText,
   readCodexMetadata,
@@ -19,16 +21,21 @@ import {
   type RunCodexProcess,
 } from './metadata.ts';
 import { runCodexProcess } from './process.ts';
+import { createWarmState, type SeedFolders } from './warm-state.ts';
 
 export type { CodexWorkReviewStatus } from './metadata.ts';
 
 const PROBE_TIMEOUT_MS = 20_000;
+// A cold start migrates Codex's databases and takes several seconds on this Mac.
+const SEED_TIMEOUT_MS = 45_000;
 const STATUS_TIMEOUT_MS = 23_000;
 const STATUS_CACHE_MS = 15_000;
 const MODEL_TIMEOUT_MS = 60_000;
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 export type WorkReviewCodexModel = typeof DEFAULT_MODEL | 'gpt-6-luna' | 'gpt-6.1-terra';
 const NATIVE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+/** At most this many restricted model processes at once; Work Review's summary batches use the same limit. */
+export const MAX_MODEL_RUNS = 4;
 const MAX_PROMPT_BYTES = MAX_WORK_REVIEW_REQUEST_BYTES + 16 * 1024;
 
 const DISABLED_FEATURES = [
@@ -73,6 +80,11 @@ function commonFlags(logDirectory: string) {
   );
 }
 
+/** The arguments of the launch that builds the warm state template. */
+function seedArgs(logDirectory: string) {
+  return ['app-server', '--strict-config', ...commonFlags(logDirectory), ...firstPartyFlags()];
+}
+
 // These flags are checked against the pinned CLI. The named profile also denies calls
 // to file tools that may remain registered even when they are omitted from the prompt.
 function modelArgs(cwd: string, logs: string, schema: string, model: WorkReviewCodexModel) {
@@ -110,11 +122,18 @@ export interface WorkReviewCodex {
   worker(connectionId: string): WorkReviewWorker;
   manualWorker(): Promise<WorkReviewWorker>;
   invalidateStatus(): void;
+  /** Receives the name and duration of each launch phase. Carries no content. */
+  observeTiming(listener: (phase: string, elapsedMs: number) => void): void;
 }
 
 export interface WorkReviewCodexOptions {
   home: string;
   env?: NodeJS.ProcessEnv;
+  /**
+   * HQ's private folder for the reusable, content-free Codex state template (see the Work Review contract).
+   * Without it every operation starts Codex with a fresh state folder.
+   */
+  stateDir?: string;
   /** A supported candidate for controlled benchmarks. The app uses its verified default. */
   model?: WorkReviewCodexModel;
   /** Subprocess seam for offline contract tests. */
@@ -147,6 +166,17 @@ async function fileStamp(file: string, allowMissing = false): Promise<string | u
   }
 }
 
+interface Scratch {
+  program: string;
+  cwd: string;
+  privateDir: string;
+  logs: string;
+  state: string;
+  childEnv: NodeJS.ProcessEnv;
+  /** Set while the state folder is a copy of the template. */
+  templateKey: string | undefined;
+}
+
 function cancelled(signal: AbortSignal) {
   if (signal.aborted) throw new WorkReviewWorkerError('cancelled');
 }
@@ -158,7 +188,8 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
   const run = options.runProcess ?? runCodexProcess;
   const configuredHome = env['CODEX_HOME'];
   const codexHome = configuredHome ?? join(home, '.codex');
-  let modelInProgress = false;
+  /** Model runs going now. Each has its own scratch state, so a review's independent summary batches can run side by side. */
+  let modelRuns = 0;
   let statusInProgress: Promise<CodexWorkReviewStatus> | undefined;
   let statusGeneration = 0;
   let displayCache:
@@ -183,13 +214,51 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
     return undefined;
   }
 
+  let timingListener: ((phase: string, elapsedMs: number) => void) | undefined;
+  const emit = (phase: string, started: number) =>
+    timingListener?.(phase, Math.round(performance.now() - started));
+  async function timed<T>(phase: string, work: () => Promise<T>): Promise<T> {
+    const started = performance.now();
+    try {
+      return await work();
+    } finally {
+      emit(phase, started);
+    }
+  }
+
+  // Seeding is the only launch that writes the template. Its Codex home is empty, so it cannot read a
+  // credential or a session, and it receives no prompt.
+  const warmState = options.stateDir
+    ? createWarmState({
+        root: options.stateDir,
+        onTiming: (phase, ms) => timingListener?.(phase, ms),
+      })
+    : undefined;
+
+  async function seedTemplate(program: string, folders: SeedFolders, signal: AbortSignal) {
+    const seeded = await initializeOnly(
+      run,
+      {
+        program,
+        cwd: folders.work,
+        env: {
+          HOME: home,
+          PATH: NATIVE_PATH,
+          TMPDIR: folders.state,
+          CODEX_SQLITE_HOME: folders.state,
+          CODEX_HOME: folders.home,
+        },
+        signal,
+        timeoutMs: SEED_TIMEOUT_MS,
+      },
+      seedArgs(folders.logs),
+    );
+    if (!seeded) throw new Error('Codex did not finish starting');
+  }
+
   async function inScratch<T>(
     signal: AbortSignal,
-    work: (
-      program: string,
-      paths: { cwd: string; privateDir: string; logs: string },
-      childEnv: NodeJS.ProcessEnv,
-    ) => Promise<T>,
+    work: (scratch: Scratch) => Promise<T>,
   ): Promise<T> {
     cancelled(signal);
     if (
@@ -222,14 +291,17 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
       };
       // Managed policy can override CLI routing flags. Check local managed
       // requirements from a home with no native credential before opening ours.
-      const startup = await run({
-        program,
-        args: ['app-server', '--print-startup-config', '--strict-config', ...firstPartyFlags()],
-        cwd,
-        env: { ...childEnv, CODEX_HOME: state },
-        signal,
-        timeoutMs: PROBE_TIMEOUT_MS,
-      });
+      // The check takes milliseconds, so every operation repeats it.
+      const startup = await timed('probe', () =>
+        run({
+          program,
+          args: ['app-server', '--print-startup-config', '--strict-config', ...firstPartyFlags()],
+          cwd,
+          env: { ...childEnv, CODEX_HOME: state },
+          signal,
+          timeoutMs: PROBE_TIMEOUT_MS,
+        }),
+      );
       const metadata = startup.code === 0 ? record(JSON.parse(startup.stdout)) : undefined;
       if (
         !metadata ||
@@ -239,27 +311,63 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         throw new WorkReviewWorkerError('unsupported');
       }
       cancelled(signal);
-      return await work(program, { cwd, privateDir, logs }, childEnv);
+      const scratch: Scratch = {
+        program,
+        cwd,
+        privateDir,
+        logs,
+        state,
+        childEnv,
+        templateKey: undefined,
+      };
+      const stamp = warmState ? await fileStamp(program) : undefined;
+      if (warmState && stamp) {
+        const key = createHash('sha256')
+          // The log folder differs on every launch and never reaches the template, so it stays out of the key. The runtime version the
+          // probe reported is in it: a launcher that stays in place can start a newer Codex.
+          .update(
+            JSON.stringify([
+              program,
+              stamp,
+              metadata['appServerVersion'],
+              home,
+              NATIVE_PATH,
+              seedArgs(''),
+            ]),
+          )
+          .digest('hex')
+          .slice(0, 24);
+        // A copy keeps the template unchanged. This operation's own data goes away with the scratch folder.
+        const restored = await warmState.restore(key, state, signal, (folders, seedSignal) =>
+          seedTemplate(program, folders, seedSignal),
+        );
+        if (restored) scratch.templateKey = key;
+        cancelled(signal);
+      }
+      return await work(scratch);
     } finally {
       await rm(privateDir, { recursive: true, force: true });
     }
   }
 
-  async function inspect(
-    program: string,
-    cwd: string,
-    logs: string,
-    childEnv: NodeJS.ProcessEnv,
+  async function inspectOnce(
+    scratch: Scratch,
     signal: AbortSignal,
   ): Promise<{ account: CodexWorkReviewStatus; stamp?: string }> {
     const before = await credentialStamp();
     const account = await readCodexMetadata(
       run,
-      { program, cwd, env: childEnv, signal, timeoutMs: PROBE_TIMEOUT_MS },
+      {
+        program: scratch.program,
+        cwd: scratch.cwd,
+        env: scratch.childEnv,
+        signal,
+        timeoutMs: PROBE_TIMEOUT_MS,
+      },
       [
         'app-server',
         '--strict-config',
-        ...commonFlags(logs),
+        ...commonFlags(scratch.logs),
         // Codex can perform workspace discovery before handling our first RPC.
         // Keep that startup traffic on the approved origin even for a user
         // configuration we will subsequently reject.
@@ -273,10 +381,40 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
     return { account, stamp: before };
   }
 
+  // A failed start from a restored template may mean the copy or the template is damaged. Discard the template and
+  // try once from a fresh folder. This happens before any evidence is sent, so a retry never repeats a model call.
+  async function inspect(
+    scratch: Scratch,
+    signal: AbortSignal,
+    phase: string,
+  ): Promise<{ account: CodexWorkReviewStatus; stamp?: string }> {
+    return await timed(phase, async () => {
+      const key = scratch.templateKey;
+      if (!key || !warmState) return await inspectOnce(scratch, signal);
+      let result: Awaited<ReturnType<typeof inspectOnce>> | undefined;
+      try {
+        result = await inspectOnce(scratch, signal);
+      } catch (error) {
+        if (
+          signal.aborted ||
+          (error instanceof WorkReviewWorkerError && error.code === 'cancelled')
+        ) {
+          throw error;
+        }
+      }
+      if (result && result.account.status !== 'unavailable') return result;
+      scratch.templateKey = undefined;
+      await warmState.discard(key);
+      await rm(scratch.state, { recursive: true, force: true });
+      await mkdir(scratch.state, { mode: 0o700 });
+      return await inspectOnce(scratch, signal);
+    });
+  }
+
   async function discover(signal: AbortSignal): Promise<CodexWorkReviewStatus> {
     try {
-      return await inScratch(signal, async (program, paths, childEnv) => {
-        const { account } = await inspect(program, paths.cwd, paths.logs, childEnv, signal);
+      return await inScratch(signal, async (scratch) => {
+        const { account } = await inspect(scratch, signal, 'inspect');
         return account;
       });
     } catch (error) {
@@ -311,36 +449,38 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
     signal: AbortSignal,
   ): Promise<string> {
     cancelled(signal);
-    if (modelInProgress) throw new WorkReviewWorkerError('unavailable');
+    if (modelRuns >= MAX_MODEL_RUNS) throw new WorkReviewWorkerError('unavailable');
     const prompt = `${request.instructions}\n\nEvidence (JSON):\n${request.input}\n`;
     if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) {
       throw new WorkReviewWorkerError('invalid_input');
     }
-    modelInProgress = true;
+    modelRuns += 1;
     try {
-      return await inScratch(signal, async (program, paths, childEnv) => {
-        const { account, stamp } = await inspect(program, paths.cwd, paths.logs, childEnv, signal);
+      return await inScratch(signal, async (scratch) => {
+        const { account, stamp } = await inspect(scratch, signal, 'inspect');
         if (account.status !== 'connected') throw new WorkReviewWorkerError(account.status);
         if ('id' in binding ? account.connectionId !== binding.id : stamp !== binding.approvedStamp)
           throw new WorkReviewWorkerError('sign_in_required');
-        const schema = join(paths.privateDir, 'schema.json');
+        const schema = join(scratch.privateDir, 'schema.json');
         await writeFile(schema, JSON.stringify(request.outputSchema), { mode: 0o600, flag: 'wx' });
         if ((await credentialStamp()) !== stamp) {
           throw new WorkReviewWorkerError('sign_in_required');
         }
-        const reply = await run({
-          program,
-          args: modelArgs(paths.cwd, paths.logs, schema, model),
-          cwd: paths.cwd,
-          env: childEnv,
-          input: prompt,
-          timeoutMs: MODEL_TIMEOUT_MS,
-          signal,
-        });
+        const reply = await timed('exec', () =>
+          run({
+            program: scratch.program,
+            args: modelArgs(scratch.cwd, scratch.logs, schema, model),
+            cwd: scratch.cwd,
+            env: scratch.childEnv,
+            input: prompt,
+            timeoutMs: MODEL_TIMEOUT_MS,
+            signal,
+          }),
+        );
         // Codex can refresh its own login during inference. Discard the result if
         // the changed credential no longer identifies the agreed account.
         if ((await credentialStamp()) !== stamp) {
-          const current = await inspect(program, paths.cwd, paths.logs, childEnv, signal);
+          const current = await inspect(scratch, signal, 'inspect_after_exec');
           if (
             current.account.status !== 'connected' ||
             current.account.connectionId !== account.connectionId
@@ -351,7 +491,7 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         return modelText(reply.stdout, reply.code);
       });
     } finally {
-      modelInProgress = false;
+      modelRuns -= 1;
     }
   }
 
@@ -367,6 +507,9 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         statusInProgress = pending;
       }
       return statusInProgress;
+    },
+    observeTiming(listener) {
+      timingListener = listener;
     },
     invalidateStatus() {
       statusGeneration++;

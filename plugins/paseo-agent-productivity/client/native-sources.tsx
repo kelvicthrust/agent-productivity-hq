@@ -25,6 +25,7 @@ import {
   NativeCard,
   NativeProblem,
   NativeText,
+  useDashboardLayout,
   usePalette,
 } from './native-ui.tsx';
 
@@ -551,6 +552,7 @@ export function NativeSources({
   compact?: boolean;
 }) {
   const { request, bootstrap } = useDashboard();
+  const layout = useDashboardLayout();
   const invalidate = useRefreshDashboardData();
   const discover = useNativeAction();
   const checkAntigravity = useNativeAction();
@@ -632,17 +634,16 @@ export function NativeSources({
             Turning it on adds five entries to your Claude Code settings. Everything else in them is
             kept, and turning it off removes only those entries.
           </ReportText>
-          <ReportText size={12} muted>
-            Owner settings also has a separate option to report Claude Code background work. It
-            shares task IDs, categories, states and observation times while the wait hooks are on.
-          </ReportText>
         </View>
         {hooks && (
           <ReportText size={12} strong>
             {hookStates[hooks]}
           </ReportText>
         )}
-        <NativeActions>{ownerAction('Open owner settings')}</NativeActions>
+        {/* As on the web Sources cards: at the right edge on wide screens, at the left under 720 px. */}
+        <NativeActions trailing={!layout.compact}>
+          {ownerAction('Open owner settings')}
+        </NativeActions>
       </NativeCard>
       <NativeCard title="Accounts">
         <ReportText size={12} muted>
@@ -699,10 +700,14 @@ export function NativeSources({
         <View style={{ maxWidth: 660 }}>
           <ReportText size={14}>
             Usage metrics and link metadata are kept for 12 months on this machine so history
-            survives log cleanup. Prompts, responses, tool output and credentials aren’t stored.
-            GitHub and account-report reads are the only network requests. Checking Claude plan
-            limits contacts Anthropic using your existing Claude Code sign-in and saves the limit
-            percentages, reset times and check status.
+            survives log cleanup. HQ keeps raw prompts, responses, tool output and credentials out
+            of dashboard history. Generating a Work Review with your ChatGPT sign-in from Sources
+            sends selected session excerpts and pull request metadata to OpenAI for cloud
+            processing. This happens when you confirm generation or opt in to automatic refresh. HQ
+            saves the generated notes, reviews and evidence links on this machine. Codex keeps its
+            own sign-in; an older separate Work Review connection keeps its credentials in macOS
+            Keychain. Checking Claude plan limits contacts Anthropic using your existing Claude Code
+            sign-in and saves the limit percentages, reset times and check status.
           </ReportText>
         </View>
       </NativeCard>

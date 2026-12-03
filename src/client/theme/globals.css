@@ -183,13 +183,6 @@
       position: absolute;
       inset: -8px 0;
     }
-
-    /* Astryx positions the input over its track. Give both room without enlarging the track. */
-    .background-work-switch :has(> input[role='switch']) {
-      min-width: 44px;
-      min-height: 44px;
-      justify-content: center;
-    }
   }
 }
 

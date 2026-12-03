@@ -168,8 +168,7 @@ Finish calls `POST /api/setup/complete`, remains on Repositories while pending, 
 | `GET /api/sources` | Local sources, accounts, GitHub, refresh state | Sources & repos, coverage strip, banner |
 | `GET /api/hq` | Live roster of agents on this machine, grouped into sessions, plus each feed's status. Polled every 2 s while visible; no SSE | HQ |
 | `GET /api/hq/claude-hooks`, `PUT /api/hq/claude-hooks` | Preview, and turn on or off, the Claude Code hooks that tell HQ exactly when an agent needs the owner (the owner's opt-in switch) | Sources & repos › Know when Claude Code needs you, and the first-visit HQ dialog |
-| `GET /api/hq/claude-hooks/background-work`, `PUT /api/hq/claude-hooks/background-work` | Read or change the separate opt-in for Claude Code background task reporting | Sources & repos › Know when Claude Code needs you |
-| `POST /api/hq/hooks/claude` | What Claude Code's hook script posts: five fields and a bearer token. Loopback listener only, never the browser's | The hook script |
+| `POST /api/hq/hooks/claude` | What Claude Code's hook script posts: five fields (and, on `Stop`, a bounded background-task snapshot) and a bearer token. Loopback listener only, never the browser's | The hook script |
 | `POST /api/refresh`, `GET /api/refresh/{runId}` | Start or poll a refresh | App bar Refresh, banner Retry, source Retry |
 | `GET` / `POST /api/repos`, `DELETE /api/repos/{owner}/{name}`, `POST /api/repos/{owner}/{name}/recheck` | Tracked repo management | Sources & repos, Setup step 3 |
 | `POST /api/accounts/{account}/connect`, `GET /api/accounts/{account}/connect/{loginId}`, `POST /api/accounts/{account}/disconnect` | Provider-owned connection flows | Setup step 2, Sources |
@@ -1056,26 +1055,6 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
-  /api/hq/claude-hooks/background-work:
-    get:
-      description: Read the saved background-reporting preference and whether the wait hooks are ready to deliver it. The default is off.
-      responses:
-        "200": { description: Background reporting setting, content: { application/json: { schema: { type: object, required: [enabled, available], properties: { enabled: { type: boolean }, available: { type: boolean } } } } } }
-        "500": { $ref: "#/components/responses/Error" }
-    put:
-      description: >
-        Enable or withdraw consent for reporting Claude Code background work. Enabling requires working wait hooks (422
-        claude_hooks_unavailable if they are off or need repair). HQ updates its own private settings and hook registry.
-        Turning this setting off clears the task snapshots from memory and keeps wait reporting active. Turning off the
-        wait hooks also turns off background reporting. If the registry cannot be rewritten on opt-out, the server still
-        discards task snapshots and accepts ordinary wait events from that registry.
-      parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [enabled], additionalProperties: false, properties: { enabled: { type: boolean } } } } } }
-      responses:
-        "200": { description: Updated background reporting setting, content: { application/json: { schema: { type: object, required: [enabled, available], properties: { enabled: { type: boolean }, available: { type: boolean } } } } } }
-        "400": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-        "500": { $ref: "#/components/responses/Error" }
   /api/hq/hooks/claude:
     post:
       description: >
@@ -1087,7 +1066,7 @@ paths:
         any other form are the same `401`. The content type must be `application/json` (optionally `; charset=utf-8`), else `400`. The
         body is bounded (8 KiB, else `413` with an empty body), decoded as strict UTF-8 (invalid bytes or a byte-order mark are `400`;
         nothing becomes a replacement character). Any extra key, wrong type or shape is `400` with one fixed message.
-        `background_work` is valid only on `Stop`. The server discards it when background reporting is off. An event name HQ
+        `background_work` is valid only on `Stop`, and the script sends it with every `Stop` while the hooks are on. An event name HQ
         does not use is accepted and ignored (`204`). Events and task snapshots are kept in memory per session.
       parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       requestBody:
@@ -1336,6 +1315,6 @@ ModelShare:
 - **Scope echo (P-12, P-37).** `accounts[]` in `/api/overview` ignores `repos` and `provider` filters except to choose which provider cards to show. Its `scopeLabel` says it is the account's own report and that what it counts is not confirmed (the live E4 comparison found the figure below this machine's own total, so it is not called account-wide); the card adds a notice when the figure is lower than this machine's.
 - **Undo (P-26).** The client's Undo calls `DELETE` (for confirm, reject and add) or re-`PUT`s the previous decision (for remove), using the toast's captured prior state.
 - **Refresh concurrency.** Per-source locks run inside one run. Polling `GET /api/refresh/{id}` every 1 s while `running` is the only push mechanism. There is no SSE or WebSocket in MVP.
-- **Claude Code hooks (HQ).** The switch is the one place the app changes a provider's settings, and only when the owner presses it. `GET /api/hq/claude-hooks` is the preview and never writes. `PUT` adds (or removes) one entry for each of five events (`PermissionRequest`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`) in the user-level `settings.json` of each existing Claude Code folder, as the shape `hooks.<Event>[] = { hooks: [{ type: "command", command, timeout: 3 }] }`. The separate background-reporting switch uses HQ's private settings and can add a bounded task snapshot to `Stop` events. The ingest route is mounted on the loopback listener only. Its answers carry no event details, and a wrong token is not logged. The route and its token are described in data-and-sources › Claude Code hooks.
+- **Claude Code hooks (HQ).** The switch is the one place the app changes a provider's settings, and only when the owner presses it. `GET /api/hq/claude-hooks` is the preview and never writes. `PUT` adds (or removes) one entry for each of five events (`PermissionRequest`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`) in the user-level `settings.json` of each existing Claude Code folder, as the shape `hooks.<Event>[] = { hooks: [{ type: "command", command, timeout: 3 }] }`. Every `Stop` event also carries a bounded task snapshot of background work; there is no separate switch. The ingest route is mounted on the loopback listener only. Its answers carry no event details, and a wrong token is not logged. The route and its token are described in data-and-sources › Claude Code hooks.
 - **Antigravity discovery.** Setup and Sources expose passive diagnostics when the process can inspect the local machine. Counts describe readable transcript files only. The Setup discovery POST repeats the filesystem check. The Sources GET can reuse a check for 30 seconds.
 - **Live roster (HQ).** `GET /api/hq` answers from an in-memory roster and never writes SQLite. The HQ page polls it every 2 s while the tab is visible, and every 10 s after a failed request; there is no SSE or WebSocket. A process with no live feeder answers 200 with all three feeds `unavailable`, no agents and `truncated: false`. The payload carries state words, a coarse activity category, timestamps, opaque ids and the title, repo and workspace labels; it never carries a prompt, response, tool name or argument, permission detail or error text. `exactPrompts` says whether the owner's Claude Code hooks switch is on; an agent whose hook reported that it waits has `confidence: reported`.

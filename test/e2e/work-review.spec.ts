@@ -417,13 +417,21 @@ test('Work Review directs the owner to Sources after a rejected grant', async ({
   expect(await buttonAppearance(generate)).toEqual(await buttonAppearance(weekly));
 
   await page.setViewportSize({ width: 320, height: 700 });
-  const phoneHelp = (await help.boundingBox())!;
-  const phoneGenerate = (await generate.boundingBox())!;
-  const phoneWeekly = (await weekly.boundingBox())!;
-  expect(phoneGenerate.y).toBeGreaterThanOrEqual(phoneHelp.y + phoneHelp.height);
-  expect(
-    Math.abs(phoneGenerate.x + phoneGenerate.width - phoneWeekly.x - phoneWeekly.width),
-  ).toBeLessThanOrEqual(2);
+  // The three boxes are read together and again until the page has settled after the resize: read one by one, a layout shift
+  // between the reads (data arriving elsewhere on the page) moves one box and not the other.
+  await expect
+    .poll(async () => {
+      const [phoneHelp, phoneGenerate, phoneWeekly] = await Promise.all(
+        [help, generate, weekly].map(async (target) => (await target.boundingBox())!),
+      );
+      return {
+        belowHelp: phoneGenerate!.y >= phoneHelp!.y + phoneHelp!.height,
+        rightEdgesAlign:
+          Math.abs(phoneGenerate!.x + phoneGenerate!.width - phoneWeekly!.x - phoneWeekly!.width) <=
+          2,
+      };
+    })
+    .toEqual({ belowHelp: true, rightEdgesAlign: true });
   const weeklyPhone = await buttonAppearance(weekly);
   expect(await buttonAppearance(generate)).toEqual(weeklyPhone);
 

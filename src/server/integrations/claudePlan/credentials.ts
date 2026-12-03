@@ -1,9 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
-import { AsyncEntry } from '@napi-rs/keyring';
 
 const KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const MAX_CREDENTIAL_BYTES = 64 * 1024;
@@ -47,11 +47,44 @@ export function claudePlanProfile(
   };
 }
 
-type ReadKeychain = (service: string, account: string) => Promise<string | null>;
+export type ReadKeychain = (service: string, account: string) => Promise<string | null>;
 type ReadCredentialFile = (directory: string) => Promise<string | null>;
 
-const readKeychain: ReadKeychain = (service, account) =>
-  new AsyncEntry(service, account).getPassword();
+/** Apple's own Keychain tool. Claude Code saves its sign-in through it, so macOS lets it read the item without asking. */
+const SECURITY = '/usr/bin/security';
+const SECURITY_TIMEOUT_MS = 5_000;
+/** `security`'s exit status for "The specified item could not be found in the keychain." */
+const ITEM_NOT_FOUND = 44;
+
+/** Runs `security` with `args`: its output, null when the item does not exist; anything else throws. */
+export type RunSecurity = (args: readonly string[]) => Promise<string | null>;
+
+const runSecurity: RunSecurity = (args) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      SECURITY,
+      [...args],
+      { encoding: 'utf8', timeout: SECURITY_TIMEOUT_MS, maxBuffer: MAX_CREDENTIAL_BYTES + 1024 },
+      (error, stdout) => {
+        if (error === null) return resolve(stdout.trim() || null);
+        if ((error as { code?: unknown }).code === ITEM_NOT_FOUND) return resolve(null);
+        reject(new Error('Claude Code’s sign-in could not be read from the Keychain.'));
+      },
+    );
+  });
+
+/**
+ * Claude Code's sign-in, read the way Claude Code and Paseo read it: Apple's `security` tool, never a Keychain API from this
+ * process (macOS would ask the owner to approve this app). The account-specific item first, then the item without an account
+ * that older Claude Code versions saved.
+ */
+export const securityKeychain =
+  (run: RunSecurity = runSecurity): ReadKeychain =>
+  async (service, account) =>
+    (await run(['find-generic-password', '-a', account, '-s', service, '-w'])) ??
+    (await run(['find-generic-password', '-s', service, '-w']));
+
+const readKeychain: ReadKeychain = securityKeychain();
 
 function keychainAccount(configured?: string): string {
   let username = configured;

@@ -232,14 +232,6 @@ export const ClaudeHooksRequest = z
   .strict();
 export type ClaudeHooksRequest = z.infer<typeof ClaudeHooksRequest>;
 
-export const ClaudeBackgroundWorkStatus = z.object({
-  enabled: z.boolean(),
-  available: z.boolean(),
-});
-export type ClaudeBackgroundWorkStatus = z.infer<typeof ClaudeBackgroundWorkStatus>;
-
-export const ClaudeBackgroundWorkRequest = z.strictObject({ enabled: z.boolean() });
-
 /** The most a hook's working directory may hold (UTF-16 units). */
 export const HOOK_CWD_MAX = 1024;
 /**

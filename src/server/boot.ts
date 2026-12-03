@@ -32,7 +32,7 @@ import { createRunner, type Runner } from './collectors/runner.ts';
 import type { SourceAdapter } from './collectors/types.ts';
 import { checkIntegrity, openDatabase, type Db } from './db/open.ts';
 import { MigrationError, NewerSchemaError, migrate } from './db/migrate.ts';
-import { getMeta, setMeta, setMetaIfMissing } from './db/queries/meta.ts';
+import { deleteMeta, getMeta, setMeta, setMetaIfMissing } from './db/queries/meta.ts';
 import { readChatgptConnection, retainLegacyClaudeSnapshot } from './db/queries/accounts.ts';
 import { createClaudeCapture } from './integrations/claudeCapture/index.ts';
 import {
@@ -42,7 +42,6 @@ import {
 } from './integrations/claudeHooks/index.ts';
 import { claudePlanProfile } from './integrations/claudePlan/credentials.ts';
 import { readLiveSessionLabels } from './db/queries/hq.ts';
-import { claudeBackgroundWorkPreference } from './db/queries/claudeBackgroundWork.ts';
 import { joinPaseoSessions } from './db/queries/paseo.ts';
 import { isResetSetupPending, readSetupState } from './db/queries/setup.ts';
 import { markRunningRunsInterrupted } from './db/queries/runs.ts';
@@ -371,7 +370,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
   const hookStore: HookStore = createHookStore({ now });
   const hookToken = newHookToken();
   let acceptsClaudeHookEvents = false;
-  let claudeBackgroundWorkSince: number | null = null;
+  /** When the hooks were last turned on (null while off): task reports observed before it are from an earlier activation. */
+  let claudeHooksSince: number | null = null;
   let requestChatgptRead: () => void = () => undefined;
   const listeners = new Set<ListeningServer>();
   let revokeBrowserAccess: (() => void) | undefined;
@@ -456,6 +456,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
     const remote = deps.remote;
     if (db && !recovery) {
       setMetaIfMissing(db, 'install_id', randomUUID());
+      // Claude Code background work is always reported with the hooks now; the old switch's saved preference has no reader.
+      deleteMeta(db, 'claude_background_work');
       const before = getMeta(db, 'report_timezone');
       setMeta(db, 'report_timezone', timezone);
       if (before && before !== timezone)
@@ -587,12 +589,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
             now,
             onDeliveryChange: (enabled) => {
               acceptsClaudeHookEvents = enabled;
+              claudeHooksSince = enabled ? (claudeHooksSince ?? now()) : null;
               if (!enabled) hookStore.clear();
-            },
-            backgroundWork: claudeBackgroundWorkPreference(dbForTasks),
-            onBackgroundWorkChange: (enabled) => {
-              claudeBackgroundWorkSince = enabled ? (claudeBackgroundWorkSince ?? now()) : null;
-              if (!enabled) hookStore.clearBackground();
             },
             ...(claudeBoot.nodePath === undefined ? {} : { nodePath: claudeBoot.nodePath }),
           })
@@ -732,6 +730,9 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         : undefined;
       const account = reviewAuth;
       const nativeReview = deps.workReviewCodex;
+      nativeReview?.observeTiming?.((phase, elapsedMs) =>
+        logger.debug('Work Review Codex timing', { source: 'work_review', phase, elapsedMs }),
+      );
       const reviewProviders = [
         ...(nativeReview
           ? [
@@ -905,7 +906,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
               token: hookToken,
               acceptsEvents: () => acceptsClaudeHookEvents,
               acceptsBackgroundWork: (observedAt) =>
-                claudeBackgroundWorkSince !== null && observedAt > claudeBackgroundWorkSince,
+                claudeHooksSince !== null && observedAt > claudeHooksSince,
             }
           : undefined,
         setup: {

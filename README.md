@@ -111,7 +111,7 @@ To refresh the current week automatically, turn on **Keep this week up to date**
 
 **Optional account reports.** In Paseo, HQ shows the weekly limits that Paseo reports for Codex, Claude Code and Antigravity. When Paseo has no current Codex or Claude Code reading, HQ shows its last saved reading, and **Check Codex directly** or **Check Claude Code directly** reads a fresh one using the provider’s existing sign-in. Antigravity limits appear only when a Paseo Antigravity quota source is on.
 In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Claude plan limits**
-to use your existing Claude Code sign-in. After the first successful Claude check, **Refresh** and
+to use your existing Claude Code sign-in, which HQ reads with Apple's `security` tool as Claude Code and Paseo do, so macOS does not ask for Keychain access. After the first successful Claude check, **Refresh** and
 **Refresh all** also update those limits. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
 
 **Antigravity.** Setup and Sources check for Antigravity transcript files. HQ identifies Antigravity agents and their recorded models from the Paseo roster. Historical token totals are unavailable, and plan limits appear only when Paseo reports them. [Antigravity support](docs/product/antigravity-support.md)

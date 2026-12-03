@@ -69,7 +69,7 @@ export const HOOKS_COPY = {
   command: 'Command each entry runs',
   receives: 'What HQ receives',
   receivesBody:
-    'Five things: the event’s name, the session id, the kind of notification, why a session ended, and the folder it works in. Never your prompts, commands, replies or notification text.',
+    'Five things: the event’s name, the session id, the kind of notification, why a session ended, and the folder it works in. When a turn ends it also receives the IDs, kinds and states of the subagents, shell jobs and monitors still running, which HQ keeps in memory. Never your prompts, commands, replies or notification text.',
   backup:
     'The first time HQ changes a settings file it saves a copy beside it, named settings.json.agent-productivity-backup. Turning it off leaves that copy in place.',
   noFolder: 'HQ couldn’t find a Claude Code folder on this computer.',
@@ -98,14 +98,6 @@ export const HOOKS_COPY = {
   /** The Sources card, before the switch's state is known and when it could not be read. */
   stateLoading: 'Looking at the switch…',
   stateFailed: 'Couldn’t read this setting. Reload the page to try again.',
-  backgroundWork: {
-    label: 'Report Claude Code background work',
-    description:
-      'HQ receives background task IDs, categories, states and observation times. HQ keeps these details in memory. Turning this off clears them and keeps wait reporting on.',
-    prerequisite: 'Turn on or repair the wait hooks above to start reporting background work.',
-    readFailed: 'Couldn’t read the background reporting setting.',
-    changeFailed: 'Couldn’t change the background reporting setting.',
-  },
   /** HQ's first-time prompt: asked once, and says where the switch is afterwards. */
   firstTime: {
     foundLater: 'You can find this later under Sources.',

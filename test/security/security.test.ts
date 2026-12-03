@@ -631,6 +631,7 @@ check(
 check('Child process injection', () => {
   // Every child is started with an argument array and no shell. The provider ports start Codex and gh.
   // Browser access checks macOS ACLs with a fixed system binary and a separate path argument.
+  // The Claude plan check reads Claude Code's sign-in with Apple's fixed `security` binary.
   const users = SRC_FILES.filter(
     (f) => /child_process/.test(code(f)) && !f.endsWith('claude-statusline.mjs'),
   );
@@ -638,6 +639,7 @@ check('Child process injection', () => {
     'src/server/collectors/chatgpt/live.ts',
     'src/server/collectors/github/live.ts',
     'src/server/http/owner-browser.ts',
+    'src/server/integrations/claudePlan/credentials.ts',
     'src/server/integrations/workReviewCodex/process.ts',
   ]);
   for (const file of users) {
@@ -660,6 +662,9 @@ check('Child process injection', () => {
   expect(code(join(ROOT, 'src/server/collectors/github/live.ts'))).toMatch(
     /run\('gh', \['auth', 'token'/,
   );
+  const credentials = code(join(ROOT, 'src/server/integrations/claudePlan/credentials.ts'));
+  expect(credentials).toMatch(/const SECURITY = '\/usr\/bin\/security';/);
+  expect(credentials.match(/\bexecFile\s*\(/g)).toHaveLength(1);
   const browser = code(join(ROOT, 'src/server/http/owner-browser.ts'));
   expect(browser.match(/\b(spawn|spawnSync|execFile|execFileSync)\s*\(/g)).toHaveLength(1);
   expect(browser).toMatch(/spawnSync\('\/bin\/ls', \['-delBn', '--', path\]/);

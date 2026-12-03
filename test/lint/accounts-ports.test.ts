@@ -30,8 +30,9 @@ describe('Claude plan usage and ChatGPT: what the code may not do', () => {
   it('confines Claude Code’s credential store to its explicit check adapter', () => {
     const reader = 'src/server/integrations/claudePlan/credentials.ts';
     expect(where(/\.credentials\.json|Claude Code-credentials/i)).toEqual([reader]);
-    expect(where(/find-generic-password|\bsecurity\s+find/)).toEqual([]);
-    expect(where(/@napi-rs\/keyring/)).toEqual(['src/server/collectors/github/live.ts', reader]);
+    // Read with Apple's `security` tool, as Claude Code and Paseo do, so macOS does not ask to approve this app.
+    expect(where(/find-generic-password/)).toEqual([reader]);
+    expect(where(/@napi-rs\/keyring/)).toEqual(['src/server/collectors/github/live.ts']);
   });
 
   it('names Claude Code’s settings files only inside integrations/claudeCapture and, for the owner’s opt-in hooks switch, integrations/claudeHooks', () => {
