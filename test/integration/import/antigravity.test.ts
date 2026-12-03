@@ -263,6 +263,27 @@ it('reports recorded input and output with cache reads apart, per scope, and no 
   }
 });
 
+it('reports the model recorded in a period when an Antigravity session changes models', async () => {
+  const { file, machine } = workspace();
+  const { db } = machine;
+  const ctx = { nowMs: T0, timezone: TZ };
+  const filters = { start: '2026-11-04', end: '2026-11-04', provider: 'antigravity' };
+  try {
+    writeFileSync(
+      file,
+      line(5, Date.parse('2026-11-04T12:00:00Z'), { model: 'earlier-model' }) +
+        line(6, T0, { model: 'later-model', output_tokens: 50 }),
+    );
+    await machine.refresh();
+
+    expect(buildRecords(db, filters, { limit: 30 }, ctx).sessions).toEqual([
+      expect.objectContaining({ provider: 'antigravity', model: 'earlier-model', tokens: 15 }),
+    ]);
+  } finally {
+    machine.close();
+  }
+});
+
 it('shows a step without stored counters as unavailable and replaces it when the same step is read again with counters', async () => {
   const { file, machine } = workspace();
   const { db } = machine;

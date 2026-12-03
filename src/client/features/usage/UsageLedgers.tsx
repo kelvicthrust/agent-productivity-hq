@@ -43,7 +43,9 @@ function LedgerCard({
     coverage === 'partial' && head?.coveredFrom
       ? USAGE_COPY.ledgers.coversOnward(formatDayLong(head.coveredFrom))
       : coverage === 'stale'
-        ? USAGE_COPY.ledgers.cached
+        ? provider === 'antigravity'
+          ? USAGE_COPY.ledgers.lastVerifiedRead
+          : USAGE_COPY.ledgers.cached
         : undefined;
   return (
     <section
@@ -137,7 +139,7 @@ export function UsageLedgers({
                 <p>Token totals unavailable</p>
                 <p className="text-caption">
                   {categories?.antigravity?.coverage === 'stale'
-                    ? 'Activity from the last verified read.'
+                    ? USAGE_COPY.ledgers.lastVerifiedRead
                     : 'Activity from retained Antigravity CLI records.'}
                 </p>
               </div>

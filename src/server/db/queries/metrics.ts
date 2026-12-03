@@ -2,6 +2,7 @@ import type { Db } from '../open.ts';
 import type { ActivityProvider } from '../../../shared/contracts/common.ts';
 import {
   PROVIDER_TOTAL_SUM,
+  SESSION_MODEL_IN_RANGE,
   type GroupSessionRow,
   type UsageFilter,
   type UsageProvider,
@@ -286,14 +287,14 @@ export function readRecordSessions(
     .prepare(
       `SELECT s.id, s.provider, s.kind, s.parent_session_id, s.parent_basis, s.native_kind, s.recorded_name, s.name_source,
               s.provider_session_id, s.repo_id, s.paseo_agent_id, s.workspace_label, s.started_at, s.started_basis,
-              s.first_event_at, s.last_event_at, s.last_model, ${PROVIDER_TOTAL_SUM} AS tokens
+              s.first_event_at, s.last_event_at, ${SESSION_MODEL_IN_RANGE} AS last_model, ${PROVIDER_TOTAL_SUM} AS tokens
          FROM ${events} ue ${scope.join}
         WHERE ${conditions.join(' AND ')}
         GROUP BY s.id
         ORDER BY tokens DESC, s.id
         LIMIT ?`,
     )
-    .all(...params, limit) as unknown as RawRecordSession[];
+    .all(filter.fromMs, filter.toMs, ...params, limit) as unknown as RawRecordSession[];
   return {
     total: total.n,
     rows: rows.map((row) => ({

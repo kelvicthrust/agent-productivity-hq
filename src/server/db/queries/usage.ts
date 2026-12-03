@@ -36,6 +36,17 @@ type Param = string | number | null;
 export const PROVIDER_TOTAL_SUM =
   'CASE WHEN COUNT(*) = COUNT(ue.provider_total) THEN SUM(ue.provider_total) END';
 
+/**
+ * A session row's model label, with two `?` for the period `[fromMs, toMs)`. An Antigravity conversation can change models, so
+ * its label is the latest one recorded on a step inside the period (none when those steps carry no label), never the
+ * conversation-wide `last_model`. Codex and Claude Code keep the session's last model.
+ */
+export const SESSION_MODEL_IN_RANGE = `CASE WHEN s.provider = 'antigravity'
+  THEN (SELECT aa.model FROM antigravity_activity aa
+         WHERE aa.session_id = s.id AND aa.occurred_at >= ? AND aa.occurred_at < ? AND aa.model IS NOT NULL
+         ORDER BY aa.occurred_at DESC, aa.step_index DESC LIMIT 1)
+  ELSE s.last_model END`;
+
 const ACTIVE_REPOS = "SELECT id FROM repo WHERE tracking_state = 'active'";
 
 /** The WHERE conditions shared by every read. `ue` is usage_event and `s` is session. */
@@ -339,12 +350,17 @@ export function readGroupSessions(
     .prepare(
       `SELECT s.id, s.provider, s.kind, s.parent_session_id, s.parent_basis, s.native_kind, s.recorded_name, s.name_source,
               s.provider_session_id, s.repo_id, s.paseo_agent_id, s.workspace_label, s.started_at, s.started_basis,
-              s.first_event_at, s.last_event_at, s.last_model, ${PROVIDER_TOTAL_SUM} AS tokens
+              s.first_event_at, s.last_event_at, ${SESSION_MODEL_IN_RANGE} AS last_model, ${PROVIDER_TOTAL_SUM} AS tokens
          FROM ${filter.includeAntigravity ? 'report_activity' : 'usage_event'} ue JOIN session s ON s.id = ue.session_id
         WHERE ${[...scope.conditions, grp.condition].join(' AND ')}
         GROUP BY s.id`,
     )
-    .all(...scope.params, ...grp.params) as unknown as RawGroupSession[];
+    .all(
+      filter.fromMs,
+      filter.toMs,
+      ...scope.params,
+      ...grp.params,
+    ) as unknown as RawGroupSession[];
 
   const childIds = rows.filter((row) => row.kind === 'child').map((row) => row.id);
   const rootOf = readRootAncestors(db, childIds);

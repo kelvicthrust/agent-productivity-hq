@@ -16,6 +16,8 @@ export const USAGE_COPY = {
     coversOnward: (date: string) => `Covers ${date} onward only.`,
     /** A stale source still has figures: they are what was imported before the refresh failed. */
     cached: 'Cached; recent days missing.',
+    /** Antigravity: a failed read of any retained conversation marks the source stale, so no particular days are known missing. */
+    lastVerifiedRead: 'Activity from the last verified read.',
   },
 
   noRecords: {

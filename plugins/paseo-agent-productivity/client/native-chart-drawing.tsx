@@ -199,6 +199,7 @@ function marks(
   if (usage.kind === 'unavailable') markup += box(usage.rect, hatch);
   if (usage.kind === 'zero') markup += box(usage.rect, zero);
   if (usage.kind === 'stack') {
+    if (usage.hatch) markup += box(usage.hatch, hatch);
     markup += usage.segments
       .map((segment) =>
         box(

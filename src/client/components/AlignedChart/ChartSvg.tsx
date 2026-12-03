@@ -45,6 +45,9 @@ function BucketMarks({ shape, ids }: { shape: BucketShape; ids: PatternIds }) {
       {delivery.kind === 'zero' && <rect {...delivery.rect} className="fill-ink-muted" />}
 
       {usage.kind === 'unavailable' && <rect {...usage.rect} fill={url(ids.unavailable)} />}
+      {usage.kind === 'stack' && usage.hatch && (
+        <rect {...usage.hatch} fill={url(ids.unavailable)} />
+      )}
       {usage.kind === 'stack' &&
         usage.segments.map((segment) =>
           segment.provider === 'codex' ? (
