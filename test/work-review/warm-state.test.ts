@@ -1,4 +1,14 @@
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -85,6 +95,24 @@ describe('warm Codex state template', () => {
 
     expect(await warm.restore('key', destination, signal, seed)).toBe(true);
     expect(await readdir(destination)).toEqual(['a.sqlite']);
+  });
+
+  it('keeps writes from a restored state out of the template even if the template contains a link', async () => {
+    const { root, destination } = await workspace();
+    const warm = createWarmState({ root });
+    const signal = new AbortController().signal;
+    const restored = await warm.restore('key', destination, signal, async ({ state }) => {
+      await writeFile(join(state, 'data.sqlite'), 'migrated');
+      await symlink('data.sqlite', join(state, 'state.sqlite'));
+    });
+
+    if (!restored) {
+      expect(await readdir(destination)).toEqual([]);
+      return;
+    }
+
+    await writeFile(join(destination, 'state.sqlite'), 'private run state');
+    expect(await readFile(join(root, 'seed-key', 'data.sqlite'), 'utf8')).toBe('migrated');
   });
 
   it('keeps a build in progress when another runtime’s template is built meanwhile', async () => {

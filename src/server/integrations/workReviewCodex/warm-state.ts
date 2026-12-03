@@ -36,6 +36,19 @@ export interface WarmState {
   discard(key: string): Promise<void>;
 }
 
+async function refuseLinks(source: string): Promise<boolean> {
+  if ((await lstat(source)).isSymbolicLink())
+    throw new Error('The Codex state template contains a link.');
+  return true;
+}
+
+async function assertNoLinks(path: string): Promise<void> {
+  const entry = await lstat(path);
+  if (entry.isSymbolicLink()) throw new Error('The Codex state template contains a link.');
+  if (!entry.isDirectory()) return;
+  for (const name of await readdir(path)) await assertNoLinks(join(path, name));
+}
+
 /** Removes `path`, first making any folder in it that a copy left read-only writable again. */
 async function removeAll(path: string): Promise<void> {
   try {
@@ -110,7 +123,9 @@ export function createWarmState(options: WarmStateOptions): WarmState {
       await mkdir(folder, { mode: 0o700 });
       await Promise.all(Object.values(folders).map((folder) => mkdir(folder, { mode: 0o700 })));
       await seed(folders, signal);
-      // Only the state folder is kept. The others existed to keep the launch contained.
+      // Only the state folder is kept. The others existed to keep the launch contained. A state folder with a link in it is not
+      // published: every run copies the template, and a copied link would lead back into it.
+      await assertNoLinks(folders.state);
       await writeFile(join(folders.state, MARKER), 'ok\n', { mode: 0o600 });
       await rm(templatePath(key), { recursive: true, force: true });
       await rename(folders.state, templatePath(key));
@@ -140,7 +155,8 @@ export function createWarmState(options: WarmStateOptions): WarmState {
           if (!(await pending) || !(await ready(key))) return false;
         }
         const started = performance.now();
-        await cp(templatePath(key), destination, { recursive: true });
+        // Only plain files and folders are copied: a link would let a run write back into the shared template.
+        await cp(templatePath(key), destination, { recursive: true, filter: refuseLinks });
         await rm(join(destination, MARKER), { force: true });
         onTiming?.('warm_restore', Math.round(performance.now() - started));
         return true;
