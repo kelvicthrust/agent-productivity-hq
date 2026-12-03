@@ -12,10 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createWorkReviewCodex,
-  MAX_MODEL_RUNS,
-} from '../../src/server/integrations/workReviewCodex/index.ts';
+import { createWorkReviewCodex } from '../../src/server/integrations/workReviewCodex/index.ts';
 import {
   CHATGPT_ORIGIN,
   MIN_CODEX_VERSION,
@@ -60,18 +57,21 @@ async function filesUnder(root: string): Promise<Record<string, string>> {
   return found;
 }
 
-async function fixture(options: { warm?: boolean } = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'hq-review-codex-test-'));
-  roots.push(home);
+async function fixture(options: { warm?: boolean; root?: string; userHome?: string } = {}) {
+  // `root` reuses an earlier fixture's runtime and reusable folder; `userHome` changes HQ's seed environment.
+  const home = options.root ?? (await mkdtemp(join(tmpdir(), 'hq-review-codex-test-')));
+  if (!options.root) roots.push(home);
   const codex = join(home, 'codex');
   const nativeHome = join(home, 'native-codex');
-  await mkdir(nativeHome);
-  await writeFile(codex, '');
-  await chmod(codex, 0o700);
+  if (!options.root) {
+    await mkdir(nativeHome);
+    await writeFile(codex, '');
+    await chmod(codex, 0o700);
+    // Runtime identity is read from RPC metadata. The fake credential isn't valid JSON.
+    await writeFile(join(nativeHome, 'auth.json'), 'synthetic fixture');
+  }
   const program = await realpath(codex);
   const auth = join(nativeHome, 'auth.json');
-  // Runtime identity is read from RPC metadata. The fake credential isn't valid JSON.
-  await writeFile(auth, 'synthetic fixture');
   const active = {
     userId: 'user-a',
     workspaceId: 'workspace-a',
@@ -251,7 +251,7 @@ async function fixture(options: { warm?: boolean } = {}) {
     return { code: 0, stdout: events.map((event) => JSON.stringify(event)).join('\n') };
   };
   const codexReview = createWorkReviewCodex({
-    home,
+    home: options.userHome ?? home,
     env: {
       PATH: home,
       CODEX_HOME: nativeHome,
@@ -274,6 +274,7 @@ async function fixture(options: { warm?: boolean } = {}) {
     return status.connectionId;
   }
   return {
+    root: home,
     codexReview,
     nativeHome,
     rpc,
@@ -383,29 +384,25 @@ describe('native Codex Work Review', () => {
     expect(prompts).toEqual([]);
   });
 
-  it('runs up to the model-run limit side by side and refuses one more', async () => {
+  it('keeps concurrent callers from starting a second native model process', async () => {
     const { codexReview, prompts, connection, pauseModel } = await fixture();
     const worker = codexReview.worker(await connection());
-    let entered = 0;
-    const allIn = deferred();
+    const entered = deferred();
     const release = deferred();
     pauseModel(async () => {
-      entered += 1;
-      if (entered === MAX_MODEL_RUNS) allIn.resolve();
+      entered.resolve();
       await release.promise;
     });
-    const running = Array.from({ length: MAX_MODEL_RUNS }, () =>
-      worker.extract(reviewInput, signal()),
-    );
+    const first = worker.extract(reviewInput, signal());
     try {
-      await allIn.promise;
+      await entered.promise;
       await expect(worker.extract(reviewInput, signal())).rejects.toMatchObject({
         code: 'unavailable',
       });
-      expect(prompts).toHaveLength(MAX_MODEL_RUNS);
+      expect(prompts).toHaveLength(1);
     } finally {
       release.resolve();
-      await Promise.all(running);
+      await first;
     }
   });
 
@@ -486,6 +483,29 @@ describe('reusable Codex state', () => {
     ]);
     expect((await stat(stateDir)).mode & 0o777).toBe(0o700);
     expect(await readdir(stateDir)).toEqual([expect.stringMatching(/^seed-[a-f0-9]{24}$/)]);
+  });
+
+  it("builds a new template when HQ's seed configuration changes", async () => {
+    const first = await fixture({ warm: true });
+    await first.codexReview.status(signal());
+    const [before] = await readdir(first.stateDir);
+    expect(first.launches.filter((launch) => launch === 'seed')).toHaveLength(1);
+
+    const same = await fixture({ warm: true, root: first.root });
+    await same.codexReview.status(signal());
+    expect(same.launches).not.toContain('seed');
+    expect(await readdir(first.stateDir)).toEqual([before]);
+
+    const changed = await fixture({
+      warm: true,
+      root: first.root,
+      userHome: join(first.root, 'other-home'),
+    });
+    await changed.codexReview.status(signal());
+    expect(changed.launches.filter((launch) => launch === 'seed')).toHaveLength(1);
+    const after = await readdir(first.stateDir);
+    expect(after).toHaveLength(1);
+    expect(after[0]).not.toBe(before);
   });
 
   it('shares one seeding launch between simultaneous first uses', async () => {

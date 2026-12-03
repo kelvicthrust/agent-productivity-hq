@@ -63,7 +63,7 @@ describe('preparing and verifying the manual settings edit', () => {
     ]);
   });
 
-  it('refuses a changed status line, but allows other keys to change after the preview', () => {
+  it('refuses a changed status line, and any other change to the file after the preview', () => {
     const world = rig({ settings: 'command-with-padding.json' });
     const { capture } = world;
     const plan = capture.plan();
@@ -75,9 +75,11 @@ describe('preparing and verifying the manual settings edit', () => {
     );
     expect(tree(world.root)).toEqual(afterOwnerEdit);
     world.writeSettings({ ...original, theme: 'light', extra: 1 });
-    const beforePrepare = world.readSettingsText();
-    prepare(capture, plan.previewDigest);
-    expect(world.readSettingsText()).toBe(beforePrepare);
+    const afterOtherEdit = tree(world.root);
+    expect(() => prepare(capture, plan.previewDigest)).toThrow(
+      expect.objectContaining({ code: 'claude_settings_conflict' }),
+    );
+    expect(tree(world.root)).toEqual(afterOtherEdit);
     expect(plan.next).toMatchObject({ padding: 2 });
   });
 

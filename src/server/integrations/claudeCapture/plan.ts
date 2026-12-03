@@ -27,7 +27,15 @@ export interface CapturePlan {
   notes: PreviewNote[];
   sampleStatusRow: string | null;
   previewDigest: string;
+  /** A fingerprint of the whole settings file the plan was read from; the write refuses a file that no longer matches it. */
+  settingsHash: string;
 }
+
+/** A fingerprint of a settings file's text (null: no file). */
+export const settingsHashOf = (text: string | null): string =>
+  createHash('sha256')
+    .update(text === null ? 'absent' : `present:${text}`)
+    .digest('hex');
 
 /** A known wrapper is repaired from its saved original, or from the shell fallback if its record was lost. */
 function previousOf(current: Json | null, state: CaptureState | null, path: string): Json | null {
@@ -88,7 +96,8 @@ export function buildPlan({
     notes,
     sampleStatusRow: previousCommand === null ? SAMPLE_STATUS_ROW : null,
     previewDigest: createHash('sha256')
-      .update(JSON.stringify([read.path, read.realPath, observed, next]))
+      .update(JSON.stringify([read.path, read.realPath, settingsHashOf(read.text), observed, next]))
       .digest('hex'),
+    settingsHash: settingsHashOf(read.text),
   };
 }

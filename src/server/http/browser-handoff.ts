@@ -24,7 +24,7 @@ const operations: Readonly<Record<string, readonly RegExp[]>> = {
   POST: [
     /^\/api\/(?:refresh|repos)$/,
     /^\/api\/repos\/[^/]+\/[^/]+\/recheck$/,
-    /^\/api\/paseo-quota\/(?:claude|codex)\/check$/,
+    /^\/api\/paseo-quota\/codex\/check$/,
     /^\/api\/accounts\/(?:github|chatgpt)\/(?:connect|disconnect)$/,
     /^\/api\/work-review\/(?:account\/(?:connect|disconnect)|automation|generate)$/,
   ],

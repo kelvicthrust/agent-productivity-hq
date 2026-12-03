@@ -10,10 +10,10 @@ import {
   type CaptureHealth,
 } from './health.ts';
 import { capturePaths, claudeSettingsPath, type CapturePaths } from './paths.ts';
-import type { CapturePlan } from './plan.ts';
+import { settingsHashOf, type CapturePlan } from './plan.ts';
 import { ClaudeHooksError } from '../claudeHooks/errors.ts';
 import { BACKUP_SUFFIX } from '../claudeHooks/paths.ts';
-import { setTopLevelMember } from '../claudeHooks/splice.ts';
+import { setTopLevelMember, topLevelSource } from '../claudeHooks/splice.ts';
 import { editSettings } from '../claudeHooks/write.ts';
 import { CaptureError as SettingsChangeError } from './errors.ts';
 import {
@@ -24,9 +24,15 @@ import {
   verifyRemove,
   type RemovalPreview,
 } from './revert.ts';
-import { commandOf, readSettings, type SettingsRead } from './settings.ts';
+import { commandOf, readSettings, withoutBom, type SettingsRead } from './settings.ts';
 import { readSnapshot, snapshotStamp, type SnapshotRead } from './snapshot.ts';
-import { activeSnapshotPath, InvalidCaptureState, readState, type CaptureState } from './state.ts';
+import {
+  activeSnapshotPath,
+  InvalidCaptureState,
+  readState,
+  writeState,
+  type CaptureState,
+} from './state.ts';
 
 export { CaptureError, CAPTURE_ERROR_CODES, type CaptureErrorCode };
 export type { CaptureHealth, CapturePaths, CapturePlan };
@@ -44,7 +50,10 @@ export interface ClaudeCaptureOptions {
   projectDirs?: () => readonly string[] | Promise<readonly string[]>;
 }
 
-type InstallPreview = Omit<CapturePlan, 'previousCommand' | 'previousStatusLine'> & {
+type InstallPreview = Omit<
+  CapturePlan,
+  'previousCommand' | 'previousStatusLine' | 'settingsHash'
+> & {
   projectOverrides: number;
 };
 export type CapturePreview = InstallPreview | RemovalPreview;
@@ -168,10 +177,7 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
 
   const parsedStatusLine = (text: string | null): unknown => {
     if (text === null) return undefined;
-    const value = JSON.parse(text.startsWith('\ufeff') ? text.slice(1) : text) as Record<
-      string,
-      unknown
-    >;
+    const value = JSON.parse(withoutBom(text)) as Record<string, unknown>;
     return value['statusLine'];
   };
 
@@ -184,10 +190,18 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     for (const read of readRemovalPaths(removing)) {
       if (!referencesHook(read, removing)) continue;
       await writeSettings(read.realPath, (text) => {
-        const line = parsedStatusLine(text);
-        // Only HQ's own wrapper is replaced: anything else the owner saved meanwhile stays.
-        if (!referencesHook({ ...read, value: { statusLine: line } }, removing)) return null;
-        return setTopLevelMember(text, 'statusLine', removing.previousStatusLine ?? undefined);
+        // Only HQ's own wrapper, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
+        // HQ's script) is left as it is, and removal then asks the owner to edit it.
+        if (
+          commandOf({ ...read, value: { statusLine: parsedStatusLine(text) } }) !== removing.wrapper
+        )
+          return null;
+        return setTopLevelMember(
+          text,
+          'statusLine',
+          removing.previousStatusLine ?? undefined,
+          removing.v === 2 ? (removing.previousStatusLineSource ?? undefined) : undefined,
+        );
       });
     }
     verifyRemove(ctx, stateForChange());
@@ -198,24 +212,34 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     paths,
     async turnOn(digest) {
       const existing = stateForChange();
-      if (existing?.v === 2 && existing.phase === 'awaiting_removal') await turnOff();
       const paused = existing?.v === 2 && existing.phase === 'awaiting_removal';
-      const before = installPlan(ctx, stateForChange());
-      // A paused capture was previewed as already removed; after that removal the plan is the same change, freshly read.
-      if (before.previewDigest !== digest && !paused) {
-        throw conflict(before.settingsPath);
-      }
+      // The digest is checked against what the preview showed before anything changes, including removing a paused capture (which
+      // the preview showed as already removed).
+      const previewed = installPlan(ctx, paused ? null : existing);
+      if (previewed.previewDigest !== digest) throw conflict(previewed.settingsPath);
+      if (paused) await turnOff();
+      // After that removal, HQ's own edit is the only change since the preview: the plan is the same change, freshly read.
+      const before = paused ? installPlan(ctx, stateForChange()) : previewed;
       prepareInstall(ctx, stateForChange(), before.previewDigest);
       const prepared = stateForChange();
       if (prepared?.v !== 2 || prepared.expectedStatusLine === null) throw conflict(settingsPath);
       const expected = prepared.expectedStatusLine;
+      // The owner's line as written, kept so turning off restores the same text (a repair keeps the one recorded at first install).
+      let source: string | null =
+        existing?.v === 2 &&
+        isDeepStrictEqual(existing.previousStatusLine, before.previousStatusLine)
+          ? (existing.previousStatusLineSource ?? null)
+          : null;
       await writeSettings(prepared.settingsRealPath ?? prepared.settingsPath, (text) => {
+        // The file must still be the one the preview was made from, byte for byte.
+        if (settingsHashOf(text) !== before.settingsHash) throw conflict(prepared.settingsPath);
         const line = parsedStatusLine(text) ?? null;
         if (isDeepStrictEqual(line, expected)) return null;
-        // The file must still hold what the preview showed: the owner's status line (or none).
-        if (!isDeepStrictEqual(line, before.current)) throw conflict(prepared.settingsPath);
+        if (line !== null && isDeepStrictEqual(line, before.previousStatusLine))
+          source = topLevelSource(text, 'statusLine') ?? null;
         return setTopLevelMember(text, 'statusLine', expected);
       });
+      if (source !== null) writeState(paths, { ...prepared, previousStatusLineSource: source });
       verifyInstall(ctx, stateForChange());
     },
     turnOff,

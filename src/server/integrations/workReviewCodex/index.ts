@@ -34,8 +34,6 @@ const MODEL_TIMEOUT_MS = 60_000;
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 export type WorkReviewCodexModel = typeof DEFAULT_MODEL | 'gpt-6-luna' | 'gpt-6.1-terra';
 const NATIVE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
-/** At most this many restricted model processes at once; Work Review's summary batches use the same limit. */
-export const MAX_MODEL_RUNS = 4;
 const MAX_PROMPT_BYTES = MAX_WORK_REVIEW_REQUEST_BYTES + 16 * 1024;
 
 const DISABLED_FEATURES = [
@@ -78,6 +76,11 @@ function commonFlags(logDirectory: string) {
     'web_search="disabled"',
     `log_dir=${JSON.stringify(logDirectory)}`,
   );
+}
+
+/** The arguments of the launch that builds the warm state template. */
+function seedArgs(logDirectory: string) {
+  return ['app-server', '--strict-config', ...commonFlags(logDirectory), ...firstPartyFlags()];
 }
 
 // These flags are checked against the pinned CLI. The named profile also denies calls
@@ -183,8 +186,7 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
   const run = options.runProcess ?? runCodexProcess;
   const configuredHome = env['CODEX_HOME'];
   const codexHome = configuredHome ?? join(home, '.codex');
-  /** Model runs going now. Each has its own scratch state, so a review's independent summary batches can run side by side. */
-  let modelRuns = 0;
+  let modelInProgress = false;
   let statusInProgress: Promise<CodexWorkReviewStatus> | undefined;
   let statusGeneration = 0;
   let displayCache:
@@ -246,7 +248,7 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         signal,
         timeoutMs: SEED_TIMEOUT_MS,
       },
-      ['app-server', '--strict-config', ...commonFlags(folders.logs), ...firstPartyFlags()],
+      seedArgs(folders.logs),
     );
     if (!seeded) throw new Error('Codex did not finish starting');
   }
@@ -318,7 +320,8 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
       const stamp = warmState ? await fileStamp(program) : undefined;
       if (warmState && stamp) {
         const key = createHash('sha256')
-          .update(JSON.stringify([program, stamp]))
+          // The log folder differs on every launch and never reaches the template, so it stays out of the key.
+          .update(JSON.stringify([program, stamp, home, NATIVE_PATH, seedArgs('')]))
           .digest('hex')
           .slice(0, 24);
         // A copy keeps the template unchanged. This operation's own data goes away with the scratch folder.
@@ -433,12 +436,12 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
     signal: AbortSignal,
   ): Promise<string> {
     cancelled(signal);
-    if (modelRuns >= MAX_MODEL_RUNS) throw new WorkReviewWorkerError('unavailable');
+    if (modelInProgress) throw new WorkReviewWorkerError('unavailable');
     const prompt = `${request.instructions}\n\nEvidence (JSON):\n${request.input}\n`;
     if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) {
       throw new WorkReviewWorkerError('invalid_input');
     }
-    modelRuns += 1;
+    modelInProgress = true;
     try {
       return await inScratch(signal, async (scratch) => {
         const { account, stamp } = await inspect(scratch, signal, 'inspect');
@@ -475,7 +478,7 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         return modelText(reply.stdout, reply.code);
       });
     } finally {
-      modelRuns -= 1;
+      modelInProgress = false;
     }
   }
 

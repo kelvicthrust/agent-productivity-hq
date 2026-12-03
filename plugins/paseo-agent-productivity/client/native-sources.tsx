@@ -698,9 +698,9 @@ export function NativeSources({
           <ReportText size={14}>
             Usage metrics and link metadata are kept for 12 months on this machine so history
             survives log cleanup. Prompts, responses, tool output and credentials aren’t stored.
-            GitHub and account-report reads are the only network requests. Checking Claude plan
-            limits contacts Anthropic using your existing Claude Code sign-in and saves the limit
-            percentages, reset times and check status.
+            GitHub and account-report reads are the only network requests. Claude plan limits come
+            from Paseo or from Claude Code’s own status line; HQ saves the limit percentages and
+            reset times.
           </ReportText>
         </View>
       </NativeCard>

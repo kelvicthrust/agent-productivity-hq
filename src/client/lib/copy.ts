@@ -291,7 +291,7 @@ export const SOURCES_COPY = {
   dataKept: {
     title: 'Data kept on this machine',
     scope: 'Stored on this computer only',
-    body: 'Usage metrics and link metadata are kept for 12 months on this machine so history survives log cleanup. HQ keeps raw prompts, responses, tool output and credentials out of dashboard history. Generating a Work Review with its separate ChatGPT connection sends selected session excerpts and pull request metadata to OpenAI for cloud processing. This happens when you confirm generation or opt in to automatic refresh. HQ saves the generated notes, reviews and evidence links on this machine and protects the Work Review credentials in macOS Keychain. Checking Claude plan limits contacts Anthropic using your existing Claude Code sign-in and saves the limit percentages, reset times and check status.',
+    body: 'Usage metrics and link metadata are kept for 12 months on this machine so history survives log cleanup. HQ keeps raw prompts, responses, tool output and credentials out of dashboard history. Generating a Work Review with its separate ChatGPT connection sends selected session excerpts and pull request metadata to OpenAI for cloud processing. This happens when you confirm generation or opt in to automatic refresh. HQ saves the generated notes, reviews and evidence links on this machine and protects the Work Review credentials in macOS Keychain. Claude plan limits come from Paseo or from Claude Code’s own status line; HQ saves the limit percentages and reset times.',
   },
   reset: {
     title: 'Reset Agent Productivity HQ',

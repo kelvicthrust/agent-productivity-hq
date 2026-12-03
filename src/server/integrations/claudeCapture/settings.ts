@@ -11,6 +11,8 @@ export interface SettingsRead {
   realPath: string;
   exists: boolean;
   value: Json;
+  /** The file's text as read (byte-order mark included), or null when it does not exist: what a preview is bound to. */
+  text: string | null;
 }
 
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -63,17 +65,21 @@ export function assertSeparateSettings(
   }
 }
 
+/** Claude Code accepts a settings file that starts with a UTF-8 byte-order mark; `JSON.parse` does not. */
+export const withoutBom = (text: string): string =>
+  text.startsWith('\ufeff') ? text.slice(1) : text;
+
 /** Read user settings as JSON. The only value carried into a capture record or preview is statusLine. */
 export function readSettings(path: string): SettingsRead {
   const realPath = settingsTarget(path);
   try {
     if (!statSync(realPath).isFile()) throw unreadable(path);
     const text = readFileSync(realPath, 'utf8');
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(withoutBom(text));
     if (!isRecord(value)) throw unreadable(path);
-    return { path, realPath, exists: true, value };
+    return { path, realPath, exists: true, value, text };
   } catch (error) {
-    if (missing(error)) return { path, realPath, exists: false, value: {} };
+    if (missing(error)) return { path, realPath, exists: false, value: {}, text: null };
     throw unreadable(path);
   }
 }

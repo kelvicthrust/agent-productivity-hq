@@ -370,10 +370,17 @@ export function spliceSettings(text: string, before: Json, plan: EntryPlan): str
 /**
  * `text` (a settings file, BOM included; null for a file that does not exist) with its top-level `key` set to `value`, or removed
  * when `value` is undefined. Only that member's text changes: an existing value is replaced where it stands, a new member goes after
- * the last one in the file's own layout. Null means "nothing to change". Throws `unsupported_layout` when the file repeats the key at
- * the top level or its text cannot be edited this way, and when the result would not read back as exactly the intended settings.
+ * the last one in the file's own layout. Null means "nothing to change". `valueText`, when given, is the exact text to write for the value
+ * (as `topLevelSource` read it earlier), so a value put back reads byte for byte as it did; it must parse to `value`. Throws
+ * `unsupported_layout` when the file repeats the key at the top level or its text cannot be edited this way, and when the result would
+ * not read back as exactly the intended settings.
  */
-export function setTopLevelMember(text: string | null, key: string, value: unknown): string | null {
+export function setTopLevelMember(
+  text: string | null,
+  key: string,
+  value: unknown,
+  valueText?: string,
+): string | null {
   if (text === null && value === undefined) return null;
   const source = text ?? '{}\n';
   const bom = source.startsWith('﻿') ? '﻿' : '';
@@ -396,13 +403,22 @@ export function setTopLevelMember(text: string | null, key: string, value: unkno
     next = removeChild(body, root, root.members.indexOf(existing!));
   } else if (existing !== undefined) {
     const indent = indentOfLine(body, existing.keyStart);
-    next = cut(body, existing.value.start, existing.value.end, print(value, style, indent));
+    next = cut(
+      body,
+      existing.value.start,
+      existing.value.end,
+      written(valueText, value) ?? print(value, style, indent),
+    );
   } else {
     const layout = childLayout(body, root, style);
     next = insertChild(
       body,
       root,
-      memberText(key, print(value, layout.style, layout.indent), style),
+      memberText(
+        key,
+        written(valueText, value) ?? print(value, layout.style, layout.indent),
+        style,
+      ),
       style,
     );
   }
@@ -411,4 +427,27 @@ export function setTopLevelMember(text: string | null, key: string, value: unkno
   else expected[key] = value;
   if (!isDeepStrictEqual(JSON.parse(next), expected)) return unsupported();
   return bom + next;
+}
+
+/** `valueText` when it is the text of `value`; else null (the value is printed in the file's style instead). */
+function written(valueText: string | undefined, value: unknown): string | null {
+  if (valueText === undefined) return null;
+  try {
+    return isDeepStrictEqual(JSON.parse(valueText), value) ? valueText : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The exact text of the top-level `key`'s value in `text` (a settings file, BOM included), or undefined when it is missing or repeated. */
+export function topLevelSource(text: string | null, key: string): string | undefined {
+  if (text === null) return undefined;
+  try {
+    const body = text.startsWith('\ufeff') ? text.slice(1) : text;
+    const matches = parseTree(body).members.filter((member) => member.key === key);
+    if (matches.length !== 1) return undefined;
+    return body.slice(matches[0]!.value.start, matches[0]!.value.end);
+  } catch {
+    return undefined;
+  }
 }

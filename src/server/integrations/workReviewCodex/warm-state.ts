@@ -119,6 +119,9 @@ export function createWarmState(options: WarmStateOptions): WarmState {
         return true;
       } catch {
         await rm(templatePath(key), { recursive: true, force: true }).catch(() => undefined);
+        // A partial copy must never reach Codex. Leave the empty folder the fresh path starts from.
+        await rm(destination, { recursive: true, force: true }).catch(() => undefined);
+        await mkdir(destination, { mode: 0o700 }).catch(() => undefined);
         return false;
       }
     },
