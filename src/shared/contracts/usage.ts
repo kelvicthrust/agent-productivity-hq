@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ActivityProvider,
   AntigravityActivity,
+  AntigravityLedger,
   DateString,
   Instant,
   Int,
@@ -89,7 +90,7 @@ export const UsageCategoriesResponse = z.object({
     })
     .optional(),
   paseoNote: z.string().nullable().optional(),
-  antigravity: AntigravityActivity.optional(),
+  antigravity: AntigravityLedger.optional(),
 });
 
 export const UsageGroupsResponse = z.object({
@@ -103,7 +104,9 @@ export const UsageGroupsResponse = z.object({
         note: z.string().nullable().optional(),
         roots: Int.optional(),
         sessions: Int.optional(),
-        tokens: z.object({ codex: Int.optional(), claude: Int.optional() }).optional(),
+        tokens: z
+          .object({ codex: Int.optional(), claude: Int.optional(), antigravity: Int.optional() })
+          .optional(),
       }),
     )
     .optional(),
@@ -145,5 +148,6 @@ export type ModelShare = z.infer<typeof ModelShare>;
 export const ModelsResponse = z.object({
   codex: ModelShare.optional(),
   claude: ModelShare.optional(),
-  antigravity: AntigravityActivity.optional(),
+  /** Recorded input + output per model label. `rows` is left out where the counters are not verified for the scope. */
+  antigravity: AntigravityActivity.extend({ rows: ModelShare.shape.rows }).optional(),
 });

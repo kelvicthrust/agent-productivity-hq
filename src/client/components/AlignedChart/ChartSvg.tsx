@@ -58,8 +58,8 @@ function BucketMarks({ shape, ids }: { shape: BucketShape; ids: PatternIds }) {
             <rect
               key={segment.provider}
               {...segment.rect}
-              data-provider="claude"
-              fill={url(ids.claude)}
+              data-provider={segment.provider}
+              fill={url(segment.provider === 'claude' ? ids.claude : ids.antigravity)}
             />
           ),
         )}

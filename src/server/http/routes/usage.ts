@@ -37,7 +37,7 @@ export function usageRoutes(deps: { db: Db; now: () => number; timezone: string 
   });
 
   app.get('/api/usage/groups', (c) =>
-    c.json(buildGroups(deps.db, resolveUsageScope(deps.db, c.req.query(), context()))),
+    c.json(buildGroups(deps.db, resolveUsageScope(deps.db, c.req.query(), context()), context())),
   );
 
   app.get('/api/usage/groups/:groupKey/roots', (c) => {

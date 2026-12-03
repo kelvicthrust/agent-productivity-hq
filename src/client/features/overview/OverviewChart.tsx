@@ -54,8 +54,6 @@ export function OverviewChart({ filters }: { filters: Filters }) {
         title={OVERVIEW_COPY.chart.title}
         scope={`PRs: ${deliveryScopeLabel(filters)} · Tokens: ${usageScopeLabel(filters)}`}
         unavailableText={series.data?.unavailableText ?? null}
-        activityOnlyProviderPresent={Boolean(series.data?.antigravity)}
-        providers={series.data?.scope.provider === 'antigravity' ? [] : undefined}
         state={series.isPending ? 'loading' : series.isError && !series.data ? 'error' : 'ready'}
         onRetry={() => void series.refetch()}
       />

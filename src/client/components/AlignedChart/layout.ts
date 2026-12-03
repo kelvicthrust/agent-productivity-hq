@@ -1,4 +1,4 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import type { Bucket } from '../../../shared/contracts/series';
 import { compact } from '../../lib/format';
 import { deliveryOf, isUncovered, providersIn, providerTokens, railOf } from './model';
@@ -92,7 +92,7 @@ export type DeliveryShape =
   { kind: 'bar'; rect: Rect; radius: number } | { kind: 'zero'; rect: Rect } | { kind: 'empty' };
 
 export interface UsageSegment {
-  provider: Provider;
+  provider: ActivityProvider;
   rect: Rect;
   /** The provider's own token count, for tests and tooltips. Never added to another provider's. */
   value: number;
@@ -144,7 +144,7 @@ export interface UpcomingNote {
 export interface ChartLayout {
   width: number;
   height: number;
-  providers: Provider[];
+  providers: ActivityProvider[];
   /** The plot spans `padLeft` to `width - padRight`. */
   padLeft: number;
   padRight: number;
@@ -167,7 +167,7 @@ export interface ChartLayout {
 
 export interface LayoutOptions {
   /** The providers to draw, in stacking order (the first is at the bottom). Default: the ones the buckets carry. */
-  providers?: readonly Provider[];
+  providers?: readonly ActivityProvider[];
   /** Said inside a long run of unavailable history ("History unavailable before Mar 14, 2026"). */
   unavailableText?: string;
   /** Said inside the delivery panel when no repo is tracked. Omitted, the panel says nothing. */

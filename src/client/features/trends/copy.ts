@@ -42,5 +42,6 @@ export const TRENDS_COPY = {
     scope: 'share within each provider; providers aren’t compared on one scale',
     loading: 'Loading tokens by model',
     none: 'No recorded sessions in scope.',
+    antigravityUnavailable: 'Token share by model unavailable',
   },
 } as const;

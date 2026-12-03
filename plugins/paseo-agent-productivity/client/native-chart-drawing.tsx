@@ -105,19 +105,30 @@ function PlotPanelTitle({ y, title, unit }: { y: number; title: string; unit: st
   );
 }
 
-const pattern = (colors: Palette, id: string, type: 'claude' | 'coverage') =>
-  type === 'claude'
-    ? `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${colors['series-claude']}"/><rect width="1.4" height="5" fill="${colors['hatch-light']}"/></pattern>`
-    : `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="${colors['surface-sunken']}"/><circle cx="2.5" cy="2.5" r="1.2" fill="${colors['coverage-hatch']}"/></pattern>`;
+const pattern = (colors: Palette, id: string, type: 'claude' | 'antigravity' | 'coverage') =>
+  type === 'antigravity'
+    ? `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="${colors.action}"/><rect x="3.6" width="1.4" height="5" fill="${colors['selection-surface']}"/></pattern>`
+    : type === 'claude'
+      ? `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${colors['series-claude']}"/><rect width="1.4" height="5" fill="${colors['hatch-light']}"/></pattern>`
+      : `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="${colors['surface-sunken']}"/><circle cx="2.5" cy="2.5" r="1.2" fill="${colors['coverage-hatch']}"/></pattern>`;
 
 type Swatch =
-  'delivery' | 'codex' | 'claude' | 'unavailable' | 'zero' | 'complete' | 'partial' | 'none';
+  | 'delivery'
+  | 'codex'
+  | 'claude'
+  | 'antigravity'
+  | 'unavailable'
+  | 'zero'
+  | 'complete'
+  | 'partial'
+  | 'none';
 
 export function ChartSwatch({ kind }: { kind: Swatch }) {
   const colors = usePalette();
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const unavailable = `${id}-coverage`;
   const claude = `${id}-claude`;
+  const antigravity = `${id}-antigravity`;
   const width = 14;
   const height = 10;
   const hatch = `url(#${unavailable})`;
@@ -128,6 +139,7 @@ export function ChartSwatch({ kind }: { kind: Swatch }) {
     delivery: box(full, colors['series-delivery'], ' rx="1"'),
     codex: box(full, colors['series-codex'], ' rx="1"'),
     claude: `<defs>${pattern(colors, claude, 'claude')}</defs>${box(full, stripe, ' rx="1"')}`,
+    antigravity: `<defs>${pattern(colors, antigravity, 'antigravity')}</defs>${box(full, `url(#${antigravity})`, ' rx="1"')}`,
     unavailable: `<defs>${pattern(colors, unavailable, 'coverage')}</defs>${box(full, hatch)}`,
     zero: box({ ...full, y: 8, height: 1.5 }, colors['text-muted']),
     complete: box(rail, colors['border-strong']),
@@ -145,7 +157,13 @@ export function ChartSwatch({ kind }: { kind: Swatch }) {
   );
 }
 
-export function ClaudeModelFill({ width }: { width: number }) {
+export function ClaudeModelFill({
+  width,
+  kind = 'claude',
+}: {
+  width: number;
+  kind?: 'claude' | 'antigravity';
+}) {
   const colors = usePalette();
   const id = `model-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   return (
@@ -153,7 +171,7 @@ export function ClaudeModelFill({ width }: { width: number }) {
       width={width}
       height={10}
       layers={[
-        `<defs>${pattern(colors, id, 'claude')}</defs>${box({ x: 0, y: 0, width, height: 10 }, `url(#${id})`, ' rx="5"')}`,
+        `<defs>${pattern(colors, id, kind)}</defs>${box({ x: 0, y: 0, width, height: 10 }, `url(#${id})`, ' rx="5"')}`,
       ]}
     />
   );
@@ -168,6 +186,7 @@ function marks(
   { delivery, usage, rail }: BucketShape,
   hatch: string,
   claude: string,
+  antigravity: string,
 ): string {
   const zero = colors['text-muted'];
   let markup = '';
@@ -182,7 +201,14 @@ function marks(
   if (usage.kind === 'stack') {
     markup += usage.segments
       .map((segment) =>
-        box(segment.rect, segment.provider === 'claude' ? claude : colors['series-codex']),
+        box(
+          segment.rect,
+          segment.provider === 'claude'
+            ? claude
+            : segment.provider === 'antigravity'
+              ? antigravity
+              : colors['series-codex'],
+        ),
       )
       .join('');
   }
@@ -213,12 +239,15 @@ function chartLayers(colors: Palette, layout: ChartLayout, id: string) {
   for (let i = 0; i < layout.buckets.length; i += batchSize) {
     const hatch = `${id}-coverage-${i}`;
     const claude = `${id}-claude-${i}`;
-    const patterns = `<defs>${pattern(colors, hatch, 'coverage')}${pattern(colors, claude, 'claude')}</defs>`;
+    const antigravity = `${id}-antigravity-${i}`;
+    const patterns = `<defs>${pattern(colors, hatch, 'coverage')}${pattern(colors, claude, 'claude')}${pattern(colors, antigravity, 'antigravity')}</defs>`;
     layers.push(
       patterns +
         layout.buckets
           .slice(i, i + batchSize)
-          .map((shape) => marks(colors, shape, `url(#${hatch})`, `url(#${claude})`))
+          .map((shape) =>
+            marks(colors, shape, `url(#${hatch})`, `url(#${claude})`, `url(#${antigravity})`),
+          )
           .join(''),
     );
   }

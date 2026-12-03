@@ -1,10 +1,11 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import type { Bucket, Provider } from '../shared/report-contracts.ts';
+import type { ActivityProvider, Bucket } from '../shared/report-contracts.ts';
 import { layoutAlignedChart } from '../shared/reporting-chart-layout.ts';
 import {
   deliveryOf,
   noTrackedRepos as chartHasNoRepos,
+  providersIn,
   providerTokens,
   providerUsage,
   railOf,
@@ -17,7 +18,6 @@ import {
   int,
   noTrackedRepos,
   providerNames,
-  providersInScope,
   ReportCard,
   ReportSegments,
   usageScope,
@@ -38,6 +38,15 @@ const chartModes = [
 
 const keyboardHelp =
   'Use the left and right arrow keys to move between periods; press Enter to see its records.';
+
+/** What the legend lists before the first answer arrives. */
+function fallbackProviders(provider: string): ActivityProvider[] {
+  return provider === 'all'
+    ? ['codex', 'claude']
+    : provider === 'codex' || provider === 'claude' || provider === 'antigravity'
+      ? [provider]
+      : [];
+}
 
 export function NativeSeriesChart({
   title,
@@ -62,7 +71,11 @@ export function NativeSeriesChart({
   const [mode, setMode] = useState<'chart' | 'table'>('chart');
   const data = query.data;
   const scope = data?.scope ?? filters;
-  const seriesProviders = useMemo(() => providersInScope(scope.provider), [scope.provider]);
+  // The providers the buckets carry: Antigravity appears with its own series wherever the API reports it.
+  const seriesProviders = useMemo(
+    () => (data ? providersIn(data.buckets) : fallbackProviders(scope.provider)),
+    [data, scope.provider],
+  );
   const selectedIndex =
     data && selected
       ? data.buckets.findIndex(
@@ -75,8 +88,8 @@ export function NativeSeriesChart({
       title={title}
       scope={`PRs: ${deliveryScope(scope)} · Tokens: ${usageScope(scope)}`}
       note={
-        data?.antigravity
-          ? 'Antigravity token totals unavailable. Open a period to see retained sessions.'
+        seriesProviders.includes('antigravity')
+          ? 'Antigravity tokens are recorded input plus output from retained CLI records. Cache reads are not included.'
           : undefined
       }
     >
@@ -157,7 +170,7 @@ export function NativeSeriesChart({
 
 type SeriesSurface = {
   buckets: Bucket[];
-  providers: readonly Provider[];
+  providers: readonly ActivityProvider[];
   selected: number;
   disabled: boolean;
   onSelect(bucket: Bucket): void;
@@ -349,7 +362,7 @@ function LegendMark({ label, children }: { label: string; children: React.ReactN
   );
 }
 
-function SeriesLegend({ providers }: { providers: readonly Provider[] }) {
+function SeriesLegend({ providers }: { providers: readonly ActivityProvider[] }) {
   return (
     <View
       style={{
@@ -384,7 +397,7 @@ function SeriesLegend({ providers }: { providers: readonly Provider[] }) {
   );
 }
 
-function readoutAnnouncement(bucket: Bucket, providers: readonly Provider[]): string {
+function readoutAnnouncement(bucket: Bucket, providers: readonly ActivityProvider[]): string {
   if (bucket.delivery === 'future') return `${bucket.label}. Upcoming, no data yet.`;
   return [
     bucket.label,
@@ -416,7 +429,7 @@ function deliveryValue(bucket: Bucket, mode: 'readout' | 'table'): string {
   }
 }
 
-function tokenValue(bucket: Bucket, provider: Provider, mode: 'readout' | 'table'): string {
+function tokenValue(bucket: Bucket, provider: ActivityProvider, mode: 'readout' | 'table'): string {
   const coverage = providerUsage(bucket, provider);
   const value = providerTokens(bucket, provider);
   if (mode === 'table') {

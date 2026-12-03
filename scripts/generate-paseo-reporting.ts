@@ -24,7 +24,7 @@ const output = {
   ).toString('base64')}';\n`,
   'reporting-filters.ts': filters,
   'reporting-chart-layout.ts': [
-    "import type { Bucket, Provider } from './report-contracts.ts';",
+    "import type { ActivityProvider, Bucket } from './report-contracts.ts';",
     "import { compactCount as compact } from './reporting-chart-utils.ts';",
     'import {',
     '  deliveryOf,',
@@ -37,7 +37,12 @@ const output = {
     section(`${chart}/layout.ts`, "// The aligned chart's geometry"),
   ].join('\n'),
   'reporting-chart-model.ts': [
-    "import type { Bucket, DeliveryCoverage, Provider, UsageCoverage } from './report-contracts.ts';",
+    'import type {',
+    '  ActivityProvider,',
+    '  Bucket,',
+    '  DeliveryCoverage,',
+    '  UsageCoverage,',
+    "} from './report-contracts.ts';",
     "import { railCoverage } from './reporting-chart-utils.ts';",
     '',
     section(`${chart}/model.ts`, '// What a series bucket means'),

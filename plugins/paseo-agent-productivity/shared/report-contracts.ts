@@ -14,6 +14,13 @@ export type AntigravityActivity = {
   coveredFrom: string | null;
   sessions: number;
 };
+export type AntigravityLedger = AntigravityActivity & {
+  input?: number | undefined;
+  output?: number | undefined;
+  cacheRead?: number | undefined;
+  /** input + output. */
+  total?: number | undefined;
+};
 export type DeliveryCoverage = 'ok' | 'syncing' | 'none' | 'future';
 export type RefreshSource =
   'codex' | 'claude' | 'antigravity' | 'paseo' | 'github' | 'chatgpt_account';
@@ -337,7 +344,7 @@ export interface OverviewResponse {
           suggestedOnly?: number | undefined;
         }
       | undefined;
-    localTokens?: Partial<Record<Provider, ProviderKpi | undefined>> | undefined;
+    localTokens?: Partial<Record<ActivityProvider, ProviderKpi | undefined>> | undefined;
     rootSessions?:
       | {
           value?: number | null | undefined;
@@ -368,7 +375,7 @@ export interface OverviewResponse {
     accessState?: string | undefined;
     mergedPrs?: number | null | undefined;
     linkedPrs?: number | null | undefined;
-    tokens?: Partial<Record<Provider, number | null | undefined>> | undefined;
+    tokens?: Partial<Record<ActivityProvider, number | null | undefined>> | undefined;
     rootSessions?: number | undefined;
   }[];
   recentPrs: PullRequest[];
@@ -384,8 +391,8 @@ export interface Bucket {
   partOfRange?: boolean | undefined;
   prs: number | null;
   delivery: DeliveryCoverage;
-  tokens: Partial<Record<Provider, number | null | undefined>>;
-  usage: Partial<Record<Provider | 'rail', UsageCoverage | undefined>>;
+  tokens: Partial<Record<ActivityProvider, number | null | undefined>>;
+  usage: Partial<Record<ActivityProvider | 'rail', UsageCoverage | undefined>>;
 }
 
 export interface SeriesResponse {
@@ -432,7 +439,7 @@ export interface UsageCategoriesResponse {
       }
     | undefined;
   paseoNote?: string | null | undefined;
-  antigravity?: AntigravityActivity | undefined;
+  antigravity?: AntigravityLedger | undefined;
 }
 
 export interface UsageGroup {
@@ -441,7 +448,7 @@ export interface UsageGroup {
   note?: string | null | undefined;
   roots?: number | undefined;
   sessions?: number | undefined;
-  tokens?: Partial<Record<Provider, number | undefined>> | undefined;
+  tokens?: Partial<Record<ActivityProvider, number | undefined>> | undefined;
 }
 
 export interface UsageGroupsResponse {
@@ -472,7 +479,8 @@ export interface ModelShare {
 }
 
 export type ModelsResponse = Partial<Record<Provider, ModelShare | undefined>> & {
-  antigravity?: AntigravityActivity | undefined;
+  /** Recorded input + output per model. `rows` is left out where the counters are not verified for the scope. */
+  antigravity?: (AntigravityActivity & Pick<ModelShare, 'rows'>) | undefined;
 };
 
 export interface RefreshRun {

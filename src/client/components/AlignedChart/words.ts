@@ -1,4 +1,4 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import type { Bucket } from '../../../shared/contracts/series';
 import { PROVIDER_NAMES } from '../../lib/copy';
 import { compact, int } from '../../lib/format';
@@ -22,7 +22,7 @@ export interface Readout {
   facts: ReadoutFact[];
 }
 
-export function readoutOf(bucket: Bucket, providers: readonly Provider[]): Readout {
+export function readoutOf(bucket: Bucket, providers: readonly ActivityProvider[]): Readout {
   if (isUpcoming(bucket)) return { title: bucket.label, upcoming: true, facts: [] };
   const words = CHART_COPY.readout;
   const delivery = deliveryOf(bucket);
@@ -72,12 +72,12 @@ export function readoutText(readout: Readout): string {
 
 export interface TableRowWords {
   prs: string;
-  tokens: Record<Provider, string>;
+  tokens: Record<ActivityProvider, string>;
   coverage: string;
 }
 
 /** One table row's cells. A number is written; "—", "n/a", "Unavailable" and "No records" are never a zero. */
-export function tableRowOf(bucket: Bucket, providers: readonly Provider[]): TableRowWords {
+export function tableRowOf(bucket: Bucket, providers: readonly ActivityProvider[]): TableRowWords {
   const words = CHART_COPY.table;
   const delivery = deliveryOf(bucket);
   let prs: string;
@@ -98,7 +98,10 @@ export function tableRowOf(bucket: Bucket, providers: readonly Provider[]): Tabl
       prs = words.notAvailable;
   }
 
-  const tokens = { codex: '', claude: '' } satisfies Record<Provider, string>;
+  const tokens = { codex: '', claude: '', antigravity: '' } satisfies Record<
+    ActivityProvider,
+    string
+  >;
   for (const provider of providers) {
     const coverage = providerUsage(bucket, provider);
     const count = providerTokens(bucket, provider);

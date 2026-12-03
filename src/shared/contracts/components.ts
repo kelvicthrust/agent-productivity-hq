@@ -1,6 +1,7 @@
 import { AccountReport } from './accounts.ts';
 import {
   AntigravityActivity,
+  AntigravityLedger,
   DeliveryCoverage,
   LinkClass,
   Provider,
@@ -62,6 +63,7 @@ export const COMPONENTS = {
   SourceStatus,
   AntigravityDiscovery,
   AntigravityActivity,
+  AntigravityLedger,
   AntigravityTranscriptLocation,
   AccountStatus,
   AccountReport,

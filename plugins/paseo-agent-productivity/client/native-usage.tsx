@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import type {
   ActivityProvider,
-  Provider,
   Session,
   UsageCategoriesResponse,
   UsageFilters,
@@ -18,7 +17,7 @@ import {
   measured,
   periodNotHappened,
   providerNames,
-  providersInScope,
+  tokenProvidersIn,
   usageScope,
   useReportStyles,
 } from './native-report-details.tsx';
@@ -98,21 +97,29 @@ function Ledger({
   const codex = categories.codex;
   const claude = categories.claude;
   const data = categories[provider];
-  const activity = provider === 'antigravity';
-  const rows =
-    provider === 'codex'
+  const antigravity = categories.antigravity;
+  // Antigravity's counters are verified per scope: without a total there is no figure to show, only the retained activity.
+  const noTotal = provider === 'antigravity' && antigravity?.total === undefined;
+  const rows: { label: string; value: number | undefined; subset?: string; note?: string }[] =
+    provider === 'antigravity'
       ? [
-          { label: 'Input', value: codex?.input },
-          { label: 'Cached input', value: codex?.cachedInput, subset: 'included in input' },
-          { label: 'Output', value: codex?.output },
-          { label: 'Reasoning', value: codex?.reasoning, subset: 'included in output' },
+          { label: 'Input', value: antigravity?.input },
+          { label: 'Output', value: antigravity?.output },
+          { label: 'Cache reads', value: antigravity?.cacheRead, note: 'not in the total' },
         ]
-      : [
-          { label: 'Input (uncached)', value: claude?.inputUncached },
-          { label: 'Cache write', value: claude?.cacheWrite },
-          { label: 'Cache read', value: claude?.cacheRead },
-          { label: 'Output', value: claude?.output },
-        ];
+      : provider === 'codex'
+        ? [
+            { label: 'Input', value: codex?.input },
+            { label: 'Cached input', value: codex?.cachedInput, subset: 'included in input' },
+            { label: 'Output', value: codex?.output },
+            { label: 'Reasoning', value: codex?.reasoning, subset: 'included in output' },
+          ]
+        : [
+            { label: 'Input (uncached)', value: claude?.inputUncached },
+            { label: 'Cache write', value: claude?.cacheWrite },
+            { label: 'Cache read', value: claude?.cacheRead },
+            { label: 'Output', value: claude?.output },
+          ];
   const coverage = data?.coverage;
   return (
     <View style={[reportCardStyle, { flex: 1, minWidth: 0 }]}>
@@ -133,7 +140,7 @@ function Ledger({
           </View>
           {measured(coverage) &&
             data?.sessions !== undefined &&
-            (!activity || data.sessions > 0) && (
+            (provider !== 'antigravity' || data.sessions > 0) && (
               <ReportText muted size={12}>
                 {count(data.sessions, 'session')}
               </ReportText>
@@ -143,7 +150,7 @@ function Ledger({
           {scope}
         </ReportText>
       </View>
-      {measured(coverage) && activity ? (
+      {measured(coverage) && noTotal ? (
         <View>
           <ReportText muted>Token totals unavailable</ReportText>
           <ReportText size={12} muted>
@@ -155,7 +162,7 @@ function Ledger({
       ) : measured(coverage) ? (
         <>
           <View>
-            {rows.map(({ label, value, subset }, index) => (
+            {rows.map(({ label, value, subset, note }, index) => (
               <View
                 key={label}
                 style={{
@@ -186,13 +193,17 @@ function Ledger({
                 )}
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <ReportText muted={Boolean(subset)}>{label}</ReportText>
-                  {subset && (
+                  {(subset ?? note) && (
                     <ReportText size={12} muted>
-                      {subset}
+                      {subset ?? note}
                     </ReportText>
                   )}
                 </View>
-                <ReportText muted={Boolean(subset)}>{int(value ?? 0)}</ReportText>
+                <ReportText muted={Boolean(subset)}>
+                  {provider === 'antigravity' && value === undefined
+                    ? 'Unavailable'
+                    : int(value ?? 0)}
+                </ReportText>
               </View>
             ))}
             <View
@@ -207,18 +218,29 @@ function Ledger({
             >
               <ReportText strong>Provider total</ReportText>
               <ReportText strong>
-                {int(provider === 'codex' ? (codex?.total ?? 0) : (claude?.total ?? 0))}
+                {int(
+                  provider === 'codex'
+                    ? (codex?.total ?? 0)
+                    : provider === 'antigravity'
+                      ? (antigravity?.total ?? 0)
+                      : (claude?.total ?? 0),
+                )}
               </ReportText>
             </View>
           </View>
           <ReportText size={12} muted>
             {provider === 'codex'
               ? 'Total = input + output. Cached input and reasoning are subsets and aren’t added again.'
-              : 'Total = uncached input + cache write + cache read + output (separate categories, none counted twice).'}
+              : provider === 'antigravity'
+                ? 'Total = input + output. Cache reads are separate and aren’t in the total. Thinking tokens and cache writes aren’t recorded.'
+                : 'Total = uncached input + cache write + cache read + output (separate categories, none counted twice).'}
             {coverage === 'partial' &&
               data?.coveredFrom &&
               ` Covers ${formatDay(data.coveredFrom)} onward only.`}
-            {coverage === 'stale' && ' Cached; recent days missing.'}
+            {coverage === 'stale' &&
+              (provider === 'antigravity'
+                ? ' Activity from the last verified read.'
+                : ' Cached; recent days missing.')}
           </ReportText>
         </>
       ) : (
@@ -534,7 +556,7 @@ function Group({
 }: {
   group: UsageGroup;
   groupKey: string;
-  providers: Provider[];
+  providers: ActivityProvider[];
   data?: UsageCategoriesResponse;
   parameters: UsageFilters;
   columns: TreeColumns;
@@ -571,7 +593,7 @@ function Group({
         const tokens = compactNumber(
           data && !measured(data[provider]?.coverage)
             ? null
-            : (group.tokens?.[provider] ?? (data ? 0 : null)),
+            : (group.tokens?.[provider] ?? (data && provider !== 'antigravity' ? 0 : null)),
         );
         return (
           <View key={provider} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -656,8 +678,8 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
     data.claude?.coverage === 'none' &&
     (!data.antigravity || data.antigravity.coverage === 'none');
   const groups = useDashboardQuery('usageGroups', parameters, { enabled: !noRecords });
-  const providers = providersInScope(provider);
-  const ledgerProviders = data?.antigravity ? [...providers, 'antigravity' as const] : providers;
+  const tokenProviders = tokenProvidersIn(provider, data?.antigravity !== undefined);
+  const ledgerProviders = tokenProviders;
   const splitLedgers = viewportWidth >= 1024 && width > 16 && ledgerProviders.length > 1;
   const history = ledgerProviders.flatMap((id) => {
     const from = data?.[id]?.coveredFrom;
@@ -670,7 +692,7 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
         group={group}
         groupKey={group.key}
         data={data}
-        providers={providers}
+        providers={tokenProviders}
         parameters={parameters}
         columns={columns}
         expanded={expandedGroups.has(group.key)}

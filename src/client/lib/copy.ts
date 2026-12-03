@@ -136,6 +136,14 @@ export const LEDGER_COPY = {
     output: 'Output',
     rule: 'Total = uncached input + cache write + cache read + output (separate categories, none counted twice).',
   },
+  antigravity: {
+    input: 'Input',
+    output: 'Output',
+    cacheRead: 'Cache reads',
+    cacheReadNote: 'not in the total',
+    unavailable: 'Unavailable',
+    rule: 'Total = input + output. Cache reads are separate and aren’t in the total. Thinking tokens and cache writes aren’t recorded.',
+  },
 } as const;
 
 // ---- coverage strip ----

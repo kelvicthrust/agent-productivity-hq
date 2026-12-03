@@ -365,22 +365,38 @@ components:
         delivery: { $ref: "#/components/schemas/DeliveryCoverage" }
         tokens:
           type: object
-          properties: { codex: { $ref: "#/components/schemas/TokenCount" }, claude: { $ref: "#/components/schemas/TokenCount" } }
+          properties: { codex: { $ref: "#/components/schemas/TokenCount" }, claude: { $ref: "#/components/schemas/TokenCount" }, antigravity: { $ref: "#/components/schemas/TokenCount" } }
         usage:
           type: object
           description: per-provider coverage plus the combined rail value
           properties:
             codex: { $ref: "#/components/schemas/UsageCoverage" }
             claude: { $ref: "#/components/schemas/UsageCoverage" }
+            antigravity: { $ref: "#/components/schemas/UsageCoverage" }
             rail: { $ref: "#/components/schemas/UsageCoverage" }
     AntigravityActivity:
-      description: Retained CLI activity. Numeric token coverage is unavailable.
+      description: Retained CLI activity and its coverage. Never better than partial, because the CLI keeps only the records it still holds.
       type: object
       required: [coverage, coveredFrom, sessions]
       properties:
         coverage: { $ref: "#/components/schemas/UsageCoverage" }
         coveredFrom: { type: [string, "null"], format: date }
         sessions: { type: integer }
+    AntigravityLedger:
+      description: >
+        Antigravity's recorded token categories for the scope. The recorded total is input + output. Cache reads are a separate
+        category that no total includes. Thinking and cache writes are not recorded and have no field. The counters are left out
+        where they are not verified for the scope, never zero.
+      type: object
+      required: [coverage, coveredFrom, sessions]
+      properties:
+        coverage: { $ref: "#/components/schemas/UsageCoverage" }
+        coveredFrom: { type: [string, "null"], format: date }
+        sessions: { type: integer }
+        input: { type: integer }
+        output: { type: integer }
+        cacheRead: { type: integer, description: separate from input and output and left out of the total }
+        total: { type: integer, description: input + output }
     AntigravityDiscovery:
       description: Passive discovery of the executable on PATH and readable files in the three default transcript locations.
       type: object
@@ -888,12 +904,12 @@ paths:
                     properties:
                       mergedPrs: { type: object, properties: { value: { type: [integer, "null"] }, delivery: { $ref: "#/components/schemas/DeliveryCoverage" }, previous: { type: object, properties: { label: { type: string }, value: { type: [integer, "null"] }, outsideLookback: { type: boolean } } } } }
                       linkedPrs: { type: object, properties: { value: { type: [integer, "null"] }, of: { type: [integer, "null"] }, suggestedOnly: { type: integer } } }
-                      localTokens: { type: object, additionalProperties: false, properties: { codex: { $ref: "#/components/schemas/ProviderKpi" }, claude: { $ref: "#/components/schemas/ProviderKpi" } } }
+                      localTokens: { type: object, additionalProperties: false, properties: { codex: { $ref: "#/components/schemas/ProviderKpi" }, claude: { $ref: "#/components/schemas/ProviderKpi" }, antigravity: { $ref: "#/components/schemas/ProviderKpi" } } }
                       rootSessions: { type: object, properties: { value: { type: [integer, "null"] }, unknownRelationship: { type: integer }, crew: { type: array, items: { $ref: "#/components/schemas/Provider" }, maxItems: 10 } } }
                       childAgents: { type: object, properties: { value: { type: [integer, "null"] }, paseo: { type: integer }, native: { type: integer }, crew: { type: array, items: { $ref: "#/components/schemas/Provider" }, maxItems: 10 } } }
                   coverage: { type: object, properties: { sources: { type: array, items: { $ref: "#/components/schemas/SourceStatus" } }, github: { type: object, properties: { tracked: { type: integer }, inaccessible: { type: integer } } }, accounts: { type: array, items: { $ref: "#/components/schemas/AccountStatus" } }, lastRefreshAt: { type: [string, "null"], format: date-time }, refreshFailed: { type: boolean } } }
                   accounts: { type: array, items: { $ref: "#/components/schemas/AccountReport" } }
-                  repoRows: { type: array, items: { type: object, properties: { group: { type: string, enum: [tracked, untracked, unknown] }, repo: { type: [string, "null"] }, accessState: { type: string }, mergedPrs: { type: [integer, "null"] }, linkedPrs: { type: [integer, "null"] }, tokens: { type: object, properties: { codex: { $ref: "#/components/schemas/TokenCount" }, claude: { $ref: "#/components/schemas/TokenCount" } } }, rootSessions: { type: integer } } } }
+                  repoRows: { type: array, items: { type: object, properties: { group: { type: string, enum: [tracked, untracked, unknown] }, repo: { type: [string, "null"] }, accessState: { type: string }, mergedPrs: { type: [integer, "null"] }, linkedPrs: { type: [integer, "null"] }, tokens: { type: object, properties: { codex: { $ref: "#/components/schemas/TokenCount" }, claude: { $ref: "#/components/schemas/TokenCount" }, antigravity: { $ref: "#/components/schemas/TokenCount" } } }, rootSessions: { type: integer } } } }
                   recentPrs: { type: array, maxItems: 6, items: { $ref: "#/components/schemas/PullRequest" } }
                   periodMergedCount: { type: integer }
                   trueZero: { type: boolean, description: every in-scope source covered the whole elapsed range and there were no events or merges (quiet panel) }
@@ -967,13 +983,13 @@ paths:
                   scope: { $ref: "#/components/schemas/Scope" }
                   codex: { type: object, properties: { coverage: { $ref: "#/components/schemas/UsageCoverage" }, coveredFrom: { type: [string, "null"], format: date }, sessions: { type: integer }, input: { type: integer }, cachedInput: { type: integer, description: subset of input }, output: { type: integer }, reasoning: { type: integer, description: subset of output }, total: { type: integer, description: input + output } } }
                   claude: { type: object, properties: { coverage: { $ref: "#/components/schemas/UsageCoverage" }, coveredFrom: { type: [string, "null"], format: date }, sessions: { type: integer }, inputUncached: { type: integer }, cacheWrite: { type: integer }, cacheRead: { type: integer }, output: { type: integer }, total: { type: integer, description: sum of the four } } }
-                  antigravity: { $ref: "#/components/schemas/AntigravityActivity" }
+                  antigravity: { $ref: "#/components/schemas/AntigravityLedger" }
                   paseoNote: { type: [string, "null"], description: partial/unmapped Paseo note shown above the tree }
   /api/usage/groups:
     get:
       parameters: [ { $ref: "#/components/parameters/start" }, { $ref: "#/components/parameters/end" }, { $ref: "#/components/parameters/repos" }, { $ref: "#/components/parameters/provider" } ]
       responses:
-        "200": { description: Group summaries, content: { application/json: { schema: { type: object, properties: { scope: { $ref: "#/components/schemas/Scope" }, groups: { type: array, items: { type: object, properties: { key: { type: string, description: "repo id, '__untracked' or '__unknown'" }, label: { type: string }, note: { type: [string, "null"] }, roots: { type: integer }, sessions: { type: integer }, tokens: { type: object, properties: { codex: { type: integer }, claude: { type: integer } } } } } } } } } } }
+        "200": { description: Group summaries, content: { application/json: { schema: { type: object, properties: { scope: { $ref: "#/components/schemas/Scope" }, groups: { type: array, items: { type: object, properties: { key: { type: string, description: "repo id, '__untracked' or '__unknown'" }, label: { type: string }, note: { type: [string, "null"] }, roots: { type: integer }, sessions: { type: integer }, tokens: { type: object, properties: { codex: { type: integer }, claude: { type: integer }, antigravity: { type: integer } } } } } } } } } } }
   /api/usage/groups/{groupKey}/roots:
     get:
       parameters: [ { name: groupKey, in: path, required: true, schema: { type: string } }, { $ref: "#/components/parameters/start" }, { $ref: "#/components/parameters/end" }, { $ref: "#/components/parameters/repos" }, { $ref: "#/components/parameters/provider" }, { name: cursor, in: query, schema: { type: string } }, { name: limit, in: query, schema: { type: integer, default: 15, maximum: 100 } } ]
@@ -983,7 +999,7 @@ paths:
     get:
       parameters: [ { $ref: "#/components/parameters/start" }, { $ref: "#/components/parameters/end" }, { $ref: "#/components/parameters/repos" }, { $ref: "#/components/parameters/provider" } ]
       responses:
-        "200": { description: Share within each provider (never across), content: { application/json: { schema: { type: object, properties: { codex: { $ref: "#/components/schemas/ModelShare" }, claude: { $ref: "#/components/schemas/ModelShare" }, antigravity: { $ref: "#/components/schemas/AntigravityActivity" } } } } } }
+        "200": { description: Share within each provider (never across), content: { application/json: { schema: { type: object, properties: { codex: { $ref: "#/components/schemas/ModelShare" }, claude: { $ref: "#/components/schemas/ModelShare" }, antigravity: { allOf: [ { $ref: "#/components/schemas/AntigravityActivity" }, { type: object, properties: { rows: { type: array, items: { type: object, properties: { model: { type: string }, tokens: { type: integer }, sessions: { type: integer }, sharePercent: { type: integer } } } } } } ] } } } } } }
         "400": { $ref: "#/components/responses/Error" }
   /api/sources:
     get:

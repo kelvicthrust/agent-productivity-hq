@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useLocation } from 'react-router';
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import { formatDayLong, formatRange } from '../../../shared/domain/periods';
-import { activityProvidersInScope, providersInScope } from '../../../shared/domain/scope';
+import { activityProvidersInScope, tokenProvidersIn } from '../../../shared/domain/scope';
 import { PageHeader } from '../../components/PageHeader';
 import { PaseoQuotaCard } from '../../components/PaseoQuotaCard';
 import { RefreshBanner } from '../../components/RefreshBanner';
@@ -37,7 +37,7 @@ import { WorkReviewPreview } from './work-review/Preview';
 // never filtered by repo.
 
 const COPY = OVERVIEW_COPY;
-const PROVIDERS: readonly Provider[] = ['codex', 'claude'];
+const PROVIDERS: readonly ActivityProvider[] = ['codex', 'claude', 'antigravity'];
 
 /** The notices above the cards: no local records at all, history that starts after the period does, and the repo filter. */
 function rangeNotices(data: Overview) {
@@ -170,7 +170,10 @@ export function OverviewRoute() {
                   </div>
                   <RepoTable
                     rows={data.repoRows}
-                    providers={providersInScope(data.scope.provider)}
+                    providers={tokenProvidersIn(
+                      data.scope.provider,
+                      data.kpis.localTokens?.antigravity !== undefined,
+                    )}
                     coverage={coverage}
                     noRepos={data.kpis.mergedPrs?.delivery === 'none'}
                   />

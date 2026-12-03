@@ -1,4 +1,4 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import { formatDayLong, formatRange } from '../../../shared/domain/periods';
 import { usageScopeLabel } from '../../../shared/domain/scope';
 import { PageHeader } from '../../components/PageHeader';
@@ -20,11 +20,13 @@ import { UsageTree } from './UsageTree';
 // State ownership (TECH): the filters are the URL's (`useFilters`), the numbers are TanStack Query's (queries.ts), and the
 // only state the feature keeps is which tree rows are open (expandedSet.ts), which is transient.
 
-const PROVIDERS: readonly Provider[] = ['codex', 'claude'];
+const PROVIDERS: readonly ActivityProvider[] = ['codex', 'claude', 'antigravity'];
 
 /** The providers whose coverage says there are no figures for the period; their totals must not read as a covered 0. */
-function uncoveredProviders(categories: UsageCategories | undefined): ReadonlySet<Provider> {
-  const out = new Set<Provider>();
+function uncoveredProviders(
+  categories: UsageCategories | undefined,
+): ReadonlySet<ActivityProvider> {
+  const out = new Set<ActivityProvider>();
   if (!categories) return out;
   for (const provider of PROVIDERS) {
     const coverage = categories[provider]?.coverage;
@@ -86,7 +88,12 @@ export function UsageRoute() {
           {filters.repos.length > 0 && <Notice tone="info">{RANGE_NOTICES.repoFilter}</Notice>}
           {data?.paseoNote && <Notice tone="warn">{data.paseoNote}</Notice>}
           <UsageLedgers categories={data} failed={categories.isError} filters={filters} />
-          <UsageTree filters={filters} uncovered={uncoveredProviders(data)} timeZone={timeZone} />
+          <UsageTree
+            filters={filters}
+            uncovered={uncoveredProviders(data)}
+            antigravity={data?.antigravity !== undefined}
+            timeZone={timeZone}
+          />
         </>
       )}
     </div>

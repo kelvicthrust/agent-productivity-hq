@@ -1,4 +1,8 @@
-import type { DeliveryCoverage, Provider, UsageCoverage } from '../../../shared/contracts/common';
+import type {
+  DeliveryCoverage,
+  ActivityProvider,
+  UsageCoverage,
+} from '../../../shared/contracts/common';
 import type { Bucket } from '../../../shared/contracts/series';
 import { railCoverage } from '../../../shared/domain/coverage';
 
@@ -8,40 +12,40 @@ import { railCoverage } from '../../../shared/domain/coverage';
 //   - `future` is quiet: nothing is drawn and the words say "Upcoming", never zero;
 //   - the providers are never added up for display. Each is a segment of its own, in its own colour and pattern.
 
-export const PROVIDERS: readonly Provider[] = ['codex', 'claude'];
+export const PROVIDERS: readonly ActivityProvider[] = ['codex', 'claude', 'antigravity'];
 
 /**
  * The providers a series carries. The API leaves a provider out of `tokens` and `usage` when the provider filter excludes it, so
- * a provider is in the chart when any bucket mentions it. A series that mentions neither (an empty one) is drawn for both, so
+ * a provider is in the chart when any bucket mentions it. A series that mentions none (an empty one) is drawn for Codex and Claude Code, so
  * the usage panel is never left without a provider to name.
  */
-export function providersIn(buckets: readonly Bucket[]): Provider[] {
+export function providersIn(buckets: readonly Bucket[]): ActivityProvider[] {
   const present = PROVIDERS.filter((provider) =>
     buckets.some(
       (bucket) => bucket.tokens[provider] !== undefined || bucket.usage[provider] !== undefined,
     ),
   );
-  return present.length > 0 ? present : [...PROVIDERS];
+  return present.length > 0 ? present : ['codex', 'claude'];
 }
 
 /**
  * One provider's coverage in a bucket. A provider the API gave no coverage for is read from its token count: a number means it
  * was collected, no number means there was nothing to collect from.
  */
-export function providerUsage(bucket: Bucket, provider: Provider): UsageCoverage {
+export function providerUsage(bucket: Bucket, provider: ActivityProvider): UsageCoverage {
   const stated = bucket.usage[provider];
   if (stated !== undefined) return stated;
   return typeof bucket.tokens[provider] === 'number' ? 'ok' : 'none';
 }
 
 /** The provider's token count when there is one. A null (or a missing count) is "no number", never 0. */
-export function providerTokens(bucket: Bucket, provider: Provider): number | null {
+export function providerTokens(bucket: Bucket, provider: ActivityProvider): number | null {
   const tokens = bucket.tokens[provider];
   return typeof tokens === 'number' ? tokens : null;
 }
 
 /** The one coverage value for a bucket's rail: the API's, or the same rule applied to the providers in the chart. */
-export function railOf(bucket: Bucket, providers: readonly Provider[]): UsageCoverage {
+export function railOf(bucket: Bucket, providers: readonly ActivityProvider[]): UsageCoverage {
   return (
     bucket.usage.rail ?? railCoverage(providers.map((provider) => providerUsage(bucket, provider)))
   );

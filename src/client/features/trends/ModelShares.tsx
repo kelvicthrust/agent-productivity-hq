@@ -1,4 +1,4 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import { providersInScope } from '../../../shared/domain/scope';
 import { Buddy } from '../../components/Buddy';
 import { ScopeLine } from '../../components/ScopeLine';
@@ -21,8 +21,15 @@ import { CardSkeleton, LoadFailed } from './Panels';
 const COPY = TRENDS_COPY.models;
 
 /** The fill of a model's bar. The hatch is the chart's: the series colour with light stripes. */
-const FILL: Record<Provider, { className?: string; style?: { background: string } }> = {
+const FILL: Record<ActivityProvider, { className?: string; style?: { background: string } }> = {
   codex: { className: 'bg-series-codex' },
+  // Antigravity's chart mark: the action colour with light vertical stripes.
+  antigravity: {
+    style: {
+      background:
+        'repeating-linear-gradient(90deg, var(--color-action) 0 3.6px, var(--color-selection-surface) 3.6px 5px)',
+    },
+  },
   claude: {
     style: {
       background:
@@ -31,9 +38,15 @@ const FILL: Record<Provider, { className?: string; style?: { background: string 
   },
 };
 
-type Share = NonNullable<Models[Provider]>;
+type Share = Pick<NonNullable<Models['codex']>, 'coverage' | 'rows'>;
 
-function ProviderShare({ provider, share }: { provider: Provider; share: Share | undefined }) {
+function ProviderShare({
+  provider,
+  share,
+}: {
+  provider: ActivityProvider;
+  share: Share | undefined;
+}) {
   const rows = share?.rows ?? [];
   const coverage = share?.coverage;
   return (
@@ -48,6 +61,8 @@ function ProviderShare({ provider, share }: { provider: Provider; share: Share |
         <p className="text-copy text-ink-muted">{COVERAGE_PHRASES.historyUnavailableForPeriod}</p>
       ) : coverage === 'future' ? (
         <p className="text-copy text-ink-muted">{PERIOD_NOT_HAPPENED}</p>
+      ) : share?.rows === undefined && provider === 'antigravity' ? (
+        <p className="text-copy text-ink-muted">{COPY.antigravityUnavailable}</p>
       ) : rows.length === 0 ? (
         <p className="text-copy text-ink-muted">{COPY.none}</p>
       ) : (
@@ -107,14 +122,7 @@ export function ModelShares({ filters }: { filters: Filters }) {
         {providersInScope(filters.provider).map((provider) => (
           <ProviderShare key={provider} provider={provider} share={data[provider]} />
         ))}
-        {data.antigravity && (
-          <div className="flex min-w-0 flex-col gap-2 min-[1024px]:col-span-2">
-            <h3 className="flex items-center gap-1.5 text-label font-semibold text-ink">
-              <Buddy kind="antigravity" size={15} /> Antigravity
-            </h3>
-            <p className="text-copy text-ink-muted">Token share by model unavailable</p>
-          </div>
-        )}
+        {data.antigravity && <ProviderShare provider="antigravity" share={data.antigravity} />}
       </div>
     </section>
   );

@@ -12,6 +12,9 @@ export const CHART_COPY = {
   /** Read after the chart's name when it takes focus. */
   keyboardHelp:
     'Use the left and right arrow keys to move between periods; press Enter to see its records.',
+  /** Said under the heading when Antigravity is drawn: what its segment counts. */
+  antigravityNote:
+    'Antigravity tokens are recorded input plus output from retained CLI records. Cache reads are not included.',
   idleReadout: 'Hover a bucket, or focus the chart and use the arrow keys, to read its values.',
   hint: 'Click a bucket or press Enter to see its records. Merged PRs and tokens have separate axes and are never compared on one scale.',
   switchLabel: 'Chart display',

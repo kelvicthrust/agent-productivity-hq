@@ -1,4 +1,4 @@
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import type { Bucket } from '../../../shared/contracts/series';
 import { PROVIDER_NAMES } from '../../lib/copy';
 import { cx } from '../../lib/cx';
@@ -35,7 +35,7 @@ export function ChartTable({
   /** The chart's name, so the table's caption says what it is a table of. */
   title: string;
   buckets: readonly Bucket[];
-  providers: readonly Provider[];
+  providers: readonly ActivityProvider[];
   selectedIndex: number | null;
   onSelect: (index: number) => void;
 }) {

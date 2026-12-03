@@ -1,13 +1,13 @@
-import type { Provider } from '../../shared/contracts/common';
+import type { ActivityProvider } from '../../shared/contracts/common';
 import { PROVIDER_NAMES } from '../lib/copy';
 import { cx } from '../lib/cx';
 import { compact } from '../lib/format';
 import { Buddy } from './Buddy';
 
-/** Codex first, then Claude Code, on every row. */
-const PROVIDER_ORDER: readonly Provider[] = ['codex', 'claude'];
+/** Codex first, then Claude Code, then Antigravity, on every row. */
+const PROVIDER_ORDER: readonly ActivityProvider[] = ['codex', 'claude', 'antigravity'];
 
-export type TokenTotals = Partial<Record<Provider, number | null | undefined>>;
+export type TokenTotals = Partial<Record<ActivityProvider, number | null | undefined>>;
 
 /**
  * Repository token totals (D7): one provider per line, buddy then value, always a column, right-aligned with tabular
@@ -18,11 +18,11 @@ export type TokenTotals = Partial<Record<Provider, number | null | undefined>>;
  */
 export function TokenStack({
   totals,
-  providers = PROVIDER_ORDER,
+  providers = ['codex', 'claude'],
   className,
 }: {
   totals: TokenTotals;
-  providers?: readonly Provider[];
+  providers?: readonly ActivityProvider[];
   className?: string;
 }) {
   const shown = PROVIDER_ORDER.filter((provider) => providers.includes(provider));

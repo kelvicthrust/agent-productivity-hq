@@ -197,7 +197,7 @@ test.describe('a first launch', () => {
     const antigravity = sourceRow(page, 'Antigravity');
     await expect(antigravity.getByText('Discovery only')).toBeVisible();
     await expect(
-      antigravity.getByText('Refresh imports retained CLI activity. Token totals unavailable.'),
+      antigravity.getByText('Refresh imports retained CLI activity and recorded token counts.'),
     ).toBeVisible();
     await expect(antigravity.getByText('Plan limits unavailable')).toBeVisible();
     await expect(antigravity.getByText('CLI · 0 transcript files')).toBeVisible();

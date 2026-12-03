@@ -311,9 +311,9 @@ describe('migration failures never alter the database', () => {
 
   it('refuses a database from a newer version, without changing it', () => {
     const db = memoryDb();
-    db.prepare("UPDATE app_meta SET value = '9' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE app_meta SET value = '10' WHERE key = 'schema_version'").run();
     expect(() => migrate(db)).toThrow(NewerSchemaError);
-    expect(currentVersion(db)).toBe(9);
+    expect(currentVersion(db)).toBe(10);
   });
 
   it('rejects badly named or gapped migration folders', () => {
@@ -389,5 +389,49 @@ describe('SQL stays inside src/server/db', () => {
     };
     walk(root);
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('migration 009', () => {
+  it('keeps retained activity with unmeasured counters until a verified read replaces it', () => {
+    const previous = tempDir();
+    for (const { file, path, version } of listMigrations()) {
+      if (version < 9) writeFileSync(join(previous, file), readFileSync(path));
+    }
+    const db = new DatabaseSync(':memory:');
+    try {
+      migrate(db, previous);
+      db.exec(`
+        INSERT INTO session (id, provider, provider_session_id, kind, started_at, started_basis)
+          VALUES (1, 'antigravity', 'fixture', 'unknown', 2, 'first_event');
+        INSERT INTO antigravity_snapshot (session_id, verified_at) VALUES (1, 3);
+        INSERT INTO antigravity_activity (session_id, step_index, occurred_at) VALUES (1, 4, 5);
+      `);
+      expect(migrate(db).applied).toEqual(['009_antigravity_tokens.sql']);
+      expect(
+        db
+          .prepare(
+            'SELECT occurred_at, input_tokens, output_tokens, cache_read_tokens, model FROM antigravity_activity',
+          )
+          .get(),
+      ).toEqual({
+        occurred_at: 5,
+        input_tokens: null,
+        output_tokens: null,
+        cache_read_tokens: null,
+        model: null,
+      });
+      expect(db.prepare('SELECT provider, provider_total FROM report_activity').all()).toEqual([
+        { provider: 'antigravity', provider_total: null },
+      ]);
+      db.exec(`
+        UPDATE antigravity_activity SET input_tokens = 7, output_tokens = 5, cache_read_tokens = 100;
+      `);
+      expect(db.prepare('SELECT provider_total FROM report_activity').get()).toEqual({
+        provider_total: 12,
+      });
+    } finally {
+      db.close();
+    }
   });
 });

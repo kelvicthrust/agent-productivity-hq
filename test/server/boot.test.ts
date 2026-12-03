@@ -392,7 +392,7 @@ describe('a corrupt or unusable database serves the recovery page and is never t
       await boot(config, { logger: memoryLogger().logger, listen, now: () => NOW, timezone: TZ })
     ).shutdown();
     const db = new DatabaseSync(config.dbPath);
-    db.exec("UPDATE app_meta SET value = '9' WHERE key = 'schema_version';");
+    db.exec("UPDATE app_meta SET value = '10' WHERE key = 'schema_version';");
     db.close();
     const { html } = await recoveryChecks(config, 'newer_schema');
     expect(html).toContain('newer version');

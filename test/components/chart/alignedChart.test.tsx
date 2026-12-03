@@ -416,6 +416,27 @@ describe('hatching and the patterns', () => {
     expect(hatched.length).toBeGreaterThan(0); // the unavailable column
   });
 
+  it('draws Antigravity as its own striped segment with a legend, a column and a caption', () => {
+    const buckets = WEEK.map((bucket) => ({
+      ...bucket,
+      tokens: { ...bucket.tokens, antigravity: 5_000 },
+      usage: { ...bucket.usage, antigravity: 'partial' as const },
+    }));
+    const { container } = render(<Host buckets={buckets} />);
+    const segment = chart().querySelector('[data-provider="antigravity"]');
+    expect(segment?.getAttribute('fill')).toMatch(/^url\(#.+antigravity\)$/);
+    const ids = [...container.querySelectorAll('pattern')].map((node) => node.id);
+    expect(ids).toContain(segment!.getAttribute('fill')!.slice(5, -1));
+    expect(screen.getByRole('list', { name: 'Chart key' }).textContent).toContain(
+      'Antigravity tokens',
+    );
+    expect(
+      screen.getByText(
+        'Antigravity tokens are recorded input plus output from retained CLI records. Cache reads are not included.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('stipples unavailable history with dots, so diagonal hatching only means Claude Code', () => {
     const { container } = render(<Host buckets={[...emptyHistory(2), WEEK[0]!]} />);
     const [claude, unavailable] = [...container.querySelectorAll('pattern')];

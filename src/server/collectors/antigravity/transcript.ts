@@ -20,6 +20,8 @@ const datedCounter = datedStep.extend({
   input_tokens: z.int().nonnegative(),
   output_tokens: z.int().nonnegative(),
   cache_read_tokens: z.int().nonnegative().optional(),
+  // The recorded model label. Compaction rows carry none, and an unusable label is the same as an absent one.
+  model: z.string().min(1).max(128).optional().catch(undefined),
 });
 const otherStep = datedStep.extend({
   type: z.enum(['USER_INPUT', 'SYSTEM_MESSAGE', 'GENERIC', 'ERROR_MESSAGE']),
@@ -32,13 +34,29 @@ export interface DatedCliActivity {
   at: number;
 }
 
+/** One saved step's own counters. Every value is a per-call figure, and a missing cache count stays null. */
+export interface CliCounterRecord extends DatedCliActivity {
+  input: number;
+  output: number;
+  cacheRead: number | null;
+  model: string | null;
+}
+
 /** Validates saved counter records as evidence of activity and projects only their step and time. */
 export function readCounterKeys(
   bytes: Uint8Array,
   options?: { requireRecognizedEmpty?: boolean },
 ): DatedCliActivity[] {
+  return readCounters(bytes, options).map(({ step, at }) => ({ step, at }));
+}
+
+/** Validates saved counter records and projects each step's identity, time, model and token counters, never any text. */
+export function readCounters(
+  bytes: Uint8Array,
+  options?: { requireRecognizedEmpty?: boolean },
+): CliCounterRecord[] {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  const events: DatedCliActivity[] = [];
+  const events: CliCounterRecord[] = [];
   let recognizedRows = 0;
   let unfamiliarRows = 0;
   for (const line of text.split('\n')) {
@@ -52,12 +70,24 @@ export function readCounterKeys(
     }
     const counter = datedCounter.safeParse(row);
     if (!counter.success) throw new Error('Invalid dated Antigravity activity record.');
-    const { step_index: step, created_at: date } = counter.data;
+    const {
+      step_index: step,
+      created_at: date,
+      input_tokens: input,
+      output_tokens: output,
+    } = counter.data;
     const at = Date.parse(date);
-    if (!Number.isSafeInteger(at)) {
+    if (!Number.isSafeInteger(at) || !Number.isSafeInteger(input + output)) {
       throw new Error('Ambiguous Antigravity activity record.');
     }
-    events.push({ step, at });
+    events.push({
+      step,
+      at,
+      input,
+      output,
+      cacheRead: counter.data.cache_read_tokens ?? null,
+      model: counter.data.model ?? null,
+    });
   }
   if (
     options?.requireRecognizedEmpty &&

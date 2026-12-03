@@ -116,6 +116,18 @@ export function usageScopeLabel(scope: Pick<Scope, 'repos' | 'provider'>): strin
 export const providersInScope = (provider: ProviderFilter): ('codex' | 'claude')[] =>
   provider === 'all' ? ['codex', 'claude'] : provider === 'antigravity' ? [] : [provider];
 
+/**
+ * The providers whose token figures a response carries: the ones the filter selects, then Antigravity when the response has its
+ * records (the API leaves Antigravity out when it was never found).
+ */
+export const tokenProvidersIn = (
+  provider: ProviderFilter,
+  antigravity: boolean,
+): ActivityProvider[] => [
+  ...providersInScope(provider),
+  ...(antigravity ? (['antigravity'] as const) : []),
+];
+
 export const includesAntigravity = (provider: ProviderFilter): boolean =>
   provider === 'all' || provider === 'antigravity';
 

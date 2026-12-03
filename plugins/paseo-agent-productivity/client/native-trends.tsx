@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View, type DimensionValue } from 'react-native';
-import type { ModelShare, Provider, YearResponse } from '../shared/report-contracts.ts';
+import type { ActivityProvider, ModelShare, YearResponse } from '../shared/report-contracts.ts';
 import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
 import { layoutYearGrid } from '../shared/reporting-year-layout.ts';
 import { ClaudeModelFill, PlotLabel, ReportSvg } from './native-chart-drawing.tsx';
@@ -274,12 +274,21 @@ function Models({ columns, wide }: { columns: 1 | 2; wide: boolean }) {
               <ProviderModels key={id} provider={id} share={data[id]} wide={wide} />
             ))}
           </View>
-          {data.antigravity && (
-            <View style={{ gap: 8 }}>
-              <ReportProviderLabel provider="antigravity" strong />
-              <NativeText tone="foregroundMuted">Token share by model unavailable</NativeText>
-            </View>
-          )}
+          {data.antigravity &&
+            (data.antigravity.rows ? (
+              <View style={{ flexDirection: 'row' }}>
+                <ProviderModels
+                  provider="antigravity"
+                  share={{ coverage: data.antigravity.coverage, rows: data.antigravity.rows }}
+                  wide={wide}
+                />
+              </View>
+            ) : (
+              <View style={{ gap: 8 }}>
+                <ReportProviderLabel provider="antigravity" strong />
+                <NativeText tone="foregroundMuted">Token share by model unavailable</NativeText>
+              </View>
+            ))}
         </View>
       ) : (
         <ReportLoading
@@ -297,7 +306,7 @@ function ProviderModels({
   share,
   wide,
 }: {
-  provider: Provider;
+  provider: ActivityProvider;
   share?: ModelShare | undefined;
   wide: boolean;
 }) {
@@ -313,7 +322,9 @@ function ProviderModels({
     <View
       style={{ flex: 1, minWidth: 0, gap: 8 }}
       onLayout={
-        provider === 'claude' ? (event) => setWidth(event.nativeEvent.layout.width) : undefined
+        provider === 'claude' || provider === 'antigravity'
+          ? (event) => setWidth(event.nativeEvent.layout.width)
+          : undefined
       }
     >
       <ReportProviderLabel provider={provider} strong />
@@ -362,14 +373,17 @@ function ProviderModels({
                   backgroundColor: colors['surface-sunken'],
                 }}
               >
-                {provider === 'claude' && fillWidth > 0 && width > 0 ? (
-                  <ClaudeModelFill width={fillWidth} />
+                {(provider === 'claude' || provider === 'antigravity') &&
+                fillWidth > 0 &&
+                width > 0 ? (
+                  <ClaudeModelFill width={fillWidth} kind={provider} />
                 ) : (
                   <View
                     style={{
                       width: `${percent}%` as DimensionValue,
                       height: 10,
-                      backgroundColor: colors[`series-${provider}`],
+                      backgroundColor:
+                        provider === 'antigravity' ? colors.action : colors[`series-${provider}`],
                       borderRadius: 5,
                     }}
                   />

@@ -14,7 +14,7 @@ import {
 import { classifyFsError } from '../ingest/errors.ts';
 import type { SourceAdapter } from '../types.ts';
 import { MAX_DIRECTORY_ENTRIES, transcriptPath } from './discovery.ts';
-import { readCounterKeys, readSnapshot, type DatedCliActivity } from './transcript.ts';
+import { readCounters, readSnapshot, type CliCounterRecord } from './transcript.ts';
 
 const HISTORY_RETAINED =
   'Some Antigravity CLI activity could not be verified. Earlier activity was kept.';
@@ -68,9 +68,9 @@ export function createAntigravityAdapter(home: string, timezone: string): Source
         const path = transcriptPath(join(root, id));
         const existing = previous.get(id);
         previous.delete(id);
-        let events: DatedCliActivity[] | undefined;
+        let events: CliCounterRecord[] | undefined;
         try {
-          const records = readCounterKeys(readSnapshot(path), { requireRecognizedEmpty: true });
+          const records = readCounters(readSnapshot(path), { requireRecognizedEmpty: true });
           if (new Set(records.map(({ step }) => step)).size !== records.length) {
             throw new Error('Ambiguous Antigravity activity steps.');
           }

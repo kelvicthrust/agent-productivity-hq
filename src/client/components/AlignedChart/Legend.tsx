@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import { PROVIDER_NAMES } from '../../lib/copy';
 import { CHART_COPY } from './copy';
 
@@ -10,6 +10,8 @@ import { CHART_COPY } from './copy';
 export interface PatternIds {
   /** Claude Code's tokens: its colour with light diagonal lines, so the provider is told apart by pattern, not by hue alone. */
   claude: string;
+  /** Antigravity's tokens: the action colour with light vertical stripes, a third mark that is neither solid nor diagonal. */
+  antigravity: string;
   /** No history: a sunken ground with a dot stipple, so diagonal hatching only ever means Claude Code. Also the partial rail. */
   unavailable: string;
 }
@@ -17,14 +19,18 @@ export interface PatternIds {
 /** An id fit for `url(#…)` from React's `useId`, whose punctuation differs between versions. */
 export function patternIds(id: string): PatternIds {
   const safe = id.replace(/[^a-zA-Z0-9_-]/g, '');
-  return { claude: `ac-${safe}-claude`, unavailable: `ac-${safe}-unavailable` };
+  return {
+    claude: `ac-${safe}-claude`,
+    antigravity: `ac-${safe}-antigravity`,
+    unavailable: `ac-${safe}-unavailable`,
+  };
 }
 
 /**
  * The patterns, in a zero-size SVG that stays in layout: a pattern inside `display: none` is not drawn by every browser, and
  * the table view still shows the key.
  */
-export function PatternDefs({ ids }: { ids: PatternIds }) {
+export function PatternDefs({ ids, antigravity }: { ids: PatternIds; antigravity: boolean }) {
   return (
     <svg
       width={0}
@@ -48,13 +54,25 @@ export function PatternDefs({ ids }: { ids: PatternIds }) {
           <rect className="fill-sunken" width="5" height="5" />
           <circle className="fill-coverage-hatch" cx="2.5" cy="2.5" r="1.2" />
         </pattern>
+        {antigravity && (
+          <pattern id={ids.antigravity} width="5" height="5" patternUnits="userSpaceOnUse">
+            <rect className="fill-action" width="5" height="5" />
+            <rect className="fill-selection-surface" x="3.6" width="1.4" height="5" />
+          </pattern>
+        )}
       </defs>
     </svg>
   );
 }
 
 type SwatchKind =
-  'delivery' | Provider | 'unavailable' | 'zero' | 'rail-complete' | 'rail-partial' | 'rail-none';
+  | 'delivery'
+  | ActivityProvider
+  | 'unavailable'
+  | 'zero'
+  | 'rail-complete'
+  | 'rail-partial'
+  | 'rail-none';
 
 /** A 14×10 swatch. Decorative: the words beside it carry the meaning, so colour never does alone. */
 function Swatch({ kind, ids }: { kind: SwatchKind; ids: PatternIds }) {
@@ -65,6 +83,9 @@ function Swatch({ kind, ids }: { kind: SwatchKind; ids: PatternIds }) {
       )}
       {kind === 'codex' && <rect className="fill-series-codex" width="14" height="10" rx="1" />}
       {kind === 'claude' && <rect fill={`url(#${ids.claude})`} width="14" height="10" rx="1" />}
+      {kind === 'antigravity' && (
+        <rect fill={`url(#${ids.antigravity})`} width="14" height="10" rx="1" />
+      )}
       {kind === 'unavailable' && <rect fill={`url(#${ids.unavailable})`} width="14" height="10" />}
       {kind === 'zero' && <rect className="fill-ink-muted" y="8" width="14" height="1.5" />}
       {kind === 'rail-complete' && (
@@ -91,7 +112,13 @@ function Item({ children }: { children: ReactNode }) {
 }
 
 /** What each mark means. Only the providers in the chart are listed. */
-export function Legend({ providers, ids }: { providers: readonly Provider[]; ids: PatternIds }) {
+export function Legend({
+  providers,
+  ids,
+}: {
+  providers: readonly ActivityProvider[];
+  ids: PatternIds;
+}) {
   const key = CHART_COPY.legend;
   return (
     <ul

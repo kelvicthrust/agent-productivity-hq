@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import type { Provider, UsageCoverage } from '../../../shared/contracts/common';
+import type { ActivityProvider, UsageCoverage } from '../../../shared/contracts/common';
 import { PROVIDER_NAMES } from '../../../shared/domain/scope';
 import { StatusTag } from '../../components/StatusTag';
 import type { Overview } from '../../lib/analytics';
@@ -52,7 +52,7 @@ interface RowModel {
   inaccessible: boolean;
   merged: string;
   linked: string;
-  tokens: Record<Provider, string>;
+  tokens: Record<ActivityProvider, string>;
   roots: string;
 }
 
@@ -86,11 +86,11 @@ function inReviewOrder(rows: Overview['repoRows']): ApiRow[] {
 
 function modelRows(
   rows: Overview['repoRows'],
-  coverage: Partial<Record<Provider, UsageCoverage>>,
+  coverage: Partial<Record<ActivityProvider, UsageCoverage>>,
 ): RowModel[] {
   return inReviewOrder(rows).map((row, index) => {
     const usageOnly = row.group === 'untracked' || row.group === 'unknown';
-    const tokenText = (provider: Provider): string => {
+    const tokenText = (provider: ActivityProvider): string => {
       const value = row.tokens?.[provider];
       return value == null ? missing(coverage[provider]) : compact(value);
     };
@@ -113,7 +113,11 @@ function modelRows(
         : row.linkedPrs == null
           ? COPY.notCollected
           : int(row.linkedPrs),
-      tokens: { codex: tokenText('codex'), claude: tokenText('claude') },
+      tokens: {
+        codex: tokenText('codex'),
+        claude: tokenText('claude'),
+        antigravity: tokenText('antigravity'),
+      },
       roots: int(row.rootSessions ?? 0),
     };
   });
@@ -145,7 +149,13 @@ function RowLabel({ row }: { row: RowModel }) {
 
 // ---- table and cards ------------------------------------------------------------------------------------------------------
 
-function Table({ rows, providers }: { rows: readonly RowModel[]; providers: readonly Provider[] }) {
+function Table({
+  rows,
+  providers,
+}: {
+  rows: readonly RowModel[];
+  providers: readonly ActivityProvider[];
+}) {
   return (
     // The card has 16px of padding; the scroller bleeds into it so the table can use the full width and its edge cue sits on
     // the card's border. A scrollable area a keyboard cannot focus fails WCAG 2.1.1 (axe `scrollable-region-focusable`), so it
@@ -215,7 +225,13 @@ function Pair({ label, children }: { label: string; children: string }) {
   );
 }
 
-function Cards({ rows, providers }: { rows: readonly RowModel[]; providers: readonly Provider[] }) {
+function Cards({
+  rows,
+  providers,
+}: {
+  rows: readonly RowModel[];
+  providers: readonly ActivityProvider[];
+}) {
   return (
     <ul aria-label={COPY.listLabel} className="m-0 flex list-none flex-col p-0">
       {rows.map((row) => (
@@ -254,9 +270,9 @@ export function RepoTable({
 }: {
   rows: Overview['repoRows'];
   /** The providers in scope, in column order. */
-  providers: readonly Provider[];
+  providers: readonly ActivityProvider[];
   /** Each provider's coverage for the period (`kpis.localTokens`): what a missing figure is said to be. */
-  coverage: Partial<Record<Provider, UsageCoverage>>;
+  coverage: Partial<Record<ActivityProvider, UsageCoverage>>;
   /** No repository is tracked, so merged PRs do not exist yet. */
   noRepos: boolean;
 }) {

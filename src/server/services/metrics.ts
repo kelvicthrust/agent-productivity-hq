@@ -40,6 +40,10 @@ import {
   type RawFilters,
 } from '../../shared/domain/scope.ts';
 import type { Db } from '../db/open.ts';
+import {
+  readAntigravityBucketTokens,
+  readAntigravityModelTotals,
+} from '../db/queries/antigravity.ts';
 import { readLinkHealth } from '../db/queries/link-health.ts';
 import { getMeta } from '../db/queries/meta.ts';
 import {
@@ -79,10 +83,14 @@ import { buildSources } from './sources.ts';
 import {
   decideLinkStatus,
   antigravityActivityOf,
+  antigravityCoverage,
+  antigravityStateOf,
   effectiveLinkClass,
+  hasFigures,
   linkedPrsOf,
   resolveUsageScope,
   shortSessionRef,
+  type AntigravityState,
   type UsageContext,
 } from './usage.ts';
 
@@ -114,6 +122,8 @@ interface Frame {
   today: string;
   providers: UsageProvider[];
   sources: Record<UsageProvider, SourceCoverageInput>;
+  /** The retained Antigravity records when the provider filter includes them and they exist. */
+  antigravity: AntigravityState | undefined;
   repos: RepoStateRow[];
   delivery: DeliveryCoverageInput;
 }
@@ -169,6 +179,7 @@ function frameOf(db: Db, raw: RawFilters, ctx: MetricsContext): Frame {
       codex: sourceInput(states.get('codex'), ctx.timezone, today),
       claude: sourceInput(states.get('claude'), ctx.timezone, today),
     },
+    antigravity: antigravityStateOf(db, scope),
     repos,
     delivery: deliveryInput(repos, scope),
   };
@@ -237,6 +248,18 @@ export function buildSeries(db: Db, raw: RawFilters, ctx: MetricsContext): Serie
     { providers, repos: scope.repos },
   );
 
+  const antigravityTokens = frame.antigravity
+    ? readAntigravityBucketTokens(
+        db,
+        ranges.map(({ bucket, bounds }) => ({
+          index: bucket.index,
+          fromMs: bounds.start,
+          toMs: bounds.end,
+        })),
+        scope.repos,
+      )
+    : undefined;
+
   // Merged PRs: the same bounds on `merged_at`, each merge placed in its report-timezone day and the day in its bucket.
   const merges = new Array<number>(buckets.length).fill(0);
   const mergeTimes = listMergeTimes(
@@ -259,13 +282,24 @@ export function buildSeries(db: Db, raw: RawFilters, ctx: MetricsContext): Serie
       tokenRow[provider] = tokenValue(coverage[provider], totals[provider] ?? 0);
       usage[provider] = coverage[provider];
     }
+    // Antigravity keeps only the records the CLI still holds, so it names its own coverage and lowers the rail only when it is
+    // the sole provider: Codex and Claude Code history is not partial because the CLI's starts later.
+    const railProviders = providers.map((provider) => coverage[provider]);
+    if (frame.antigravity) {
+      const recorded = antigravityCoverage(bucket, frame.antigravity, today);
+      const row = antigravityTokens?.get(bucket.index);
+      tokenRow.antigravity =
+        row && row.tokenSteps !== row.steps ? null : tokenValue(recorded, row?.total ?? 0);
+      usage.antigravity = recorded;
+      if (providers.length === 0) railProviders.push(recorded);
+    }
     usage.rail =
-      providers.length === 0
+      railProviders.length === 0
         ? bucket.start > today
           ? 'future'
           : 'unavailable'
-        : railCoverage(providers.map((provider) => coverage[provider]));
-    if (usage.rail === 'unavailable' && providers.length > 0) anyUnavailable = true;
+        : railCoverage(railProviders);
+    if (usage.rail === 'unavailable' && railProviders.length > 0) anyUnavailable = true;
     return {
       start: bucket.start,
       end: bucket.end,
@@ -285,9 +319,11 @@ export function buildSeries(db: Db, raw: RawFilters, ctx: MetricsContext): Serie
     antigravity: antigravityActivityOf(db, scope, today),
     unavailableText: anyUnavailable
       ? unavailableText(
-          providers.map((provider) =>
-            frame.sources[provider].found ? frame.sources[provider].oldestDate : null,
-          ),
+          providers.length === 0
+            ? [frame.antigravity?.coveredFrom]
+            : providers.map((provider) =>
+                frame.sources[provider].found ? frame.sources[provider].oldestDate : null,
+              ),
         )
       : null,
   };
@@ -464,6 +500,21 @@ export function buildOverview(
       frame.sources[provider],
     );
   }
+  if (frame.antigravity) {
+    const recorded = antigravityCoverage(elapsed, frame.antigravity, today);
+    const mine = facts.filter((fact) => fact.provider === 'antigravity');
+    // A step without a counter makes the total unmeasured: the tile says so instead of printing a partial sum.
+    localTokens.antigravity = mine.some((fact) => fact.tokens === null)
+      ? { coverage: recorded, value: null, note: null, coveredFrom: null }
+      : providerKpi(
+          recorded,
+          mine.reduce((sum, fact) => sum + (fact.tokens ?? 0), 0),
+          {
+            found: frame.antigravity.coveredFrom !== null,
+            oldestDate: frame.antigravity.coveredFrom,
+          },
+        );
+  }
   // "No local records": no in-scope provider has covered dates, so a count of 0 would be a claim nobody can make.
   const hasLocal = providers.some(
     (p) => coverage[p] !== 'none' && coverage[p] !== 'unavailable' && coverage[p] !== 'future',
@@ -527,7 +578,13 @@ export function buildOverview(
     },
     // Account-reported usage, shown apart from every local total (P-33 to P-36): never added to a KPI, a chart or a row.
     accounts: [chatgptReport, claudeReport].filter((report) => report !== null),
-    repoRows: repoRows(db, frame, { usage, coverage, prs, links }),
+    repoRows: repoRows(db, frame, {
+      usage,
+      coverage,
+      antigravity: frame.antigravity && antigravityCoverage(elapsed, frame.antigravity, today),
+      prs,
+      links,
+    }),
     recentPrs: prs
       .slice(0, RECENT_PRS)
       .map((pr) => toPullRequest(pr, login, links.get(pr.nodeId) ?? NO_LINKS)),
@@ -557,6 +614,7 @@ function repoRows(
   data: {
     usage: UsageFilter;
     coverage: Record<UsageProvider, UsageCoverage>;
+    antigravity: UsageCoverage | undefined;
     prs: readonly PrRow[];
     links: ReadonlyMap<string, PrLinks>;
   },
@@ -564,14 +622,18 @@ function repoRows(
   const { scope, providers } = frame;
   const totals = new Map<
     string,
-    { roots: number; tokens: Partial<Record<UsageProvider, number>> }
+    {
+      roots: number;
+      tokens: Partial<Record<UsageProvider | 'antigravity', number>>;
+      unmeasured: boolean;
+    }
   >();
   for (const row of readGroupTotals(db, data.usage)) {
-    const entry = totals.get(row.group) ?? { roots: 0, tokens: {} };
+    const entry = totals.get(row.group) ?? { roots: 0, tokens: {}, unmeasured: false };
     entry.roots += row.roots;
-    if (row.provider !== 'antigravity' && row.tokens !== null) {
+    if (row.tokens !== null)
       entry.tokens[row.provider] = (entry.tokens[row.provider] ?? 0) + row.tokens;
-    }
+    else if (row.provider === 'antigravity') entry.unmeasured = true;
     totals.set(row.group, entry);
   }
   const merged = new Map<string, { merged: number; linked: number }>();
@@ -582,10 +644,18 @@ function repoRows(
     merged.set(pr.repoId, entry);
   }
 
-  const tokenCells = (key: string): { codex?: number | null; claude?: number | null } => {
-    const cells: { codex?: number | null; claude?: number | null } = {};
+  const tokenCells = (
+    key: string,
+  ): { codex?: number | null; claude?: number | null; antigravity?: number | null } => {
+    const cells: { codex?: number | null; claude?: number | null; antigravity?: number | null } =
+      {};
     for (const provider of providers) {
       cells[provider] = tokenValue(data.coverage[provider], totals.get(key)?.tokens[provider] ?? 0);
+    }
+    if (data.antigravity !== undefined) {
+      cells.antigravity = totals.get(key)?.unmeasured
+        ? null
+        : tokenValue(data.antigravity, totals.get(key)?.tokens['antigravity'] ?? 0);
     }
     return cells;
   };
@@ -749,7 +819,7 @@ export function buildModels(db: Db, raw: RawFilters, ctx: MetricsContext): Model
   const covered = coverageOf(frame, { start: scope.start, end: minDate(scope.end, today) });
   const totals = readModelTotals(db, usageFilter(frame, scope.start, scope.end));
 
-  const out: ModelsResponse = { antigravity: antigravityActivityOf(db, scope, today) };
+  const out: ModelsResponse = { antigravity: antigravityModelsOf(db, scope, today) };
   for (const provider of providers) {
     const coverage = covered[provider];
     const hasFigures = tokenValue(coverage, 0) !== null;
@@ -768,4 +838,32 @@ export function buildModels(db: Db, raw: RawFilters, ctx: MetricsContext): Model
     };
   }
   return out;
+}
+
+/**
+ * Antigravity's share of recorded input + output per model label. A step that recorded no model (a compaction step) is listed as
+ * `unknown`. The rows are left out where a step in scope lacks a counter, so a share is never computed over part of the records.
+ */
+function antigravityModelsOf(db: Db, scope: Scope, today: string): ModelsResponse['antigravity'] {
+  const activity = antigravityActivityOf(db, scope, today);
+  if (!activity || !hasFigures(activity.coverage)) return activity;
+  const bounds = rangeBounds(scope.start, scope.end, scope.timezone);
+  const totals = readAntigravityModelTotals(db, {
+    fromMs: bounds.start,
+    toMs: bounds.end,
+    repos: scope.repos,
+  });
+  if (totals.some((row) => row.tokenSteps !== row.steps)) return activity;
+  const sum = totals.reduce((total, row) => total + row.total, 0);
+  return {
+    ...activity,
+    rows: totals
+      .map((row) => ({
+        model: row.model ?? 'unknown',
+        tokens: row.total,
+        sessions: row.sessions,
+        sharePercent: sum > 0 ? Math.round((row.total / sum) * 100) : 0,
+      }))
+      .sort((a, b) => b.tokens - a.tokens || a.model.localeCompare(b.model)),
+  };
 }

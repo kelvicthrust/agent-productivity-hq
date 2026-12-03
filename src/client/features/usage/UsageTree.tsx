@@ -1,7 +1,7 @@
-import { providersInScope } from '../../../shared/domain/scope';
+import { tokenProvidersIn } from '../../../shared/domain/scope';
 import { ScopeLine } from '../../components/ScopeLine';
 import type { Filters } from '../../lib/filters';
-import type { Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import { USAGE_COPY } from './copy';
 import { useExpandedSet } from './expandedSet';
 import { useUsageGroups } from './queries';
@@ -21,11 +21,14 @@ const TREE = USAGE_COPY.tree;
 export function UsageTree({
   filters,
   uncovered,
+  antigravity,
   timeZone,
 }: {
   filters: Filters;
   /** Providers with no figures for the period: their group totals read "—" instead of a covered 0. */
-  uncovered: ReadonlySet<Provider>;
+  uncovered: ReadonlySet<ActivityProvider>;
+  /** The ledgers carry Antigravity, so its group totals are shown too. */
+  antigravity: boolean;
   timeZone: string;
 }) {
   const phone = useIsPhone();
@@ -33,7 +36,7 @@ export function UsageTree({
   const groups = useUsageGroups(filters);
   const ctx = {
     filters,
-    providers: providersInScope(filters.provider),
+    providers: tokenProvidersIn(filters.provider, antigravity),
     uncovered,
     timeZone,
     expanded,

@@ -46,6 +46,10 @@ export const OVERVIEW_COPY = {
     tokens: {
       label: 'Recorded local tokens',
       meta: 'Provider totals aren’t combined.',
+      /** With Antigravity: its total is recorded input plus output, and its cache reads are not in it. */
+      metaWithAntigravity:
+        'Provider totals aren’t combined. Antigravity counts input plus output; cache reads aren’t included.',
+      antigravityUnavailable: 'Token totals unavailable',
     },
     rootSessions: {
       label: 'Root sessions',
