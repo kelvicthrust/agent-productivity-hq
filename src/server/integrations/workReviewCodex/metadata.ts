@@ -2,7 +2,25 @@ import { createHash } from 'node:crypto';
 import { WorkReviewWorkerError } from '../../services/work-review/worker-error.ts';
 import { runCodexProcess, type CodexProcessOptions, type Send } from './process.ts';
 
-export const CODEX_VERSION = '0.169.1';
+/** The first Codex release Work Review was verified with. Later releases are accepted (owner decision, 2026-12-02). */
+export const MIN_CODEX_VERSION = '0.169.1';
+
+/** A plain `major.minor.patch` release at or after MIN_CODEX_VERSION. Pre-release and unparseable versions are refused. */
+export function isSupportedCodexVersion(version: unknown): boolean {
+  if (typeof version !== 'string') return false;
+  const parse = (value: string) =>
+    value
+      .match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
+      ?.slice(1)
+      .map(Number);
+  const found = parse(version);
+  const minimum = parse(MIN_CODEX_VERSION)!;
+  if (!found) return false;
+  for (let index = 0; index < 3; index += 1) {
+    if (found[index]! !== minimum[index]!) return found[index]! > minimum[index]!;
+  }
+  return true;
+}
 export const CHATGPT_ORIGIN = 'https://chatgpt.com';
 
 export type RunCodexProcess = typeof runCodexProcess;

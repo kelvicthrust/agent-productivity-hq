@@ -58,7 +58,11 @@ import { type ServerConfig, baseUrl } from './lib/config.ts';
 import { ensureDir } from './lib/fsModes.ts';
 import { abortableSleep, type Sleep } from './lib/sleep.ts';
 import { clearLogFiles, createLogger, fileSink, type Logger } from './lib/logger.ts';
-import { createChatgptAccounts, type ChatgptAccounts } from './services/accounts.ts';
+import {
+  buildChatgptWeeklyReport,
+  createChatgptAccounts,
+  type ChatgptAccounts,
+} from './services/accounts.ts';
 import { createGithubAccounts } from './services/accounts-github.ts';
 import { createClaudeAccounts, type ClaudePlanLimitsPorts } from './services/claude-account.ts';
 import { createHookStore, type HookStore } from './services/hq/hookStore.ts';
@@ -179,6 +183,9 @@ export interface ClaudeBoot {
   /** Live or synthetic ports, used only after a protected plan check. */
   planLimits?: ClaudePlanLimitsPorts;
 }
+
+/** Per-call limit for an explicit Codex quota check in a Paseo session (initialize, account and rate-limit reads). */
+const DIRECT_CODEX_CALL_TIMEOUT_MS = 7_000;
 
 export interface BootDeps {
   workReview?: { keyring: Keyring; authNet: NetFetch; modelNet: NetFetch };
@@ -495,6 +502,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
               : { loginWaitMs: deps.chatgpt.loginWaitMs }),
             // A sign-in finished here: read the account now, so the card fills at once instead of at the next timer.
             onConnected: () => requestChatgptRead(),
+            onDisconnected: () => paseoQuota?.forgetCodex(),
           })
         : null;
       closeAccountFlows = () => {
@@ -543,11 +551,29 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         ? createPaseoQuotaService({
             listUsage: deps.paseoUsage,
             now,
-            checkCodex: () =>
-              chatgptBoot && !readChatgptConnection(dbForTasks).disconnected
-                ? checkCodexQuota({ ...chatgptBoot, clientVersion: version }, now)
-                : Promise.resolve(null),
+            checkCodex: () => {
+              const started = readChatgptConnection(dbForTasks);
+              if (!chatgptBoot || started.disconnected) return Promise.resolve(null);
+              return checkCodexQuota(
+                {
+                  ...chatgptBoot,
+                  clientVersion: version,
+                  // Paseo ends a plugin call after 30 s; three Codex calls must fit after the host wait.
+                  callTimeoutMs: chatgptBoot.callTimeoutMs ?? DIRECT_CODEX_CALL_TIMEOUT_MS,
+                  // The check belongs to the connection that started it: no request after a Disconnect.
+                  connected: () => {
+                    const current = readChatgptConnection(dbForTasks);
+                    return !current.disconnected && current.epoch === started.epoch;
+                  },
+                },
+                now,
+              );
+            },
             checkClaude: async () => (await claude?.check())?.account.planLimits?.report ?? null,
+            savedCodex: () => buildChatgptWeeklyReport(dbForTasks, now()),
+            savedClaude: () => claude?.planStatus().planLimits?.report ?? null,
+            codexAllowed: () =>
+              chatgptBoot !== undefined && !readChatgptConnection(dbForTasks).disconnected,
           })
         : undefined;
       // Claude Code's hooks (the owner's opt-in switch): the installer exists where the Claude Code integration does, and what the hooks
@@ -634,7 +660,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         // Stage 2 of a run: names and parentage from Paseo, after Codex and Claude Code have imported their sessions.
         ...(deps.paseo ? [createPaseoAdapter(deps.paseo)] : []),
         // Stage 4 of a run: ChatGPT's account report and the Codex session names, after everything local has been imported.
-        ...(deps.chatgpt && !paseoQuota
+        ...(deps.chatgpt
           ? [
               createChatgptAdapter({
                 launch: deps.chatgpt.launch,
@@ -785,13 +811,11 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       /** A ChatGPT sign-in finished here: read the account now. One that is going now is followed by one more. */
       requestChatgptRead = (): void => {
         if (closing || reset.running()) return;
-        if (!paseoQuota) {
-          const request = { trigger: 'manual', sources: ['chatgpt_account'] } as const;
-          if (!activeRunner.start(request).started)
-            void activeRunner.idle().then(() => {
-              if (!closing && !reset.running()) activeRunner.start(request);
-            });
-        }
+        const request = { trigger: 'manual', sources: ['chatgpt_account'] } as const;
+        if (!activeRunner.start(request).started)
+          void activeRunner.idle().then(() => {
+            if (!closing && !reset.running()) activeRunner.start(request);
+          });
         if (nativeReview) {
           nativeReview.invalidateStatus?.();
           requestAutomaticReview();

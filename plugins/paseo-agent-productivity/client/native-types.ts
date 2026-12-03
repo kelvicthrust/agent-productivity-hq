@@ -150,17 +150,19 @@ export interface DiscoveredRepo {
 }
 
 interface QuotaWindow {
-  source: 'paseo' | 'direct';
+  source: 'paseo' | 'direct' | 'saved';
   usedPercent: number;
   resetsAt: string | null;
   refreshedAt: string | null;
   stale: boolean;
 }
 
-export type NativeUsageProvider = 'codex' | 'claude';
+export type NativeUsageProvider = 'codex' | 'claude' | 'antigravity';
 
 export interface NativeQuota extends Omit<QuotaWindow, 'source' | 'usedPercent'> {
   provider: NativeUsageProvider;
+  /** The headline window's label; Antigravity names the model group it covers. */
+  label?: string | null;
   source: QuotaWindow['source'] | null;
   usedPercent: number | null;
   canCheck: boolean;

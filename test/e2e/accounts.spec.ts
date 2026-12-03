@@ -809,6 +809,76 @@ test.describe('managed weekly subscription quota', () => {
   });
 });
 
+test.describe('managed weekly subscription quota with Antigravity', () => {
+  test.use({
+    worldOptions: {
+      paseoUsage: {
+        fetchedAt: new Date(FIXED_NOW).toISOString(),
+        providers: [
+          {
+            providerId: 'antigravity',
+            status: 'available',
+            windows: [
+              {
+                id: 'pro',
+                label: 'Gemini Pro · Weekly',
+                usedPct: 38,
+                durationSeconds: 604_800,
+                summary: true,
+                resetsAt: new Date(FIXED_NOW + 86_400_000).toISOString(),
+              },
+              {
+                id: 'flash',
+                label: 'Gemini Flash · Weekly',
+                usedPct: 12,
+                durationSeconds: 604_800,
+                resetsAt: new Date(FIXED_NOW + 86_400_000).toISOString(),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  for (const width of [1280, 390]) {
+    test(`names the Antigravity model group and offers no direct check at ${width}px @a11y @responsive`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${ORIGIN}/?provider=antigravity`);
+      const quota = card(page, 'Weekly subscription quota');
+      await expect(quota).toContainText('38% of Gemini Pro · Weekly limit used');
+      await expect(quota).toContainText('Gemini Flash · Weekly · 12% used');
+      await expect(quota).not.toContainText('Codex');
+      await expect(quota.getByRole('button')).toHaveCount(0);
+      expect(failures(await measureContainment(page))).toEqual([]);
+      expect(await axeViolations(page)).toEqual([]);
+    });
+  }
+});
+
+test.describe('managed weekly subscription quota without an Antigravity report', () => {
+  test.use({ worldOptions: { paseoUsage: { providers: [] } } });
+
+  for (const width of [1280, 390]) {
+    test(`shows Antigravity plan limits as unavailable at ${width}px @a11y @responsive`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${ORIGIN}/?provider=antigravity`);
+      const quota = card(page, 'Weekly subscription quota');
+      await expect(quota).toContainText('Plan limits unavailable.');
+      await expect(quota).toContainText(
+        'Paseo reports these when its Antigravity quota source is on.',
+      );
+      await expect(quota.getByRole('button')).toHaveCount(0);
+      expect(failures(await measureContainment(page))).toEqual([]);
+      expect(await axeViolations(page)).toEqual([]);
+    });
+  }
+});
+
 // ===========================================================================================================================
 // Layout and accessibility
 // ===========================================================================================================================

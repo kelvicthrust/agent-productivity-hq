@@ -358,6 +358,8 @@ export interface ChatgptAccountsDeps {
   loginWaitMs?: number;
   /** A sign-in finished here. The process starts a ChatGPT-only refresh so the card fills at once instead of at the next timer. */
   onConnected?: () => void;
+  /** The owner pressed Disconnect: anything read through the old connection is dropped by its holders. */
+  onDisconnected?: () => void;
 }
 
 type FlowState = NonNullable<ConnectPollResponse['state']>;
@@ -501,6 +503,7 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
       cancelRunning();
       // The dashboard stops reading. Codex stays signed in, and what was imported stays.
       markChatgptDisconnected(db);
+      deps.onDisconnected?.();
       return status();
     },
 

@@ -15,6 +15,15 @@ const agentOptions = z.object({
 });
 
 const parentLabel = 'paseo.parent-agent-id';
+
+/**
+ * Paseo keys each usage report by the source that produced it. Codex and Claude Code use their own IDs; an Antigravity quota
+ * source can be built in (`antigravity`) or come from a plugin whose ID ends with it (`better-paseo-antigravity`).
+ */
+function quotaProvider(sourceId: string): 'codex' | 'claude' | 'antigravity' | null {
+  if (sourceId === 'codex' || sourceId === 'claude') return sourceId;
+  return /(?:^|[-_.])antigravity$/i.test(sourceId) ? 'antigravity' : null;
+}
 const json = (value: unknown): JsonValue => z.json().parse(JSON.parse(JSON.stringify(value)));
 
 function sessionHandle(
@@ -33,6 +42,42 @@ function sessionHandle(
 /** Borrow the daemon's client and send only the fields HQ's collectors read. */
 export function paseoSource(paseo: PluginHandlerContext['paseo']): PaseoRead {
   return async (request) => {
+    if (request.kind === 'usage') {
+      const result = await paseo.providers.listUsage();
+      return json({
+        fetchedAt: result.fetchedAt,
+        providers: result.providers.flatMap(
+          ({ providerId, status, fetchedAt, nextRefreshAt, windows }) => {
+            const provider = quotaProvider(providerId);
+            if (provider === null) return [];
+            return [
+              {
+                providerId: provider,
+                status,
+                fetchedAt,
+                nextRefreshAt,
+                windows: windows.map((window) => {
+                  const { id, label, usedPct, remainingPct, resetsAt } = window;
+                  const extra = window as { durationSeconds?: unknown; summary?: unknown };
+                  return {
+                    id,
+                    label,
+                    usedPct,
+                    remainingPct,
+                    resetsAt,
+                    ...(typeof extra.durationSeconds === 'number' && {
+                      durationSeconds: extra.durationSeconds,
+                    }),
+                    ...(extra.summary === true && { summary: true }),
+                  };
+                }),
+              },
+            ];
+          },
+        ),
+      });
+    }
+
     const { filter, sort, page } = agentOptions.parse(request.options);
     const result = await paseo.agents.list({
       filter: { ...filter, includeBackground: true },

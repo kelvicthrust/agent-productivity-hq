@@ -461,19 +461,27 @@ describe('the local tokens beside an account figure', () => {
 
 describe('the ChatGPT connection', () => {
   it('starts as nothing the owner did: reading is on and no Connect has finished here', () => {
-    expect(readChatgptConnection(memoryDb())).toEqual({ disconnected: false, connectedAt: null });
+    expect(readChatgptConnection(memoryDb())).toEqual({
+      disconnected: false,
+      connectedAt: null,
+      epoch: 0,
+    });
   });
 
   it('Connect records when it finished; Disconnect stops reading and forgets that, without touching imported data', () => {
     const db = memoryDb();
     replaceDailyTokens(db, 'chatgpt', [{ date: '2026-11-03', tokens: 100 }], NOW);
     markChatgptConnected(db, NOW);
-    expect(readChatgptConnection(db)).toEqual({ disconnected: false, connectedAt: NOW });
+    expect(readChatgptConnection(db)).toEqual({ disconnected: false, connectedAt: NOW, epoch: 0 });
     markChatgptDisconnected(db);
-    expect(readChatgptConnection(db)).toEqual({ disconnected: true, connectedAt: null });
+    expect(readChatgptConnection(db)).toEqual({ disconnected: true, connectedAt: null, epoch: 1 });
     expect(count(db, 'account_daily_tokens')).toBe(1);
     markChatgptConnected(db, NOW + 5);
-    expect(readChatgptConnection(db)).toEqual({ disconnected: false, connectedAt: NOW + 5 });
+    expect(readChatgptConnection(db)).toEqual({
+      disconnected: false,
+      connectedAt: NOW + 5,
+      epoch: 1,
+    });
   });
 });
 

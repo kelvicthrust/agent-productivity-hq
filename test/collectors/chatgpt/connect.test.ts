@@ -106,7 +106,11 @@ describe('Connect with no sign-in yet', () => {
       via: 'codex',
     });
     expect(a.world.scripted.children[0]?.killed).toBe(true);
-    expect(readChatgptConnection(a.world.db)).toEqual({ disconnected: false, connectedAt: NOW });
+    expect(readChatgptConnection(a.world.db)).toEqual({
+      disconnected: false,
+      connectedAt: NOW,
+      epoch: 0,
+    });
     expect(readObserved(a.world.db)?.state).toBe('ok');
     // The process is told, so the card fills at once instead of at the next timer.
     expect(a.connected()).toBe(1);
@@ -391,6 +395,10 @@ describe('what is kept of a sign-in', () => {
 describe('the world the helpers build', () => {
   it('a fresh database has no ChatGPT connection state', () => {
     const w = world(null, { db: memoryDb() });
-    expect(readChatgptConnection(w.db)).toEqual({ disconnected: false, connectedAt: null });
+    expect(readChatgptConnection(w.db)).toEqual({
+      disconnected: false,
+      connectedAt: null,
+      epoch: 0,
+    });
   });
 });

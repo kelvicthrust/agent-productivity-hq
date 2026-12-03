@@ -112,7 +112,11 @@ test('receives the matching IPC handshake from a live child and rejects a differ
       data: { request, read: { ok: true, value: { kind: 'agents' } } },
     })),
   );
-  assert.deepEqual(reads, [{ kind: 'agents', options: { filter: {}, page: { limit: 1 } } }]);
+  assert.deepEqual(reads, [
+    { kind: 'agents', options: { filter: {}, page: { limit: 1 } } },
+    { kind: 'usage' },
+    { kind: 'usage' },
+  ]);
   await assert.rejects(child.issueBrowserTicket());
   assert.equal(await child.attachRemote(host), 53270);
   assert.deepEqual(await child.issueBrowserTicket(), browserTicket);

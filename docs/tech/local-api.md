@@ -13,9 +13,12 @@ weekly reading is unavailable. `/api/sources` carries saved account coverage, in
 available daily token span.
 
 The managed Paseo session reports its mode in `/api/bootstrap` and serves weekly subscription
-readings at `/api/paseo-quota`. This cache is independent of the roster and local token history.
-The explicit per-provider action uses the selected Codex or Claude Code sign-in. Managed
-installations bypass the host-wide Paseo usage RPC because it can invoke unrelated providers.
+readings for Codex, Claude Code and Antigravity at `/api/paseo-quota`. This cache is independent of
+the roster and local token history. It reads the host's Paseo usage report, which Paseo answers from
+its own short cache. When Paseo has no current Codex or Claude Code reading, the response falls back
+to the reading HQ saved: its own scheduled ChatGPT account read for Codex, and the last explicit
+Claude plan check. The explicit per-provider action uses the selected Codex or Claude Code sign-in.
+Antigravity has no direct check: its limits come only from Paseo and are otherwise unavailable.
 
 ### Native Paseo reports
 
@@ -300,15 +303,16 @@ components:
           type: array
           items:
             type: object
-            required: [provider, source, usedPercent, resetsAt, refreshedAt, stale, canCheck, windows]
+            required: [provider, label, source, usedPercent, resetsAt, refreshedAt, stale, canCheck, windows]
             properties:
-              provider: { $ref: "#/components/schemas/Provider" }
-              source: { anyOf: [{ type: string, enum: [paseo, direct] }, { type: "null" }] }
+              provider: { type: string, enum: [codex, claude, antigravity] }
+              label: { type: [string, "null"], description: Label of the general window. For Antigravity it names the model group the headline covers. }
+              source: { anyOf: [{ type: string, enum: [paseo, direct, saved] }, { type: "null" }] }
               usedPercent: { type: [number, "null"], description: Usage of the general seven-day subscription limit }
               resetsAt: { type: [string, "null"], format: date-time }
               refreshedAt: { type: [string, "null"], format: date-time }
               stale: { type: boolean }
-              canCheck: { type: boolean, description: The selected provider can be checked directly }
+              canCheck: { type: boolean, description: The selected provider can be checked directly. Always false for Antigravity. }
               windows:
                 type: array
                 description: Weekly windows scoped to a model, feature, or surface
@@ -320,7 +324,7 @@ components:
                     label: { type: string }
                     usedPercent: { type: number }
                     resetsAt: { type: [string, "null"], format: date-time }
-                    source: { type: string, enum: [paseo, direct] }
+                    source: { type: string, enum: [paseo, direct, saved] }
                     refreshedAt: { type: [string, "null"], format: date-time }
                     stale: { type: boolean }
     Scope:
@@ -897,9 +901,9 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
   /api/paseo-quota:
     get:
-      description: Read the managed Paseo session's weekly subscription percentages, independent of local token counts and roster availability. A passive read returns the current result of a prior explicit check when available.
+      description: Read the managed Paseo session's weekly subscription percentages, independent of local token counts and roster availability. Paseo's report comes first. For Codex and Claude Code, a passive read falls back to the newer of a direct check made in this session (source direct) and the reading HQ saved (source saved). Disconnecting ChatGPT removes the Codex fallback and its check. A passive read never starts a direct check.
       responses:
-        "200": { description: Codex and Claude quota readings, content: { application/json: { schema: { $ref: "#/components/schemas/PaseoQuotaResponse" } } } }
+        "200": { description: Codex, Claude Code and Antigravity quota readings, content: { application/json: { schema: { $ref: "#/components/schemas/PaseoQuotaResponse" } } } }
         "404": { $ref: "#/components/responses/Error" }
   /api/paseo-quota/{provider}/check:
     post:

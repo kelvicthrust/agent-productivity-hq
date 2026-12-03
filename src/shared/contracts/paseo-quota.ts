@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { Instant, Provider } from './common.ts';
+import { ActivityProvider, Instant } from './common.ts';
 
-const QuotaSource = z.enum(['paseo', 'direct']);
+// `saved` is a reading HQ stored earlier: its own ChatGPT account read or the last Claude plan check.
+const QuotaSource = z.enum(['paseo', 'direct', 'saved']);
 
 const PaseoQuotaWindow = z.object({
   id: z.string(),
@@ -15,7 +16,9 @@ const PaseoQuotaWindow = z.object({
 export type PaseoQuotaWindow = z.infer<typeof PaseoQuotaWindow>;
 
 const PaseoProviderQuota = z.object({
-  provider: Provider,
+  provider: ActivityProvider,
+  // The general window's own label. Antigravity's headline is one model group's weekly bucket, so clients name it.
+  label: z.string().nullable(),
   // These fields describe the general seven-day subscription window.
   source: QuotaSource.nullable(),
   usedPercent: z.number().nullable(),

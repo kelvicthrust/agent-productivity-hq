@@ -189,13 +189,13 @@ export function OverviewRoute() {
               )
             )}
             <div className="col-span-12 min-w-0 min-[1280px]:col-span-4 min-[1280px]:col-start-9 min-[1280px]:row-start-1">
-              {filters.provider === 'antigravity' ? null : bootstrap.paseoManaged ? (
+              {bootstrap.paseoManaged ? (
                 <PaseoQuotaCard
                   provider={filters.provider}
                   timeZone={timeZone}
                   today={bootstrap.today}
                 />
-              ) : data ? (
+              ) : filters.provider === 'antigravity' ? null : data ? (
                 <AccountCards
                   accounts={data.coverage.accounts ?? []}
                   reports={data.accounts}

@@ -140,6 +140,8 @@ export interface SessionOptions {
   /** The version the client names itself with in `initialize` (the dashboard's, for the app-server's own logs). */
   clientVersion?: string;
   callTimeoutMs?: number;
+  /** Asked once the child has started and again before `initialized`; false closes the child without another message. */
+  proceed?: () => boolean;
 }
 
 /** What a failed reply is, as one word: the callers choose the sentence. */
@@ -172,6 +174,11 @@ export async function openSession(
     return { kind: 'failed', why: 'error', ...(typeof code === 'string' ? { code } : {}) };
   }
   if (child === null) return { kind: 'absent' };
+  const proceed = options.proceed ?? (() => true);
+  if (!proceed()) {
+    child.kill();
+    return { kind: 'failed', why: 'closed' };
+  }
 
   const session = createSession(child, options.callTimeoutMs);
   const hello = await session.call('initialize', {
@@ -185,6 +192,10 @@ export async function openSession(
   if (failure !== null) {
     session.close();
     return { kind: 'failed', why: failure };
+  }
+  if (!proceed()) {
+    session.close();
+    return { kind: 'failed', why: 'closed' };
   }
   child.send(JSON.stringify({ method: 'initialized', params: {} }));
   return { kind: 'ready', session };

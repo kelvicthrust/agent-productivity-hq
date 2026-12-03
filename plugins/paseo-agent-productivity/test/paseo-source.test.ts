@@ -92,3 +92,59 @@ test('passes the priority and attention filters and projects only the allowed wo
     pageInfo,
   });
 });
+
+test('projects Codex, Claude Code and Antigravity usage reports and leaves other sources out', async () => {
+  const at = '2026-12-02T10:00:00.000Z';
+  const weekly = { id: 'weekly', label: 'Weekly', usedPct: 40, remainingPct: 60, resetsAt: at };
+  const paseo = {
+    providers: {
+      listUsage: async () => ({
+        fetchedAt: at,
+        providers: [
+          {
+            providerId: 'codex',
+            status: 'available',
+            fetchedAt: at,
+            windows: [weekly],
+            planLabel: 'Pro',
+          },
+          { providerId: 'claude', status: 'error', fetchedAt: at, windows: [], error: 'private' },
+          {
+            providerId: 'better-paseo-antigravity',
+            displayName: 'Better Paseo Antigravity (private@example.com)',
+            status: 'available',
+            fetchedAt: at,
+            windows: [
+              { ...weekly, id: 'pro', durationSeconds: 604_800, summary: true, tone: 'default' },
+              { ...weekly, id: 'flash', durationSeconds: 18_000 },
+            ],
+          },
+          { providerId: 'opencode', status: 'available', fetchedAt: at, windows: [weekly] },
+          {
+            providerId: 'not-antigravity-plus',
+            status: 'available',
+            fetchedAt: at,
+            windows: [weekly],
+          },
+        ],
+      }),
+    },
+  } as unknown as PluginHandlerContext['paseo'];
+
+  assert.deepEqual(await paseoSource(paseo)({ kind: 'usage' }), {
+    fetchedAt: at,
+    providers: [
+      { providerId: 'codex', status: 'available', fetchedAt: at, windows: [weekly] },
+      { providerId: 'claude', status: 'error', fetchedAt: at, windows: [] },
+      {
+        providerId: 'antigravity',
+        status: 'available',
+        fetchedAt: at,
+        windows: [
+          { ...weekly, id: 'pro', durationSeconds: 604_800, summary: true },
+          { ...weekly, id: 'flash', durationSeconds: 18_000 },
+        ],
+      },
+    ],
+  });
+});

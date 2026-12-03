@@ -52,7 +52,10 @@ const commandReply = z.object({
 const paseoRead = z.strictObject({
   type: z.literal('paseo-read'),
   id,
-  request: z.strictObject({ kind: z.literal('agents'), options: z.json() }),
+  request: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('agents'), options: z.json() }),
+    z.strictObject({ kind: z.literal('usage') }),
+  ]),
 });
 const dashboardError = z.object({
   type: z.literal('error'),
@@ -372,6 +375,7 @@ function dashboardCommands(
         request.operation === 'workReviewAutomation' ||
         request.operation === 'workReviewSetAutomation' ||
         request.operation === 'workReviewGenerate';
+      // Paseo ends a plugin call after 30 s, so slow operations must answer within 29 s.
       return nativeResult.parse(
         await call({ type: 'native', request }, 'native-result', slowRead ? 29_000 : 12_000),
       ).result;
