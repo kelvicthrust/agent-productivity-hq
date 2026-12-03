@@ -1,14 +1,4 @@
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -97,7 +87,7 @@ describe('warm Codex state template', () => {
     expect(await readdir(destination)).toEqual(['a.sqlite']);
   });
 
-  it('keeps writes from a restored state out of the template even if the template contains a link', async () => {
+  it('does not publish seeded state containing a symbolic link', async () => {
     const { root, destination } = await workspace();
     const warm = createWarmState({ root });
     const signal = new AbortController().signal;
@@ -106,13 +96,26 @@ describe('warm Codex state template', () => {
       await symlink('data.sqlite', join(state, 'state.sqlite'));
     });
 
-    if (!restored) {
-      expect(await readdir(destination)).toEqual([]);
-      return;
-    }
+    expect(restored).toBe(false);
+    expect(await readdir(root)).toEqual([]);
+    expect(await readdir(destination)).toEqual([]);
+  });
 
-    await writeFile(join(destination, 'state.sqlite'), 'private run state');
-    expect(await readFile(join(root, 'seed-key', 'data.sqlite'), 'utf8')).toBe('migrated');
+  it('starts with empty state when an existing template has acquired a symbolic link', async () => {
+    const { root, destination } = await workspace();
+    const warm = createWarmState({ root });
+    const signal = new AbortController().signal;
+    const seed = async ({ state }: { state: string }) => {
+      await writeFile(join(state, 'data.sqlite'), 'migrated');
+    };
+    expect(await warm.restore('key', destination, signal, seed)).toBe(true);
+    await symlink('data.sqlite', join(root, 'seed-key', 'state.sqlite'));
+    const nextDestination = join(destination, '..', 'next-state');
+    await mkdir(nextDestination, { mode: 0o700 });
+
+    expect(await warm.restore('key', nextDestination, signal, seed)).toBe(false);
+    expect(await readdir(nextDestination)).toEqual([]);
+    expect((await stat(nextDestination)).mode & 0o777).toBe(0o700);
   });
 
   it('keeps a build in progress when another runtime’s template is built meanwhile', async () => {
