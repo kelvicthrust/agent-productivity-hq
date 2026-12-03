@@ -115,3 +115,25 @@ export function tableRowOf(bucket: Bucket, providers: readonly ActivityProvider[
   }
   return { prs, tokens, coverage: words.coverageWords[railOf(bucket, providers)] };
 }
+
+/**
+ * Which footnotes the table needs: the generic "Partial" note for a marked Codex or Claude Code figure (a gap in the period),
+ * and the Antigravity note for a marked Antigravity figure (the retained CLI records), so no figure gets an explanation that
+ * isn't its own. With nothing marked the generic note still describes the marker.
+ */
+export function tableFootnotes(
+  buckets: readonly Bucket[],
+  providers: readonly ActivityProvider[],
+): { generic: boolean; antigravity: boolean } {
+  const marked = (provider: ActivityProvider) =>
+    buckets.some((bucket) => {
+      const coverage = providerUsage(bucket, provider);
+      return (
+        (coverage === 'partial' || coverage === 'stale') &&
+        providerTokens(bucket, provider) !== null
+      );
+    });
+  const antigravity = providers.includes('antigravity') && marked('antigravity');
+  const others = providers.some((provider) => provider !== 'antigravity' && marked(provider));
+  return { generic: others || !antigravity, antigravity };
+}

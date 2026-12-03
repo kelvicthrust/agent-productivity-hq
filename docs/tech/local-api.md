@@ -350,7 +350,7 @@ components:
       type: string
       enum: [ok, syncing, none, future]
     TokenCount:
-      description: Provider headline total (owner rule r6). null when coverage is unavailable/none/future; 0 means covered with no activity.
+      description: Provider headline total (owner rule r6). null when coverage is unavailable/none/future, and for Antigravity also when a step in scope has no stored counters (coverage can still be partial or stale); 0 means covered with no activity.
       type: [integer, "null"]
     Bucket:
       type: object
@@ -1314,7 +1314,7 @@ ProviderKpi:
   required: [coverage]
   properties:
     coverage: { $ref: "#/components/schemas/UsageCoverage" }
-    value: { type: [integer, "null"], description: null when coverage is unavailable/none }
+    value: { type: [integer, "null"], description: null when coverage is unavailable/none, and for Antigravity also when a step in scope has no stored counters (coverage can still be partial or stale) }
     note: { type: [string, "null"], enum: ["From <date> only", "Cached; recent days missing", "From the last verified read", null] }
     coveredFrom: { type: [string, "null"], format: date, description: the date the note "From <date> only" names; null otherwise }
 ModelShare:

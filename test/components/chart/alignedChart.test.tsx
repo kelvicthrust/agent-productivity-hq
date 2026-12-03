@@ -706,6 +706,23 @@ describe('chart and table switch', () => {
       ).toBeTruthy();
     });
 
+    it('explains Antigravity-only table figures without claiming a gap in the period', () => {
+      open({
+        buckets: [
+          {
+            ...WEEK[0]!,
+            tokens: { antigravity: 5_000 },
+            usage: { antigravity: 'partial', rail: 'partial' },
+          },
+        ],
+      });
+      expect(screen.getByText('5,000 *')).toBeTruthy();
+      expect(screen.getByText(/Antigravity figures.*retained CLI records/)).toBeTruthy();
+      expect(
+        screen.queryByText(/part of this period is before available history or not yet collected/),
+      ).toBeNull();
+    });
+
     it('makes each period a button that selects it, findable by index, and marks the selected one', () => {
       const onSelect = vi.fn();
       open({ onSelect });

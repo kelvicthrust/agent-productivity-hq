@@ -464,6 +464,7 @@ function SeriesTable({ buckets, providers, selected, disabled, onSelect }: Serie
     borderBottomWidth: 1,
   } as const;
   const { reportData, reportCaption } = useReportStyles();
+  const footnotes = tableFootnotes(buckets, providers);
   const coverageWords = {
     ok: 'Complete',
     partial: 'Partial',
@@ -535,11 +536,13 @@ function SeriesTable({ buckets, providers, selected, disabled, onSelect }: Serie
           })}
         </View>
       </ScrollView>
-      <Text style={reportCaption}>
-        * Partial: part of this period is before available history or not yet collected. Select a
-        period to see its records.
-      </Text>
-      {providers.includes('antigravity') && (
+      {footnotes.generic && (
+        <Text style={reportCaption}>
+          * Partial: part of this period is before available history or not yet collected. Select a
+          period to see its records.
+        </Text>
+      )}
+      {footnotes.antigravity && (
         <Text style={reportCaption}>
           * Antigravity figures are the activity from the last verified read of its retained CLI
           records.
@@ -577,4 +580,22 @@ function TableCell({
       {children}
     </Text>
   );
+}
+
+/** As on the web: the generic "Partial" note for a marked Codex or Claude Code figure, the Antigravity note for a marked Antigravity one. */
+function tableFootnotes(
+  buckets: readonly Bucket[],
+  providers: readonly ActivityProvider[],
+): { generic: boolean; antigravity: boolean } {
+  const marked = (provider: ActivityProvider) =>
+    buckets.some((bucket) => {
+      const coverage = providerUsage(bucket, provider);
+      return (
+        (coverage === 'partial' || coverage === 'stale') &&
+        providerTokens(bucket, provider) !== null
+      );
+    });
+  const antigravity = providers.includes('antigravity') && marked('antigravity');
+  const others = providers.some((provider) => provider !== 'antigravity' && marked(provider));
+  return { generic: others || !antigravity, antigravity };
 }
