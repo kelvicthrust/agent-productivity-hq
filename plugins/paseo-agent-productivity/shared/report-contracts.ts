@@ -315,7 +315,12 @@ export interface AccountStatus {
 export interface ProviderKpi {
   coverage: UsageCoverage;
   value?: number | null | undefined;
-  note?: 'From <date> only' | 'Cached; recent days missing' | null | undefined;
+  note?:
+    | 'From <date> only'
+    | 'Cached; recent days missing'
+    | 'From the last verified read'
+    | null
+    | undefined;
   coveredFrom?: string | null | undefined;
 }
 

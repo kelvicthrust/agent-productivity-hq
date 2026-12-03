@@ -124,7 +124,10 @@ export const ProviderKpi = z.object({
   coverage: UsageCoverage,
   /** null when coverage is unavailable or none. */
   value: Int.nullable().optional(),
-  note: z.enum(['From <date> only', 'Cached; recent days missing']).nullable().optional(),
+  note: z
+    .enum(['From <date> only', 'Cached; recent days missing', 'From the last verified read'])
+    .nullable()
+    .optional(),
   /** The date the note "From <date> only" names; null otherwise. */
   coveredFrom: DateString.nullable().optional(),
 });

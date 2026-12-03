@@ -1315,7 +1315,7 @@ ProviderKpi:
   properties:
     coverage: { $ref: "#/components/schemas/UsageCoverage" }
     value: { type: [integer, "null"], description: null when coverage is unavailable/none }
-    note: { type: [string, "null"], enum: ["From <date> only", "Cached; recent days missing", null] }
+    note: { type: [string, "null"], enum: ["From <date> only", "Cached; recent days missing", "From the last verified read", null] }
     coveredFrom: { type: [string, "null"], format: date, description: the date the note "From <date> only" names; null otherwise }
 ModelShare:
   type: object

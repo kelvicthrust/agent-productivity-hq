@@ -458,6 +458,24 @@ describe('hatching and the patterns', () => {
     expect(bucket(0).querySelector('[data-provider="antigravity"]')).not.toBeNull();
   });
 
+  it('draws a recorded Antigravity zero even with no Codex or Claude Code history', () => {
+    const elapsed: Bucket = {
+      ...WEEK[0]!,
+      prs: null,
+      delivery: 'none',
+      tokens: { codex: null, claude: null, antigravity: 0 },
+      usage: { codex: 'none', claude: 'none', antigravity: 'partial', rail: 'unavailable' },
+    };
+    render(<Host buckets={[elapsed]} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    const cells = within(screen.getByRole('row', { name: /Mon, Nov 2/ })).getAllByRole('cell');
+    expect(cells[3]?.textContent).toBe('0 *');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Chart' }));
+    expect(bucket(0).querySelector('rect.fill-ink-muted')).not.toBeNull();
+  });
+
   it('stipples unavailable history with dots, so diagonal hatching only means Claude Code', () => {
     const { container } = render(<Host buckets={[...emptyHistory(2), WEEK[0]!]} />);
     const [claude, unavailable] = [...container.querySelectorAll('pattern')];

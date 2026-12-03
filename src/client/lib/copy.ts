@@ -195,6 +195,7 @@ export const COVERAGE_PHRASES = {
   historyUnavailableForPeriod: 'History unavailable for this period.',
   noTrackedRepos: 'No tracked repos',
   cachedRecentDaysMissing: 'Cached; recent days missing',
+  lastVerifiedRead: 'Activity from the last verified read',
   fromDateOnly: (date: string) => `From ${date} only`,
 } as const;
 

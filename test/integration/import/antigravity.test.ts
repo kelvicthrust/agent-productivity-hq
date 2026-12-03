@@ -279,6 +279,10 @@ it('reports the model recorded in a period when an Antigravity session changes m
     expect(buildRecords(db, filters, { limit: 30 }, ctx).sessions).toEqual([
       expect.objectContaining({ provider: 'antigravity', model: 'earlier-model', tokens: 15 }),
     ]);
+    const scope = resolveUsageScope(db, filters, ctx);
+    expect(buildRoots(db, scope, { groupKey: '__unknown', limit: 15 }).unknownRelationship).toEqual(
+      [expect.objectContaining({ provider: 'antigravity', model: 'earlier-model', tokens: 15 })],
+    );
   } finally {
     machine.close();
   }
@@ -378,6 +382,27 @@ it('keeps Codex and Claude Code coverage and totals unchanged when Antigravity i
     expect(overview.kpis.localTokens?.codex?.value).toBe(25);
     expect(overview.kpis.localTokens?.claude?.value).toBe(0);
     expect(overview.kpis.localTokens?.antigravity?.value).toBe(15);
+  } finally {
+    machine.close();
+  }
+});
+
+it('explains a stale Antigravity total as the last verified read, not as missing recent days', async () => {
+  const { file, machine } = workspace();
+  const ctx = { nowMs: T0, timezone: TZ };
+  const filters = { start: '2026-11-05', end: '2026-11-05', provider: 'antigravity' };
+  try {
+    writeFileSync(file, line(5, old) + line(6, T0));
+    await machine.refresh();
+    machine.tick(1_000);
+    // A later read of the same conversation fails: what is shown stays the last verified read.
+    writeFileSync(file, line(7, T0) + '{');
+    expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'failed' });
+    expect(buildOverview(machine.db, filters, ctx).kpis.localTokens?.antigravity).toMatchObject({
+      coverage: 'stale',
+      value: 30,
+      note: 'From the last verified read',
+    });
   } finally {
     machine.close();
   }

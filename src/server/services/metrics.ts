@@ -504,7 +504,7 @@ export function buildOverview(
     const recorded = antigravityCoverage(elapsed, frame.antigravity, today);
     const mine = facts.filter((fact) => fact.provider === 'antigravity');
     // A step without a counter makes the total unmeasured: the tile says so instead of printing a partial sum.
-    localTokens.antigravity = mine.some((fact) => fact.tokens === null)
+    const antigravityKpi: ProviderKpi = mine.some((fact) => fact.tokens === null)
       ? { coverage: recorded, value: null, note: null, coveredFrom: null }
       : providerKpi(
           recorded,
@@ -514,6 +514,11 @@ export function buildOverview(
             oldestDate: frame.antigravity.coveredFrom,
           },
         );
+    // A stale Antigravity source means some retained conversation failed its last read, not that recent days are missing.
+    localTokens.antigravity =
+      recorded === 'stale' && antigravityKpi.value != null
+        ? { ...antigravityKpi, note: 'From the last verified read' }
+        : antigravityKpi;
   }
   // "No local records": no in-scope provider has covered dates, so a count of 0 would be a claim nobody can make.
   const hasLocal = providers.some(

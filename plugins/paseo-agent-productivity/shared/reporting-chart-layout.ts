@@ -110,7 +110,7 @@ export type UsageShape =
   | { kind: 'unavailable'; rect: Rect }
   /** `hatch` is set when the rail has no coverage but a provider with its own coverage is drawn: the unavailable panel behind it. */
   | { kind: 'stack'; segments: UsageSegment[]; hatch?: Rect }
-  | { kind: 'zero'; rect: Rect }
+  | { kind: 'zero'; rect: Rect; hatch?: Rect }
   | { kind: 'empty' };
 
 export type RailShape = { kind: 'complete' | 'partial' | 'none'; rect: Rect } | { kind: 'empty' };
@@ -322,10 +322,13 @@ export function layoutAlignedChart(
         usageShape = uncovered
           ? { kind: 'stack', segments, hatch: rect(x0, bTop, band, bH) }
           : { kind: 'stack', segments };
+      } else if (anyNumber && total === 0) {
+        // A recorded zero is drawn too, over the unavailable hatching when the rail has no coverage.
+        const tick = rect(barX, bTop + bH - 1.5, barWidth, 1.5);
+        usageShape = uncovered
+          ? { kind: 'zero', rect: tick, hatch: rect(x0, bTop, band, bH) }
+          : { kind: 'zero', rect: tick };
       } else if (uncovered) usageShape = { kind: 'unavailable', rect: rect(x0, bTop, band, bH) };
-      else if (anyNumber && total === 0) {
-        usageShape = { kind: 'zero', rect: rect(barX, bTop + bH - 1.5, barWidth, 1.5) };
-      }
       railShape = uncovered
         ? { kind: 'none', rect: railRect }
         : { kind: rail === 'ok' ? 'complete' : 'partial', rect: railRect };

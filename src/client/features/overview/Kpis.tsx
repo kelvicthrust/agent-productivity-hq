@@ -202,6 +202,7 @@ function noFigure(coverage: string): string {
  */
 function noteFor(note: string | null | undefined, coveredFrom: string | null | undefined) {
   if (note === 'Cached; recent days missing') return COVERAGE_PHRASES.cachedRecentDaysMissing;
+  if (note === 'From the last verified read') return COVERAGE_PHRASES.lastVerifiedRead;
   if (note === 'From <date> only' && coveredFrom) {
     return COVERAGE_PHRASES.fromDateOnly(formatDayLong(coveredFrom));
   }

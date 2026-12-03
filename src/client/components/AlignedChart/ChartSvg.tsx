@@ -66,6 +66,9 @@ function BucketMarks({ shape, ids }: { shape: BucketShape; ids: PatternIds }) {
             />
           ),
         )}
+      {usage.kind === 'zero' && usage.hatch && (
+        <rect {...usage.hatch} fill={url(ids.unavailable)} />
+      )}
       {usage.kind === 'zero' && <rect {...usage.rect} className="fill-ink-muted" />}
 
       {rail.kind === 'complete' && <rect {...rail.rect} className="fill-border-strong" />}

@@ -371,6 +371,10 @@ function Kpis({
   const deliveryWidth = gridWidth(width, desktop ? 3 : medium ? 4 : 6);
   const tokensWidth = gridWidth(width, desktop ? 3 : medium ? 4 : 12);
   const splitTokens = (tokensWidth ?? 0) >= 234;
+  const tokenProviders = tokenProvidersIn(
+    scope.provider,
+    kpis.localTokens?.antigravity !== undefined,
+  );
   const noSessions = merged?.delivery === 'future' ? periodNotHappened : 'No local records';
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
@@ -436,71 +440,81 @@ function Kpis({
             gap: splitTokens ? 12 : 8,
           }}
         >
-          {tokenProvidersIn(scope.provider, kpis.localTokens?.antigravity !== undefined).map(
-            (provider) => {
-              const tokens = kpis.localTokens?.[provider];
-              if (!tokens) return null;
-              const note =
-                tokens.note === 'From <date> only' && tokens.coveredFrom
-                  ? `From ${formatDay(tokens.coveredFrom)} only`
-                  : tokens.note === 'Cached; recent days missing'
-                    ? 'Cached; recent days missing'
+          {tokenProviders.map((provider) => {
+            const tokens = kpis.localTokens?.[provider];
+            if (!tokens) return null;
+            const note =
+              tokens.note === 'From <date> only' && tokens.coveredFrom
+                ? `From ${formatDay(tokens.coveredFrom)} only`
+                : tokens.note === 'Cached; recent days missing'
+                  ? 'Cached; recent days missing'
+                  : tokens.note === 'From the last verified read'
+                    ? 'Activity from the last verified read'
                     : undefined;
-              return (
-                <View key={provider} style={splitTokens ? { flex: 1, minWidth: 0 } : undefined}>
-                  <View
-                    style={{
-                      flexDirection: splitTokens ? 'column' : 'row',
-                      alignItems: splitTokens ? 'flex-start' : 'baseline',
-                      justifyContent: 'space-between',
-                      columnGap: 12,
-                    }}
-                  >
-                    <ReportProviderLabel provider={provider} />
-                    {tokens.value == null ? (
-                      <Text
-                        style={[
-                          reportData,
-                          {
-                            color: colors['text-muted'],
-                            flexShrink: 1,
-                            textAlign: splitTokens ? 'left' : 'right',
-                            paddingVertical: splitTokens ? 6 : 0,
-                          },
-                        ]}
-                      >
-                        {tokens.coverage === 'future'
-                          ? periodNotHappened
-                          : provider === 'antigravity' &&
-                              (tokens.coverage === 'partial' || tokens.coverage === 'stale')
-                            ? 'Token totals unavailable'
-                            : coverageLabel(tokens.coverage)}
-                      </Text>
-                    ) : (
-                      <View style={{ alignItems: splitTokens ? 'flex-start' : 'flex-end' }}>
-                        <Metric small>{compact(tokens.value)}</Metric>
-                        {trend && (
-                          <View style={{ marginTop: 4 }}>
-                            <Sparkline
-                              values={trend.map((bucket) => bucket.tokens[provider] ?? null)}
-                              color={
-                                provider === 'antigravity'
-                                  ? colors.action
-                                  : colors[`series-${provider}`]
-                              }
-                              name={providerNames[provider]}
-                              format={compact}
-                            />
-                          </View>
-                        )}
-                      </View>
-                    )}
-                  </View>
-                  {note && tokens.value != null && <Text style={reportCaption}>{note}</Text>}
+            return (
+              <View
+                key={provider}
+                style={
+                  splitTokens
+                    ? // As on the web: Codex and Claude Code side by side, Antigravity on a full-width row below them.
+                      provider === 'antigravity' && tokenProviders.length > 2
+                      ? { flexBasis: '100%', minWidth: 0 }
+                      : { flex: 1, minWidth: 0 }
+                    : undefined
+                }
+              >
+                <View
+                  style={{
+                    flexDirection: splitTokens ? 'column' : 'row',
+                    alignItems: splitTokens ? 'flex-start' : 'baseline',
+                    justifyContent: 'space-between',
+                    columnGap: 12,
+                  }}
+                >
+                  <ReportProviderLabel provider={provider} />
+                  {tokens.value == null ? (
+                    <Text
+                      style={[
+                        reportData,
+                        {
+                          color: colors['text-muted'],
+                          flexShrink: 1,
+                          textAlign: splitTokens ? 'left' : 'right',
+                          paddingVertical: splitTokens ? 6 : 0,
+                        },
+                      ]}
+                    >
+                      {tokens.coverage === 'future'
+                        ? periodNotHappened
+                        : provider === 'antigravity' &&
+                            (tokens.coverage === 'partial' || tokens.coverage === 'stale')
+                          ? 'Token totals unavailable'
+                          : coverageLabel(tokens.coverage)}
+                    </Text>
+                  ) : (
+                    <View style={{ alignItems: splitTokens ? 'flex-start' : 'flex-end' }}>
+                      <Metric small>{compact(tokens.value)}</Metric>
+                      {trend && (
+                        <View style={{ marginTop: 4 }}>
+                          <Sparkline
+                            values={trend.map((bucket) => bucket.tokens[provider] ?? null)}
+                            color={
+                              provider === 'antigravity'
+                                ? colors.action
+                                : colors[`series-${provider}`]
+                            }
+                            name={providerNames[provider]}
+                            format={compact}
+                          />
+                        </View>
+                      )}
+                    </View>
+                  )}
                 </View>
-              );
-            },
-          )}
+                {note && tokens.value != null && <Text style={reportCaption}>{note}</Text>}
+              </View>
+            );
+          })}
         </View>
       </Tile>
       <Tile
