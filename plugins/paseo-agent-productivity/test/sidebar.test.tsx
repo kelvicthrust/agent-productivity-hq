@@ -900,8 +900,11 @@ it('opens live HQ in Paseo, navigates only matched agents, and uses the explicit
             {
               ...quota,
               provider: 'antigravity',
-              usedPercent: 38,
-              windows: [{ ...quota.windows[0], id: 'gemini', label: 'Gemini · Weekly' }],
+              label: 'Gemini Pro · Weekly',
+              usedPercent: 37.2,
+              windows: [
+                { ...quota.windows[0], id: 'gemini', label: 'Gemini · Weekly', usedPercent: 22.4 },
+              ],
             },
           ],
         });
@@ -958,6 +961,7 @@ it('opens live HQ in Paseo, navigates only matched agents, and uses the explicit
   fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
   expect(screen.getByRole('heading', { name: 'Weekly subscription quota' })).toBeTruthy();
   expect(screen.getByText('38%')).toBeTruthy();
+  expect(screen.getByText('Gemini Pro · Weekly')).toBeTruthy();
   expect(screen.getByText('Gemini · Weekly · 23% used')).toBeTruthy();
   expect(screen.queryByText('25%')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Check Antigravity directly' })).toBeNull();
