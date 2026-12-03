@@ -5,6 +5,7 @@ import type { NetFetch, NetInit } from '../collectors/github/ports.ts';
 //
 //   https://api.github.com   GET any path (with its query), and POST /graphql
 //   https://github.com       POST /login/device/code and POST /login/oauth/access_token (the device flow and the refresh)
+//   https://api.anthropic.com GET /api/oauth/usage in the dedicated Claude plan-check scope
 //   https://api.openai.com    GET /v1/models and POST /v1/responses in the Work Review inference scope
 //   https://auth.openai.com   GET /.well-known/jwks.json and POST OAuth token/revoke in the Work Review sign-in scope
 //
@@ -62,6 +63,7 @@ export class NetError extends Error {
 
 export const API_HOST = 'api.github.com';
 export const OAUTH_HOST = 'github.com';
+export const CLAUDE_PLAN_LIMITS_URL = 'https://api.anthropic.com/api/oauth/usage';
 export const WORK_REVIEW_MODELS_URL = 'https://api.openai.com/v1/models';
 export const WORK_REVIEW_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 export const WORK_REVIEW_JWKS_URL = 'https://auth.openai.com/.well-known/jwks.json';
@@ -81,7 +83,7 @@ export interface NetOptions {
   /** How long one request may take, in milliseconds. */
   timeoutMs?: number;
   /** Each opt-in integration receives only its own destinations. The default is the GitHub scope. */
-  scope?: 'work-review' | 'work-review-auth';
+  scope?: 'claude-plan' | 'work-review' | 'work-review-auth';
 }
 
 /** True when the allowlist does not name this request. Looks only at the URL, the method and whether there is a body. */
@@ -109,6 +111,8 @@ function matchesScope(
   hasBody: boolean,
 ): boolean {
   switch (scope) {
+    case 'claude-plan':
+      return target === CLAUDE_PLAN_LIMITS_URL && method === 'GET' && !hasBody;
     case 'work-review':
       return (
         (target === WORK_REVIEW_MODELS_URL && method === 'GET' && !hasBody) ||

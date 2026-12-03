@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { BootDeps, RunningServer } from './boot.ts';
 import type { PaseoListOptions, PaseoListResult } from './collectors/paseo/agents.ts';
 import type { ServerConfig } from './lib/config.ts';
-import { Int, LinkClass } from '../shared/contracts/common.ts';
+import { Int, LinkClass, Provider } from '../shared/contracts/common.ts';
 import { ErrorEnvelope } from '../shared/contracts/errors.ts';
 import { FilterQuery, LimitQuery } from '../shared/contracts/filters.ts';
 import { OverviewResponse } from '../shared/contracts/overview.ts';
@@ -108,7 +108,7 @@ const repoId = z
   .refine((id) => !/\/(?:\.|\.\.)$/.test(id));
 const repo = z.strictObject({ id: repoId });
 const discover = GithubRepoAccount.extend({ page: z.number().int().positive() }).strict();
-const fallback = z.strictObject({ provider: z.literal('codex') });
+const fallback = z.strictObject({ provider: Provider });
 const repoPath = (value: unknown) =>
   '/api/repos/' + repo.parse(value).id.split('/').map(encodeURIComponent).join('/');
 

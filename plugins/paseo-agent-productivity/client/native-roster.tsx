@@ -424,7 +424,15 @@ function QuotaRow({
 
   const button = quota?.canCheck && (
     <NativeButton
-      label={check.busy ? `Checking ${name}…` : `Check ${name} directly`}
+      label={
+        check.busy
+          ? `Checking ${name}…`
+          : inline && provider === 'claude'
+            ? refreshed
+              ? 'Check plan limits again'
+              : 'Show Claude plan limits'
+            : `Check ${name} directly`
+      }
       disabled={check.busy}
       onPress={() =>
         void check.run(async (signal) => {
@@ -441,7 +449,9 @@ function QuotaRow({
       ? `${quota.usedPercent}% used this week`
       : provider === 'antigravity'
         ? 'Plan limits unavailable'
-        : 'Weekly quota unavailable';
+        : inline && !refreshed
+          ? 'Not checked yet'
+          : 'Weekly quota unavailable';
   const windows = quota?.windows?.map((window) => {
     const windowReset = formatQuotaTime(window.resetsAt, timezone);
     const label = `${window.label} · ${window.usedPercent}% used`;

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { ClaudePlanLimitsState } from '../../../shared/contracts/sources.ts';
 import { inTransaction, type Db } from '../open.ts';
 import { getMeta, setMeta } from './meta.ts';
 
@@ -494,4 +496,67 @@ export function readRecentClaudeCwds(db: Db, since: number, limit = 200): string
     )
     .all(since, limit) as { cwd: string }[];
   return rows.map((row) => row.cwd);
+}
+
+// ---- Claude plan-limit observations -----------------------------------------------------------------------------------------
+
+const CLAUDE_PLAN_OUTCOME = 'claude_plan_outcome:';
+const ClaudePlanOutcomeSchema = z.object({
+  state: ClaudePlanLimitsState.exclude(['unchecked']),
+  checkedAt: z.int().nonnegative(),
+  retryAt: z.int().nonnegative().nullable(),
+  snapshot: z
+    .object({
+      fetchedAt: z.int().nonnegative(),
+      rateLimits: z
+        .array(
+          z.object({
+            limitId: z.string().regex(LIMIT_ID),
+            usedPercent: z.number().min(0).max(100),
+            windowMinutes: z.int().positive().nullable(),
+            resetsAt: z.int().nonnegative().nullable(),
+          }),
+        )
+        .min(1),
+    })
+    .nullable(),
+});
+export type ClaudePlanOutcome = z.infer<typeof ClaudePlanOutcomeSchema>;
+
+export function readClaudePlanOutcome(db: Db, profile: string): ClaudePlanOutcome | null {
+  const value = getMeta(db, CLAUDE_PLAN_OUTCOME + profile);
+  if (value === null) return null;
+  try {
+    const parsed = ClaudePlanOutcomeSchema.safeParse(JSON.parse(value));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Historical status-line rows keep their source and can fill in the last captured window on upgrade. */
+export function retainLegacyClaudeSnapshot(
+  db: Db,
+  limits: readonly RateLimitInput[],
+  capturedAt: number,
+): void {
+  if (limits.length === 0) return;
+  const saved = readAccountSnapshot(db, 'claude');
+  if (saved.fetchedAt === null || saved.fetchedAt < capturedAt) {
+    replaceRateLimits(db, 'claude', limits, capturedAt);
+  }
+}
+
+/** Commit each profile's latest attempt and last successful windows in one write. */
+export function writeClaudePlanOutcome(
+  db: Db,
+  profile: string,
+  outcome: Omit<ClaudePlanOutcome, 'snapshot'>,
+  limits?: readonly RateLimitInput[],
+): void {
+  const snapshot =
+    limits === undefined
+      ? (readClaudePlanOutcome(db, profile)?.snapshot ?? null)
+      : { fetchedAt: outcome.checkedAt, rateLimits: limits };
+  setMeta(db, CLAUDE_PLAN_OUTCOME + profile, JSON.stringify({ ...outcome, snapshot }));
 }

@@ -1,14 +1,18 @@
 import { Hono } from 'hono';
 import { ApiError } from '../../../shared/contracts/errors.ts';
 import type { GithubAccounts } from '../../collectors/github/ports.ts';
-import { CapturePreviewAction, UsageCaptureRequest } from '../../../shared/contracts/accounts.ts';
+import {
+  CapturePreviewAction,
+  ClaudePlanLimitsCheckRequest,
+  UsageCaptureRequest,
+} from '../../../shared/contracts/accounts.ts';
 import type { ChatgptAccounts } from '../../services/accounts.ts';
 import type { ClaudeAccounts } from '../../services/claude-account.ts';
 import type { HttpEnv } from '../errors.ts';
 
 // The account routes (local-api › Accounts). M6 serves GitHub: connect (gh, or the App device flow), poll, disconnect, and the
 // App's client ID. M9 serves ChatGPT: connect (Codex's own browser sign-in), poll and disconnect, over services/accounts.ts, and the Claude
-// plan limits switch (preview, then turn on or off; it edits only the `statusLine` of Claude Code's settings). A process that was given no ChatGPT service (the integration is not there) answers
+// plan-usage capture (preview and the manual setup and removal actions). A process that was given no ChatGPT service (the integration is not there) answers
 // with a plain 422, not a guess, and Claude has no sign-in at all. None of these routes takes, returns or logs a token: GitHub's live in the Keychain, and ChatGPT's are Codex's own.
 
 type Account = 'github' | 'chatgpt' | 'claude';
@@ -48,6 +52,7 @@ export function accountRoutes(deps: {
   chatgpt?: ChatgptAccounts | undefined;
   /** The Claude plan-usage capture (services/claude-account.ts). Without it the two capture routes say so. */
   claude?: ClaudeAccounts | undefined;
+  paseoManaged?: boolean;
   disconnectChatgpt?: (
     disconnect: ChatgptAccounts['disconnect'],
   ) => Promise<ReturnType<ChatgptAccounts['disconnect']>>;
@@ -64,7 +69,7 @@ export function accountRoutes(deps: {
       case 'claude':
         throw new ApiError(
           'invalid_input',
-          'Turn on Claude plan limits in Sources; they need no sign-in.',
+          'Use Sources to check plan limits with your Claude Code sign-in.',
           { status: 422 },
         );
     }
@@ -101,6 +106,7 @@ export function accountRoutes(deps: {
     }
   });
 
+  // The protected POST is the only entry point for a Claude Code OAuth read and plan check.
   const claudeOf = (): ClaudeAccounts => {
     if (!deps.claude) {
       throw new ApiError('invalid_input', 'Claude plan limits aren’t available in this session.', {
@@ -109,12 +115,29 @@ export function accountRoutes(deps: {
     }
     return deps.claude;
   };
+  app.post('/api/accounts/claude/plan-limits/check', async (c) => {
+    if (deps.paseoManaged) {
+      throw new ApiError('invalid_input', 'Use the weekly quota check in this Paseo session.', {
+        status: 422,
+      });
+    }
+    const request = ClaudePlanLimitsCheckRequest.safeParse(
+      Object.keys(c.req.query()).length === 0 ? await readJson(c.req.raw) : null,
+    );
+    if (!request.success) {
+      throw new ApiError(
+        'invalid_input',
+        'Send an empty body for a plan check, or set mode to refresh for previously checked limits.',
+      );
+    }
+    return c.json(await claudeOf().check(request.data.mode));
+  });
 
   app.get('/api/accounts/claude/usage-capture/preview', async (c) => {
     const claude = claudeOf();
-    const action = CapturePreviewAction.safeParse(c.req.query('action') ?? 'install');
+    const action = CapturePreviewAction.safeParse(c.req.query('action') ?? 'remove');
     if (!action.success)
-      throw new ApiError('invalid_input', 'Use action=install or action=remove.');
+      throw new ApiError('invalid_input', 'Only the legacy capture removal preview is available.');
     return c.json(await claude.preview(action.data));
   });
   app.put('/api/accounts/claude/usage-capture', async (c) => {
@@ -124,8 +147,7 @@ export function accountRoutes(deps: {
       throw new ApiError('invalid_input', 'Some values are not valid.', {
         details: {
           fields: {
-            action:
-              'Send {"action":"turn_on","confirm":"<previewDigest>"} or {"action":"turn_off"}.',
+            action: 'Send begin_remove or verify_remove for legacy capture.',
           },
         },
       });

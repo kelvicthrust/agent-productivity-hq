@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useRef, useState } from 'react';
 import { StatusTag } from '../../../components/StatusTag';
-import { useCaptureChange, type Account, type CaptureAction } from '../../../lib/accounts';
+import { useCaptureChange, useClaudePlanLimitsCheck, type Account } from '../../../lib/accounts';
 import { useBootstrap } from '../../../lib/bootstrap';
 import {
   CLAUDE_PLAN_COPY,
@@ -19,30 +19,30 @@ import { Alert, BUTTON, ROW } from './parts';
 
 const COPY = ACCOUNTS_COPY.claude;
 
-/**
- * Claude plan limits: a switch that has Claude Code's status line report its 5-hour and weekly limits to HQ. No credential is read.
- * In a Paseo session Paseo reports Claude's limits itself, so the row is shown there only to turn an existing switch off.
- */
 export function ClaudeRow({ card, removalOnly = false }: { card: Account; removalOnly?: boolean }) {
   const toast = useToast();
   const bootstrap = useBootstrap().data;
-  const change = useCaptureChange();
-  const [open, setOpen] = useState<CaptureAction | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const now = useNow(null);
-  const report = card.planLimits?.report;
+  const check = useClaudePlanLimitsCheck();
+  const removal = useCaptureChange();
+  const [open, setOpen] = useState(false);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const removalButton = useRef<HTMLButtonElement>(null);
+  const plan = card.planLimits;
+  const retryAt = plan?.retryAt ?? null;
+  const now = useNow(retryAt);
+  const coolingDown = retryAt !== null && Date.parse(retryAt) > now;
+  const report = plan?.report;
   const status = claudePlanPresentation(card);
   const health = card.captureHealth;
-  // On, or a record HQ still has to clean up (an earlier version paused it): the switch offers Turn off.
-  const isOn = card.via === 'statusline' || (health?.recorded ?? false);
 
   const when = (instant: string): string =>
     formatWhen(instant, bootstrap ? { timeZone: bootstrap.timezone, today: bootstrap.today } : {});
+  const guidance = coolingDown ? CLAUDE_PLAN_COPY.activeCooldown(when(retryAt)) : status.guidance;
 
-  function close() {
-    setOpen(null);
-    change.reset();
-    button.current?.focus();
+  function closePreview(removed = false) {
+    setOpen(false);
+    removal.reset();
+    (removed ? checkButton.current : removalButton.current)?.focus();
   }
 
   return (
@@ -51,12 +51,25 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
         <b className="text-copy font-bold text-ink">{COPY.title}</b>
         {!removalOnly && (
           <span role="status">
-            <StatusTag kind={status.kind}>{status.text}</StatusTag>
+            {check.isPending ? (
+              <StatusTag kind="checking">{COPY.checking}</StatusTag>
+            ) : (
+              <StatusTag kind={status.kind}>{status.text}</StatusTag>
+            )}
           </span>
         )}
       </div>
       <div className="flex min-w-0 flex-col gap-1 text-caption text-ink-muted">
-        {!removalOnly && <p id="claude-plan-description">{SOURCES_COPY.accounts.purpose.claude}</p>}
+        {!removalOnly && (
+          <p id="claude-plan-check-description">
+            {report?.provenance === 'claude_code_oauth'
+              ? SOURCES_COPY.accounts.claudeRefresh
+              : SOURCES_COPY.accounts.purpose.claude}
+          </p>
+        )}
+        {!removalOnly && plan?.lastCheckedAt && (
+          <p>{CLAUDE_PLAN_COPY.lastChecked(when(plan.lastCheckedAt))}</p>
+        )}
         {!removalOnly && report && (
           <>
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -75,14 +88,19 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
                 </li>
               ))}
             </ul>
-            <p>
-              {report.stale
-                ? CLAUDE_PLAN_COPY.staleReport(when(report.refreshedAt))
-                : CLAUDE_PLAN_COPY.reported(when(report.refreshedAt))}
-            </p>
+            {report.provenance === 'claude_statusline' ? (
+              <p>{CLAUDE_PLAN_COPY.legacyReport(when(report.refreshedAt))}</p>
+            ) : (
+              report.stale && <p>{CLAUDE_PLAN_COPY.staleReport(when(report.refreshedAt))}</p>
+            )}
           </>
         )}
-        {!removalOnly && status.guidance && <Alert>{status.guidance}</Alert>}
+        {!removalOnly &&
+          (check.isError ? (
+            <Alert>{COPY.checkFailed}</Alert>
+          ) : (
+            guidance && <Alert>{guidance}</Alert>
+          ))}
         <a
           href="https://claude.ai/settings/usage"
           target="_blank"
@@ -91,22 +109,38 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
         >
           View usage on Claude.ai
         </a>
+        {health?.recorded && <p>{COPY.legacyHook}</p>}
+        {health?.state === 'state_unreadable' && <p>{COPY.recordUnreadable}</p>}
       </div>
       <div className="flex flex-wrap justify-end gap-2 max-[719px]:justify-start">
-        {(isOn || !removalOnly) && (
+        {!removalOnly && (
           <Button
-            ref={button}
-            label={isOn ? COPY.turnOff : COPY.turnOn}
+            ref={checkButton}
+            label={plan?.lastCheckedAt ? COPY.checkAgain : COPY.check}
             size="sm"
             variant="secondary"
             className={BUTTON}
-            aria-describedby={removalOnly ? undefined : 'claude-plan-description'}
-            aria-expanded={open !== null}
-            aria-disabled={change.isPending || undefined}
+            aria-describedby="claude-plan-check-description"
+            aria-busy={check.isPending || undefined}
+            aria-disabled={check.isPending || coolingDown || undefined}
             onClick={() => {
-              if (change.isPending) return;
-              change.reset();
-              setOpen(isOn ? 'remove' : 'install');
+              if (!check.isPending && !coolingDown) check.mutate();
+            }}
+          />
+        )}
+        {health?.recorded && (
+          <Button
+            ref={removalButton}
+            label={COPY.remove}
+            size="sm"
+            variant="secondary"
+            className={BUTTON}
+            aria-expanded={open}
+            aria-disabled={removal.isPending || undefined}
+            onClick={() => {
+              if (removal.isPending) return;
+              removal.reset();
+              setOpen(true);
             }}
           />
         )}
@@ -114,23 +148,19 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
 
       {open && (
         <CapturePanel
-          key={open}
-          action={open}
-          pending={change.isPending}
-          refusal={change.isError ? refusalOf(change.error, ACCOUNTS_COPY.fallback) : null}
+          pending={removal.isPending}
+          refusal={removal.isError ? refusalOf(removal.error, ACCOUNTS_COPY.fallback) : null}
           onClose={() => {
-            if (!change.isPending) close();
+            if (!removal.isPending) closePreview();
           }}
-          onSubmit={(digest) => {
-            if (change.isPending) return;
-            change.mutate(
-              open === 'install' && digest !== null
-                ? { action: 'turn_on', confirm: digest }
-                : { action: 'turn_off' },
+          onSubmit={() => {
+            if (removal.isPending) return;
+            removal.mutate(
+              { action: 'verify_remove' },
               {
                 onSuccess: () => {
-                  toast({ body: open === 'install' ? COPY.on : COPY.off });
-                  close();
+                  closePreview(true);
+                  toast({ body: COPY.removed });
                 },
               },
             );

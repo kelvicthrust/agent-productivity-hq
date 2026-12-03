@@ -132,11 +132,13 @@ Use supported existing sign-in when available. Request only the relevant Claude/
 
 This is the required setup experience, not a claim that any provider login supplies a complete data feed. Connection success, local-read access, subscription-report availability, and historical coverage are separate states. If a source cannot be supported within this setup boundary, disclose that source as unavailable and return the concrete integration limitation to Product before introducing another credential/configuration step or reducing the core experience. No provider authentication or personal source access was exercised here. [Connection evidence and limits](docs/product/discovery-evidence.md#automatic-local-setup-and-connection-evidence) records what the public documentation establishes.
 
-Claude plan limits are optional and need no sign-in. In Paseo, Paseo reports them. Otherwise the
-owner turns on **Claude plan limits** in Sources & repos: after previewing the one `statusLine` change,
-HQ reads the 5-hour and weekly percentages and reset times Claude Code passes its status line as the
-owner works, and **Turn off** restores the original. HQ never reads a Claude credential for them.
-Local Claude Code token history imports independently.
+Claude plan limits are optional. In Sources & repos, **Show Claude plan limits** checks the
+active local Claude Code sign-in, which HQ reads with Apple's `security` tool as Claude Code and Paseo do, so macOS does not
+ask for approval, and explains that, after a successful reading, pressing
+**Refresh** or **Refresh all** checks the same profile again. The result carries provider
+percentages, reset times and the time of the check. Setup, page loads, scheduled refreshes and
+single-source actions leave that sign-in alone. The owner approved this narrow exception to
+P-42/P-43 for the undocumented subscription endpoint. Local Claude Code token history imports independently.
 
 Setup and Sources support searching the connected GitHub account’s accessible repositories and
 tracking individual results or pasted repository URLs. The account list is for discovery only.
@@ -220,7 +222,7 @@ No numerical adoption, speed, retention, or productivity-improvement target has 
 - **Claude Code background work:** while the owner's Claude Code hooks are on, HQ reports the in-flight subagents, shell jobs, and monitors Claude Code lists when a turn ends, with no separate setting. HQ shows the counts and when Claude reported them. It uses a matching child transcript for a subagent row when available. Task metadata stays in memory on the Mac and the roster remains view-only. [HQ status guide](docs/product/hq.md#where-the-status-comes-from)
 - **In scope for the Paseo plugin:** setup, the illustrated HQ, historical reports, PR evidence decisions, source and repository management, Work Review, and workspace badges for pending native input, explicit workflow handoffs, and recorded PDLC owner requests. An opt-in suggestion also checks for a final **Your actions** section in the latest completed reply. The badges can appear during background activity. See [workflow handoffs](docs/delivery/setup.md#show-workflow-handoffs-in-the-paseo-sidebar) and [owner browser access](docs/delivery/setup.md#open-agent-hq-from-paseo-desktop) for reset and Claude Code settings.
 - Team analytics, employee comparison, rankings, automated output-quality judgments, a productivity score, or causal claims about agents’ effectiveness.
-- Remote source-machine selection, multi-machine sync, hosted dashboard accounts, public sharing, billing reconciliation, provider setting changes (except two opt-in switches the owner turns on and off after a preview: HQ's Claude Code hooks switch above, which adds and removes only its own entries, and the Claude plan limits switch, which sets only Claude Code's `statusLine` and restores the owner's line when turned off), and reconstruction of missing historical logs.
+- Remote source-machine selection, multi-machine sync, hosted dashboard accounts, public sharing, billing reconciliation, provider setting changes (except HQ's opt-in Claude Code hooks switch above, which the owner turns on and off and which adds and removes only its own entries), and reconstruction of missing historical logs.
 - Extra GitHub statistics beyond merge history and the metadata needed to understand it. Revisit a specific statistic when it answers a concrete review question.
 
 ## Scoped owner direction

@@ -40,7 +40,7 @@ This is the experience brief and artifact index for the MVP defined in [PRODUCT.
 - **Sources & repos** starts with a rectangular **Source coverage** section. At 720px and above,
   show On this machine, Delivery and Account reports in three columns. On phones collapse the
   groups behind one disclosure and indicate actionable issues. Keep refresh timestamps in its header.
-  Show optional Claude plan limits as **Off** until the owner turns them on, then **Waiting for Claude Code** until its first report.
+  List optional Claude plan checks as **Not checked yet** until the owner requests a reading.
 - **Repositories** uses the same actions in Setup and Sources. In browser and Paseo Sources,
   **Add repository** opens an anchored dropdown with scrollable results, leaving the
   tracked-repository card in place. Browser Setup shows the picker inline. Display visibility and

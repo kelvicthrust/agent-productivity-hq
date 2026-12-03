@@ -27,10 +27,8 @@ Use synthetic data for captures attached to PRs. Keep captures of live reports p
 
 **Accepted exception (owner decision, 2026-12-03).** Claude Code settings changes stay in the owner's browser session, as the
 Paseo browser handoff allows. The plugin therefore offers **Open owner settings** for the Claude Code hooks switch (the
-browser offers **Turn on**, **Repair** and **Turn off** in place) and has no **Turn off** for a Claude plan limits switch
-that is on; in a Paseo session Claude's limits come from Paseo. Revisit this with the in-app action requirement in a
-separate change. A native capture of a Claude quota that Paseo itself reports needs a real Claude sign-in in Paseo, so an
-isolated Paseo cannot render it; the owner checks that state in their own Paseo instead.
+browser offers **Turn on**, **Repair** and **Turn off** in place). Revisit this with the in-app action requirement in a
+separate change.
 
 Attach the matched captures or a comparison artifact to the PR verification
 notes with the commit, viewports, states, and any host-owned visual affordances.
@@ -283,7 +281,7 @@ links to the retained synthetic screenshots.
 | Account-only usage | All local sources `notfound`, ChatGPT connected | — | Usage empty state + account card |
 | **GitHub via your App** | `AccountStatus.status = needsapp`, then the connect response's `userCode` | `via`, `appClientIdSaved` | In Setup, **Connect GitHub** reveals the client-ID field and a collapsed registration guide. Sources uses the same guide. Connecting with a saved ID opens the existing device-code flow with its verification URL and polling status. |
 | **ChatGPT connect disclosure** (owner choice P4) | `POST /api/accounts/chatgpt/connect` | `authUrl` | Caption beside the Connect button: "This signs Codex in on this computer too." |
-| **Claude plan limits** | `AccountStatus.planLimits`, `GET …/usage-capture/preview` and `PUT …/usage-capture` | Percent and reset time | Sources has a **Turn on** / **Turn off** switch with a preview of the `statusLine` change, then shows the windows Claude Code last reported. The Overview sidebar reads saved windows. In a Paseo session Paseo reports Claude's limits; the row appears only in the owner's browser, to turn off an existing switch. |
+| **Claude plan limits** | `AccountStatus.planLimits` and `POST …/plan-limits/check` | Percent and reset time | Sources explains that a successful first check enables rechecks from **Refresh** and **Refresh all**, and shows the last reading. The Overview sidebar reads saved windows. A recorded hook has a removal action on Sources. |
 | ChatGPT quota read fails | Saved weekly `AccountReport.stale` | `refreshedAt` | Show the last reading and its time with the stale message. |
 | Upcoming days in period | `Bucket.delivery/usage = future` | — | Nothing drawn. "Upcoming, no data yet". Greyed axis label. |
 | Chart loading / error | TanStack Query `isPending` / `isError` for `/api/series` | — | Skeleton; error panel with Try again; Table view still works from cached data |

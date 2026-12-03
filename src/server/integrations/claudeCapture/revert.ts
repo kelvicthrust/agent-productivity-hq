@@ -1,6 +1,9 @@
-import { rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { retireSnapshotGeneration, upgradeLegacyHook, type InstallContext } from './apply.ts';
 import { conflict } from './errors.ts';
+import { writePrivateFile } from './files.ts';
+import { generationSnapshot, type CapturePaths } from './paths.ts';
 import {
   assertSeparateSettings,
   readSettings,
@@ -8,10 +11,11 @@ import {
   type Json,
   type SettingsRead,
 } from './settings.ts';
-import { removeState, writeState, type CaptureState } from './state.ts';
+import { readSnapshot, type ClaudeSnapshot } from './snapshot.ts';
+import { readState, removeState, writeState, type CaptureState } from './state.ts';
 import { shellQuote } from './wrapper.ts';
 
-export function referencesHook(read: SettingsRead, state: CaptureState): boolean {
+function referencesHook(read: SettingsRead, state: CaptureState): boolean {
   const line = JSON.stringify(read.value['statusLine']) ?? '';
   const asJson = (value: string): string => JSON.stringify(value).slice(1, -1);
   const escaped = state.script.replace(/([^\w/.-])/g, '\\$1');
@@ -21,7 +25,7 @@ export function referencesHook(read: SettingsRead, state: CaptureState): boolean
 }
 
 /** Always check the recorded profile and, if a symlink moved, the original resolved target as well. */
-export function readRemovalPaths(state: CaptureState): SettingsRead[] {
+function readRemovalPaths(state: CaptureState): SettingsRead[] {
   const profile = readSettings(state.settingsPath);
   if (
     state.v === 2 &&
@@ -84,10 +88,64 @@ export function beginRemove(ctx: InstallContext, state: CaptureState | null): vo
     snapshotId,
     phase: 'awaiting_removal',
     settingsRealPath: realPath,
-    // The status line HQ wrote (or was about to write), kept so removal replaces only that exact line and never one the owner
-    // edited since.
-    expectedStatusLine: state.v === 2 ? state.expectedStatusLine : null,
+    expectedStatusLine: null,
   });
+}
+
+/** The migration accepts only the old, private Agent Productivity HQ file in its recorded generation. */
+function retainedSnapshot(paths: CapturePaths, snapshotId: string | null): ClaudeSnapshot | null {
+  const path = snapshotId === null ? paths.snapshot : generationSnapshot(paths, snapshotId);
+  try {
+    const expected = join(realpathSync(paths.dataDir), relative(paths.dataDir, path));
+    if (realpathSync(path) !== expected) return null;
+    const stat = lstatSync(path);
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.size > 64 * 1024 ||
+      (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))
+    ) {
+      return null;
+    }
+    const read = readSnapshot(path);
+    return read.kind === 'ok' ? read.snapshot : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Pause an existing installation while keeping the owner's status line and manual recovery record. */
+export function retireCapture(
+  ctx: InstallContext,
+  state: CaptureState | null,
+  retainSnapshot?: (snapshot: ClaudeSnapshot) => void,
+): void {
+  if (state === null || (state.v === 2 && state.retired)) return;
+  beginRemove(ctx, state);
+  const paused = readState(ctx.paths);
+  if (paused?.v !== 2) return;
+
+  // Earlier script versions could still render their own limits while paused.
+  // Update only the recorded Agent Productivity HQ artifact. Avoid overwriting any provider settings link.
+  if (paused.script === ctx.paths.script) {
+    if (existsSync(paused.script)) {
+      for (const path of new Set([
+        paused.settingsPath,
+        ctx.settingsPath,
+        paused.settingsRealPath,
+      ])) {
+        if (path !== null) {
+          assertSeparateSettings(ctx.paths, path, settingsTarget(path), paused.snapshotId);
+        }
+      }
+      writePrivateFile(paused.script, readFileSync(ctx.assetPath));
+    }
+    if (retainSnapshot && (state.v === 1 || state.phase !== 'awaiting_edit')) {
+      const snapshot = retainedSnapshot(ctx.paths, paused.snapshotId);
+      if (snapshot !== null) retainSnapshot(snapshot);
+    }
+  }
+  writeState(ctx.paths, { ...paused, retired: true });
 }
 
 export function verifyRemove(ctx: InstallContext, state: CaptureState | null): void {

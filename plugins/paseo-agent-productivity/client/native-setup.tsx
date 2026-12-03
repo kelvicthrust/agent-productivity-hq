@@ -371,7 +371,8 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
             </NativeText>
           ) : null}
           <NativeText size={12} tone="foregroundMuted">
-            In Paseo, Claude plan limits come from Paseo’s own usage report, with no sign-in.
+            You can check Claude plan limits later in Sources &amp; repos using your existing Claude
+            Code sign-in.
           </NativeText>
           <NativeText size={12} tone="foregroundMuted">
             Sign-in happens on the provider’s own page. This dashboard never asks for your password,

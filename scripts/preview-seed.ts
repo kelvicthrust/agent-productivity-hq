@@ -32,17 +32,12 @@
 // the home is removed when the preview stops. Finish starts one refresh over the scripted adapters, as Refresh does.
 //
 // Runs under Node's built-in TypeScript support: erasable syntax only, explicit .ts import extensions.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AlreadyRunningError, PortInUseError, boot, type ListenFn } from '../src/server/boot.ts';
 import { openDatabase } from '../src/server/db/open.ts';
-import {
-  UsageCaptureInstallPreview,
-  UsageCaptureResponse,
-} from '../src/shared/contracts/accounts.ts';
-import { capturePaths } from '../src/server/integrations/claudeCapture/paths.ts';
-import { activeSnapshotPath } from '../src/server/integrations/claudeCapture/state.ts';
+import { ClaudePlanLimitsCheckResponse } from '../src/shared/contracts/accounts.ts';
 import { ConfigError, loadConfig } from '../src/server/lib/config.ts';
 import { ensureDir } from '../src/server/lib/fsModes.ts';
 import { makeSetupHome } from '../test/e2e/helpers/homes.ts';
@@ -173,7 +168,25 @@ try {
     adapters: previewAdapters(args.retry),
     github: scripted.boot,
     chatgpt: { launch: () => codex.launch() },
-    claude: { env: { CLAUDE_CONFIG_DIR: claudeConfig }, home: claudeHome },
+    claude: {
+      env: { CLAUDE_CONFIG_DIR: claudeConfig },
+      home: claudeHome,
+      planLimits: {
+        readCredential: async () =>
+          ({ state: 'ok', accessToken: 'synthetic-oauth-token' }) as const,
+        net: async () =>
+          Response.json({
+            five_hour: {
+              utilization: 23,
+              resets_at: new Date(FIXED_NOW + 3_600_000).toISOString(),
+            },
+            seven_day: {
+              utilization: 62,
+              resets_at: new Date(FIXED_NOW + 86_400_000).toISOString(),
+            },
+          }),
+      },
+    },
     setup: { local: { env: machine.env, home: machine.home }, codexOnPath: () => true },
   } as const;
 
@@ -232,47 +245,22 @@ try {
       notesPrs =
         repos.active.find((repo) => repo.id === 'kelvin/dotfiles')?.mergedPrsLast12Months ?? 0;
     }
-    // The two accounts, scripted: ChatGPT's card is there, and Claude plan limits turn on in the temporary Claude Code folder and
-    // read what its status line would report.
+    // The two accounts, scripted: ChatGPT's card is there and an explicit Claude plan check returns limits.
     const accountCards = (
       (await (
         await server.app.request(`http://127.0.0.1:${config.port}/api/sources`, { headers: host })
       ).json()) as { accounts?: { id: string; status: string }[] }
     ).accounts;
     const chatgptCard = accountCards?.find((account) => account.id === 'chatgpt');
-    const capture = `http://127.0.0.1:${config.port}/api/accounts/claude/usage-capture`;
-    const preview = UsageCaptureInstallPreview.safeParse(
-      await (
-        await server.app.request(`${capture}/preview?action=install`, { headers: host })
-      ).json(),
+    const claudeCheck = await server.app.request(
+      `http://127.0.0.1:${config.port}/api/accounts/claude/plan-limits/check`,
+      { method: 'POST', headers: write, body: '{}' },
     );
-    const turnedOn = preview.success
-      ? UsageCaptureResponse.safeParse(
-          await (
-            await server.app.request(capture, {
-              method: 'PUT',
-              headers: write,
-              body: JSON.stringify({ action: 'turn_on', confirm: preview.data.previewDigest }),
-            })
-          ).json(),
-        )
-      : null;
-    const snapshot = activeSnapshotPath(capturePaths(config.dataDir));
-    if (snapshot !== null) {
-      const at = Math.floor(FIXED_NOW / 1000);
-      writeFileSync(
-        snapshot,
-        JSON.stringify({
-          v: 1,
-          captured_at: at,
-          invoked_at: at,
-          five_hour: { used_percentage: 23, resets_at: at + 3600 },
-          seven_day: { used_percentage: 62, resets_at: at + 86_400 },
-        }),
-        { mode: 0o600 },
-      );
-    }
-    const claudeOk = turnedOn?.success === true && turnedOn.data.account.via === 'statusline';
+    const checked = ClaudePlanLimitsCheckResponse.safeParse(await claudeCheck.json());
+    const claudeOk =
+      claudeCheck.ok &&
+      checked.data?.account.planLimits?.state === 'ok' &&
+      checked.data.account.planLimits.report?.rateLimits?.length === 2;
     const accountsOk = chatgptCard !== undefined && claudeOk;
     // Setup, scripted: discovery over the temporary home answers, and finds both providers there.
     const looked = await server.app.request(`http://127.0.0.1:${config.port}/api/setup/discover`, {

@@ -17,6 +17,7 @@ import { createClaudeFeed } from './collectors/live/claudeFeed.ts';
 import { createCodexFeed } from './collectors/live/codexFeed.ts';
 import { checkCodexQuota, createChatgptAdapter } from './collectors/chatgpt/collector.ts';
 import { createAntigravityAdapter } from './collectors/antigravity/adapter.ts';
+import { limitsOf as legacyClaudeLimits } from './collectors/claudeAccount/collector.ts';
 import type { LaunchAppServer } from './collectors/chatgpt/ports.ts';
 import type { GithubDeps } from './collectors/github/ports.ts';
 import { createGithubAdapter } from './collectors/github/sync.ts';
@@ -32,13 +33,14 @@ import type { SourceAdapter } from './collectors/types.ts';
 import { checkIntegrity, openDatabase, type Db } from './db/open.ts';
 import { MigrationError, NewerSchemaError, migrate } from './db/migrate.ts';
 import { getMeta, setMeta, setMetaIfMissing } from './db/queries/meta.ts';
-import { readChatgptConnection } from './db/queries/accounts.ts';
+import { readChatgptConnection, retainLegacyClaudeSnapshot } from './db/queries/accounts.ts';
 import { createClaudeCapture } from './integrations/claudeCapture/index.ts';
 import {
   createClaudeHooks,
   newHookToken,
   type ClaudeHooks,
 } from './integrations/claudeHooks/index.ts';
+import { claudePlanProfile } from './integrations/claudePlan/credentials.ts';
 import { readLiveSessionLabels } from './db/queries/hq.ts';
 import { joinPaseoSessions } from './db/queries/paseo.ts';
 import { isResetSetupPending, readSetupState } from './db/queries/setup.ts';
@@ -61,7 +63,7 @@ import {
   type ChatgptAccounts,
 } from './services/accounts.ts';
 import { createGithubAccounts } from './services/accounts-github.ts';
-import { createClaudeAccounts } from './services/claude-account.ts';
+import { createClaudeAccounts, type ClaudePlanLimitsPorts } from './services/claude-account.ts';
 import { createHookStore, type HookStore } from './services/hq/hookStore.ts';
 import { createHqService, type HqService } from './services/hq/service.ts';
 import { recomputeLinks } from './services/links.ts';
@@ -177,6 +179,8 @@ export interface ClaudeBoot {
   home: string;
   /** The Node the wrapper runs; default is the Node running the dashboard. */
   nodePath?: string;
+  /** Live or synthetic ports, used only after a protected plan check. */
+  planLimits?: ClaudePlanLimitsPorts;
 }
 
 /** Per-call limit for an explicit Codex quota check in a Paseo session (initialize, account and rate-limit reads). */
@@ -515,10 +519,17 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         : null;
       if (capture !== null) {
         try {
-          // Brings an older installation's record up to date. It never edits Claude Code's settings: only the owner's switch does.
-          capture.initialize();
+          capture.retire((snapshot) => {
+            if (snapshot.captured_at !== null) {
+              retainLegacyClaudeSnapshot(
+                dbForTasks,
+                legacyClaudeLimits(snapshot),
+                snapshot.captured_at * 1000,
+              );
+            }
+          });
         } catch {
-          logger.warn('the Claude status-line capture record could not be read', {
+          logger.warn('the legacy Claude capture could not be retired', {
             source: 'claude_account',
           });
         }
@@ -529,6 +540,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
               capture,
               db: dbForTasks,
               now,
+              profile: () => claudePlanProfile(claudeBoot.env, claudeBoot.home),
+              ...(claudeBoot.planLimits ? { planLimits: claudeBoot.planLimits } : {}),
             })
           : null;
       const chatgptBoot = deps.chatgpt;
@@ -554,6 +567,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
                 now,
               );
             },
+            checkClaude: async () => (await claude?.check())?.account.planLimits?.report ?? null,
             savedCodex: () => buildChatgptWeeklyReport(dbForTasks, now()),
             savedClaude: () => claude?.planStatus().planLimits?.report ?? null,
             codexAllowed: () =>

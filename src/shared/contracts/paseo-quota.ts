@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ActivityProvider, Instant } from './common.ts';
 
-// `saved` is a reading HQ stored earlier: its own ChatGPT account read or Claude Code's last status-line report.
+// `saved` is a reading HQ stored earlier: its own ChatGPT account read or the last Claude plan check.
 const QuotaSource = z.enum(['paseo', 'direct', 'saved']);
 
 const PaseoQuotaWindow = z.object({

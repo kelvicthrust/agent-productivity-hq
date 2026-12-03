@@ -110,8 +110,8 @@ HQ data and manage reports, PR links, and source connections through Paseo RPC. 
 Code hook integration is available, the managed loopback listener accepts only hook events
 authenticated by the hook's token.
 
-**Check Codex directly** reads the Codex weekly limit using the Mac's Codex sign-in. Claude Code's
-limits come from Paseo, or from its status line when that switch is on. Antigravity
+**Check Codex directly** and **Check Claude Code directly** read weekly limits using the provider's
+existing sign-in on the selected Mac. The result stays available in the managed session. Antigravity
 plan limits are unavailable. Quota percentages and recorded local token counts describe different things.
 
 Choose **Open full dashboard** to open HQ in your default browser with the same report and
@@ -281,23 +281,24 @@ sign-in. In **Sources & repos**, open **Add repository** to search by repository
 Choose **Track** on a result, or paste a GitHub URL. Repository search is also available during
 Setup. The GitHub App can suggest repos available to that installation.
 
-### Turn on Claude plan limits
+### Check Claude plan limits
 
-In **Sources & repos → Accounts**, choose **Turn on** beside **Claude plan limits**. HQ shows the
-one change it makes to Claude Code's user-level `settings.json` (its `statusLine`) before and after; confirm to
-make it. That file is `settings.json` in `$CLAUDE_CONFIG_DIR` (the whole value taken as one folder, as Claude Code does) when it
-is set, else `~/.claude/settings.json`. Your own status line keeps running. The limits appear after Claude Code's next
-reply and update as you work (Pro and Max subscribers). HQ never reads a Claude credential or the Keychain, and
-never calls Anthropic, so there is no sign-in or Keychain prompt. Before the change, HQ saves a copy of the file beside it once, as
-`settings.json.agent-productivity-backup`. If the file changes after the preview, HQ refuses and leaves it
-unchanged; read the preview again. Starting HQ never edits the file.
+In **Sources & repos → Accounts**, choose **Show Claude plan limits**. This reads the Claude Code
+sign-in on the machine running the dashboard and checks Anthropic once. HQ reads that sign-in with
+Apple's `security` tool, as Claude Code and Paseo do, so macOS does not ask for Keychain access. **Check again** requests a new reading. After the first successful check, clicking
+**Refresh** in the app bar or **Refresh all** on Sources also updates the limits for that Claude
+Code profile. Opening the dashboard, scheduled refreshes and source-row refreshes use the saved
+reading. Local Claude Code sessions and tokens import without this step or Paseo.
 
-**Turn off** puts your previous status line back exactly as it was written, or removes the
-`statusLine` entry HQ added. If you edited the status line after turning on, HQ leaves it as it is
-and says so; edit it yourself, then turn off again. In Paseo, Paseo reports Claude's limits itself and
-Sources offers only **Turn off** for a switch you already turned on. Without Paseo's report, HQ
-shows the reading the status line saved. Local Claude Code sessions and tokens import without this
-step or Paseo.
+Sign in through Claude Code if your session expired. If the provider asks you to wait, retry at the
+time shown. When a check fails, the last successful reading keeps its date. Provider support for
+this undocumented endpoint can change. Anthropic restricts third-party use of Claude.ai credentials;
+an on-demand check still uses that credential. See [Anthropic’s credential guidance](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+
+If the dashboard shows a legacy hook, open **Remove old status line** in the Claude row. Restore
+the indicated value in the recorded Claude Code profile, then verify removal in that installation.
+Keep the indicated recovery files until verification succeeds. For a Kelvin Agent Crew installation,
+complete this step in that installation before [moving to Agent Productivity HQ](#move-from-kelvin-agent-crew).
 
 ### Let Claude Code tell HQ when it needs you (optional)
 
@@ -337,22 +338,24 @@ or **Repair**. In Paseo, use **Open owner settings** from the card to change the
 
 Variables used by Agent Productivity HQ and its checks.
 
-| Variable                      | Read by                                           | Meaning                                                                                                                                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AGENT_PRODUCTIVITY_PORT`     | Managed plugin, `pnpm start`, `pnpm preview:seed` | Port on `127.0.0.1`, a whole number from 1 to 65535. Default **4317**. Anything else stops at start with a plain message.                                                                                                                                                 |
-| `AGENT_PRODUCTIVITY_DATA_DIR` | Managed plugin, `pnpm start`, `pnpm preview:seed` | See [Data directory](#data-directory) for the defaults and contents. The preview uses `.preview-data/` in the project.                                                                                                                                                    |
-| `AGENT_PRODUCTIVITY_HOST`     | Managed plugin, `pnpm start`                      | Leave unset or use `127.0.0.1`. A different nonempty value is refused at startup.                                                                                                                                                                                         |
-| `XDG_DATA_HOME`               | `pnpm start` (Linux)                              | Parent of the default data folder when `AGENT_PRODUCTIVITY_DATA_DIR` is unset. Ignored on macOS.                                                                                                                                                                          |
-| `CODEX_HOME`                  | `pnpm start`, experiment scripts                  | Comma-separated Codex folders. Default locations and subfolders are defined in [data and sources](../tech/data-and-sources.md#discovery-automatic-no-picker).                                                                                                             |
-| `CLAUDE_CONFIG_DIR`           | `pnpm start`, experiment scripts                  | Comma-separated history locations. The Claude plan limits switch takes the whole value as one folder, as Claude Code does, and edits its `settings.json`. Default locations are defined in [data and sources](../tech/data-and-sources.md#discovery-automatic-no-picker). |
-| `PATH`                        | Setup                                             | Setup discovery checks for a `codex` file without running it.                                                                                                                                                                                                             |
-| `NODE_OPTIONS`                | Packaged CLI checks                               | The browser-failure test injects a stub into the test launcher. The launcher clears this variable before starting the dashboard service.                                                                                                                                  |
-| `NODE_ENV`                    | `pnpm test`, `pnpm build`                         | Tests always run as `test` and the build always builds for production, whatever the shell exported.                                                                                                                                                                       |
-| `PDLC_TEST_WORKERS`           | `pnpm test:e2e`                                   | How many Playwright workers to use (a number); default half the machine.                                                                                                                                                                                                  |
-| `PLAYWRIGHT_BROWSERS_PATH`    | `pnpm test:e2e`                                   | Where Playwright's headless shell is installed. Checks never install it.                                                                                                                                                                                                  |
-| `HQ_ART_CHROME`               | `scripts/generate-paseo-hq-boil.ts`               | Optional path to a Chromium executable for regenerating the illustrated HQ's ink frames. Defaults to the pinned Playwright Chromium.                                                                                                                                      |
-| `BENCH_RECORD`                | `pnpm bench`                                      | When set, writes the measured table to `test/bench/RESULTS.md` (then run `pnpm exec prettier --write test/bench/RESULTS.md`).                                                                                                                                             |
-| `EXPERIMENTS_FORCE_NO_ZSTD`   | experiment self-tests                             | Test-only: makes the readers behave as if no zstd decoder were installed.                                                                                                                                                                                                 |
+| Variable                          | Read by                                           | Meaning                                                                                                                                                                                                     |
+| --------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGENT_PRODUCTIVITY_PORT`         | Managed plugin, `pnpm start`, `pnpm preview:seed` | Port on `127.0.0.1`, a whole number from 1 to 65535. Default **4317**. Anything else stops at start with a plain message.                                                                                   |
+| `AGENT_PRODUCTIVITY_DATA_DIR`     | Managed plugin, `pnpm start`, `pnpm preview:seed` | See [Data directory](#data-directory) for the defaults and contents. The preview uses `.preview-data/` in the project.                                                                                      |
+| `AGENT_PRODUCTIVITY_HOST`         | Managed plugin, `pnpm start`                      | Leave unset or use `127.0.0.1`. A different nonempty value is refused at startup.                                                                                                                           |
+| `XDG_DATA_HOME`                   | `pnpm start` (Linux)                              | Parent of the default data folder when `AGENT_PRODUCTIVITY_DATA_DIR` is unset. Ignored on macOS.                                                                                                            |
+| `CODEX_HOME`                      | `pnpm start`, experiment scripts                  | Comma-separated Codex folders. Default locations and subfolders are defined in [data and sources](../tech/data-and-sources.md#discovery-automatic-no-picker).                                               |
+| `CLAUDE_CONFIG_DIR`               | `pnpm start`, experiment scripts                  | Comma-separated history locations. The on-demand Claude plan check uses the active profile. Default locations are defined in [data and sources](../tech/data-and-sources.md#discovery-automatic-no-picker). |
+| `CLAUDE_SECURESTORAGE_CONFIG_DIR` | On-demand Claude plan check                       | Uses the credential profile selected by Claude Code when its sign-in is stored separately from its transcript history.                                                                                      |
+| `USER`                            | On-demand Claude plan check on macOS              | Account name used to locate the active Claude Code Keychain entry.                                                                                                                                          |
+| `PATH`                            | Setup                                             | Setup discovery checks for a `codex` file without running it.                                                                                                                                               |
+| `NODE_OPTIONS`                    | Packaged CLI checks                               | The browser-failure test injects a stub into the test launcher. The launcher clears this variable before starting the dashboard service.                                                                    |
+| `NODE_ENV`                        | `pnpm test`, `pnpm build`                         | Tests always run as `test` and the build always builds for production, whatever the shell exported.                                                                                                         |
+| `PDLC_TEST_WORKERS`               | `pnpm test:e2e`                                   | How many Playwright workers to use (a number); default half the machine.                                                                                                                                    |
+| `PLAYWRIGHT_BROWSERS_PATH`        | `pnpm test:e2e`                                   | Where Playwright's headless shell is installed. Checks never install it.                                                                                                                                    |
+| `HQ_ART_CHROME`                   | `scripts/generate-paseo-hq-boil.ts`               | Optional path to a Chromium executable for regenerating the illustrated HQ's ink frames. Defaults to the pinned Playwright Chromium.                                                                        |
+| `BENCH_RECORD`                    | `pnpm bench`                                      | When set, writes the measured table to `test/bench/RESULTS.md` (then run `pnpm exec prettier --write test/bench/RESULTS.md`).                                                                               |
+| `EXPERIMENTS_FORCE_NO_ZSTD`       | experiment self-tests                             | Test-only: makes the readers behave as if no zstd decoder were installed.                                                                                                                                   |
 
 ## When something is wrong
 

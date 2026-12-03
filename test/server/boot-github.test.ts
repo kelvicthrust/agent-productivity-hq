@@ -212,7 +212,7 @@ describe('the live ports belong to the standalone and Paseo-managed entry points
     expect(live).toMatch(/chatgpt:\s*\{\s*launch:\s*createLiveLauncher\(\)/);
   });
 
-  it('keeps Keychain access in the GitHub port and starts `gh` only in its port', () => {
+  it('keeps the Keychain library in the GitHub port and starts `gh` only in its port', () => {
     const files = sourceFiles(join(ROOT, 'src'))
       .filter((path) => /\.(ts|tsx)$/.test(path))
       .map((path) => [relative(ROOT, path), readFileSync(path, 'utf8')] as const);
@@ -225,6 +225,7 @@ describe('the live ports belong to the standalone and Paseo-managed entry points
       'src/server/collectors/chatgpt/live.ts',
       'src/server/collectors/github/live.ts',
       'src/server/http/owner-browser.ts',
+      'src/server/integrations/claudePlan/credentials.ts',
       'src/server/integrations/workReviewCodex/process.ts',
     ]);
   });

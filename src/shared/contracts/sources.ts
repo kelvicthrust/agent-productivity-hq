@@ -35,8 +35,16 @@ export const SourceStatus = z.object({
 });
 export type SourceStatus = z.infer<typeof SourceStatus>;
 
-/** `ok` once Claude Code's status line has reported plan limits through HQ's capture; `unchecked` before that. */
-export const ClaudePlanLimitsState = z.enum(['unchecked', 'ok']);
+export const ClaudePlanLimitsState = z.enum([
+  'unchecked',
+  'ok',
+  'signed_out',
+  'credential_denied',
+  'unsupported',
+  'reconnect',
+  'limited',
+  'failed',
+]);
 export type ClaudePlanLimitsState = z.infer<typeof ClaudePlanLimitsState>;
 
 export const AccountStatus = z.object({
@@ -54,12 +62,13 @@ export const AccountStatus = z.object({
   ]),
   statusText: z.string().optional(),
   login: z.string().nullable().optional(),
-  via: z.enum(['gh', 'app', 'codex', 'statusline']).nullable().optional(),
+  via: z.enum(['gh', 'app', 'codex', 'statusline', 'claude_code']).nullable().optional(),
   appClientIdSaved: z.boolean().nullable().optional(),
   planLimits: z
     .object({
       state: ClaudePlanLimitsState,
       lastCheckedAt: Instant.nullable(),
+      retryAt: Instant.nullable(),
       report: AccountReport.nullable(),
     })
     .optional(),

@@ -22,8 +22,6 @@ const ManualState = StateFields.extend({
   phase: z.enum(['awaiting_edit', 'active', 'awaiting_removal']),
   settingsRealPath: z.string().nullable(),
   expectedStatusLine: z.record(z.string(), z.unknown()).nullable(),
-  /** The owner's status line exactly as it was written in the file, so turning off puts back the same text. */
-  previousStatusLineSource: z.string().nullable().optional(),
   retired: z.literal(true).optional(),
 });
 const StateSchema = z.discriminatedUnion('v', [LegacyState, ManualState]);

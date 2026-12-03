@@ -117,6 +117,7 @@ describe('the plan for each kind of settings file', () => {
     ['a trailing comma', fixture('settings', 'invalid-trailing-comma.txt')],
     ['an array at the top', fixture('settings', 'not-an-object.json')],
     ['a cut-off file', '{ "theme": '],
+    ['a byte-order mark', '﻿{}'],
     ['plain text', 'SENTINEL_not_json'],
   ])(
     'refuses %s, naming claude_settings_unreadable (422) and leaving the file as it is',
@@ -205,16 +206,11 @@ describe('the preview digest', () => {
     expect(capture.plan().previewDigest).not.toBe(none);
   });
 
-  it('changes when any other key changes (the switch writes the file that was previewed, and only that file)', () => {
+  it('does not change when only another key changes (consent is to the status line change alone)', () => {
     const world = rig({ settings: 'other-keys.json' });
     const before = world.capture.plan().previewDigest;
     world.writeSettings({ ...world.readSettingsJson(), theme: 'light', extra: true });
-    expect(world.capture.plan().previewDigest).not.toBe(before);
-  });
-
-  it('reads a settings file that starts with a byte-order mark, as Claude Code does', async () => {
-    const { capture } = rig({ rawSettings: '﻿{"theme":"dark"}' });
-    expect((await capture.preview('install')).current).toBeNull();
+    expect(world.capture.plan().previewDigest).toBe(before);
   });
 
   it('changes with the Node the hook would run under, and with the settings file', () => {

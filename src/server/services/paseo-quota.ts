@@ -33,11 +33,8 @@ const DateTime = z.iso.datetime({ offset: true });
 
 export interface PaseoQuotaService {
   read(): Promise<PaseoQuotaResponse>;
-  /**
-   * Only Codex has a direct check, through the Mac's Codex sign-in. Claude Code's fallback is the reading its status line reports
-   * (no credential is read), and Antigravity's limits come from Paseo alone.
-   */
-  check(provider: 'codex'): Promise<PaseoQuotaResponse>;
+  /** Only Codex and Claude Code have a direct check; Antigravity's limits come from Paseo alone. */
+  check(provider: Provider): Promise<PaseoQuotaResponse>;
   clear(): void;
   /** Drops this session's Codex check results, including a check still running. Called when ChatGPT is disconnected. */
   forgetCodex(): void;
@@ -46,6 +43,7 @@ export interface PaseoQuotaService {
 interface PaseoQuotaDeps {
   listUsage: () => Promise<unknown>;
   checkCodex: () => Promise<AccountReport | null>;
+  checkClaude: () => Promise<AccountReport | null>;
   /** The last reading HQ saved for this provider, used when Paseo has no current one and nothing was checked here. */
   savedCodex?: () => AccountReport | null;
   savedClaude?: () => AccountReport | null;
@@ -158,7 +156,7 @@ function directLimits(
   ) {
     return undefined;
   }
-  if (provider === 'claude' && report.provenance !== 'claude_statusline') return undefined;
+  if (provider === 'claude' && report.provenance !== 'claude_code_oauth') return undefined;
 
   const reading: QuotaReading = { general: null, scoped: [] };
   const refreshedAt = timestamp(report.refreshedAt);
@@ -197,7 +195,7 @@ export function createPaseoQuotaService(deps: PaseoQuotaDeps): PaseoQuotaService
   const host = new Map<ActivityProvider, QuotaReading>();
   const direct = new Map<Provider, QuotaReading>();
   const failed = new Set<ActivityProvider>();
-  const checking = new Map<'codex', Promise<PaseoQuotaResponse>>();
+  const checking = new Map<Provider, Promise<PaseoQuotaResponse>>();
   let pending: Promise<void> | undefined;
   let readAt = -Infinity;
   let generation = 0;
@@ -308,18 +306,16 @@ export function createPaseoQuotaService(deps: PaseoQuotaDeps): PaseoQuotaService
         const directReading = provider === 'antigravity' ? undefined : localReading(provider);
         const hostFailed = failed.has(provider);
         const hostGeneral = withFreshness(hostReading?.general, time, hostFailed);
-        // Without a current Paseo reading, Codex and Claude Code fall back to HQ's own; only Codex can also be checked directly.
-        const fallback =
+        const canCheck =
           provider !== 'antigravity' &&
           (provider !== 'codex' || codexAllowed()) &&
           (!hostGeneral || hostGeneral.stale);
-        const canCheck = fallback && provider === 'codex';
         const directGeneral = withFreshness(directReading?.general, time);
-        const general = fallback ? (directGeneral ?? hostGeneral) : hostGeneral;
+        const general = canCheck ? (directGeneral ?? hostGeneral) : hostGeneral;
         const windows = (hostReading?.scoped ?? []).map((window) =>
           withFreshness(window, time, hostFailed)!,
         );
-        if (fallback) {
+        if (canCheck) {
           for (const window of directReading?.scoped ?? []) {
             windows.push(withFreshness(window, time)!);
           }
@@ -339,7 +335,7 @@ export function createPaseoQuotaService(deps: PaseoQuotaDeps): PaseoQuotaService
     };
   }
 
-  async function checkProvider(provider: 'codex', current: number): Promise<PaseoQuotaResponse> {
+  async function checkProvider(provider: Provider, current: number): Promise<PaseoQuotaResponse> {
     // A Codex check started before a ChatGPT disconnect never reads or stores anything, even after a reconnect.
     const codexAtStart = codexGeneration;
     // A slow host read keeps running and updates the cache when it finishes; the check decides with what is known now.
@@ -353,15 +349,16 @@ export function createPaseoQuotaService(deps: PaseoQuotaDeps): PaseoQuotaService
     clearTimeout(timer);
     if (current !== generation) return response();
     const hostGeneral = withFreshness(host.get(provider)?.general, now(), failed.has(provider));
-    if ((hostGeneral === null || hostGeneral.stale) && codexAllowed()) {
-      if (codexAtStart !== codexGeneration) return response();
+    if ((hostGeneral === null || hostGeneral.stale) && (provider !== 'codex' || codexAllowed())) {
+      const check = provider === 'codex' ? deps.checkCodex : deps.checkClaude;
+      if (provider === 'codex' && codexAtStart !== codexGeneration) return response();
       const reading = directLimits(
         provider,
         await Promise.resolve()
-          .then(deps.checkCodex)
+          .then(check)
           .catch(() => null),
       );
-      if (current === generation && codexAtStart === codexGeneration) {
+      if (current === generation && (provider !== 'codex' || codexAtStart === codexGeneration)) {
         if (reading) direct.set(provider, reading);
         else direct.delete(provider);
       }

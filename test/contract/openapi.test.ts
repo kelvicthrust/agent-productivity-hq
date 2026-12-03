@@ -16,6 +16,7 @@ import { PASEO_HANDOFF_PATH } from '../../src/shared/contracts/browser-handoff.t
 import { createWorkReviewService } from '../../src/server/services/work-review/service.ts';
 import { setMeta } from '../../src/server/db/queries/meta.ts';
 import { resolveScope } from '../../src/shared/domain/scope.ts';
+import { claudePlanProfile } from '../../src/server/integrations/claudePlan/credentials.ts';
 import { createClaudeCapture } from '../../src/server/integrations/claudeCapture/index.ts';
 import { createGithubAccounts } from '../../src/server/services/accounts-github.ts';
 import { createClaudeAccounts } from '../../src/server/services/claude-account.ts';
@@ -178,6 +179,7 @@ describe('what the server serves against the document', () => {
     paseoQuota: createPaseoQuotaService({
       listUsage: async () => ({ providers: [] }),
       checkCodex: async () => null,
+      checkClaude: async () => null,
       now: () => NOW,
     }),
   }).app;
@@ -222,6 +224,7 @@ describe('what the server serves against the document', () => {
       'GET /api/work-review/account',
       'GET /api/work-review/automation',
       'GET /api/year',
+      'POST /api/accounts/claude/plan-limits/check',
       'POST /api/accounts/{account}/connect',
       'POST /api/accounts/{account}/disconnect',
       'POST /api/hq/hooks/claude',
@@ -292,6 +295,12 @@ describe('what the server serves against the document', () => {
         capture,
         db,
         now: () => Date.parse('2026-11-04T20:00:00Z'),
+        profile: () => claudePlanProfile({}, dir),
+        planLimits: {
+          readCredential: async () => ({ state: 'ok', accessToken: 'test-only' }),
+          net: async () =>
+            Response.json({ five_hour: { utilization: 23, resets_at: '2026-11-05T00:00:00Z' } }),
+        },
       }),
     }).app;
   }
@@ -459,7 +468,7 @@ describe('what the server serves against the document', () => {
             : key === 'PUT /api/prs/{prId}/links/{sessionId}'
               ? '{"decision":"confirmed"}'
               : key === 'PUT /api/accounts/claude/usage-capture'
-                ? '{"action":"turn_off"}'
+                ? '{"action":"begin_remove"}'
                 : key === 'PUT /api/hq/claude-hooks'
                   ? JSON.stringify({
                       enabled: true,

@@ -13,81 +13,6 @@ function verify(capture: ClaudeCapture): void {
   capture.change({ action: 'verify_install' });
 }
 
-describe('changing the status-line switch', () => {
-  it('preserves an owner edit to status-line padding when the wrapper command is unchanged', async () => {
-    const world = rig({ settings: 'command-with-padding.json' });
-    const { capture } = world;
-    const preview = await capture.preview('install');
-    await capture.turnOn(preview.previewDigest);
-    world.writeSettings({
-      ...world.readSettingsJson(),
-      statusLine: { ...preview.next, padding: 4 },
-    });
-    const edited = world.readSettingsText();
-
-    const result = await capture.turnOff().catch((error: unknown) => error);
-    expect({ result, text: world.readSettingsText() }).toEqual({
-      result: expect.objectContaining({ code: 'claude_settings_conflict' }),
-      text: edited,
-    });
-  });
-
-  it('requires consent that covers a paused capture in a different settings profile', async () => {
-    const oldProfile = rig({ settings: 'command-with-padding.json' });
-    const { capture } = oldProfile;
-    const plan = capture.plan();
-    prepare(capture, plan.previewDigest);
-    oldProfile.writeSettings({ statusLine: plan.next, theme: 'light' });
-    verify(capture);
-    capture.change({ action: 'begin_remove' });
-
-    const nextProfile = rig({ rawSettings: '{"theme":"dark"}\n' });
-    const moved = oldProfile.another({ env: { CLAUDE_CONFIG_DIR: nextProfile.configDir } });
-    let oldSettings = oldProfile.readSettingsText();
-    const newSettings = nextProfile.readSettingsText();
-    const apply = async () => {
-      const preview = await moved.preview('install');
-      // The old profile changes independently of the settings shown in the install preview.
-      oldProfile.writeSettings({ statusLine: plan.next, theme: 'dark' });
-      oldSettings = oldProfile.readSettingsText();
-      await moved.turnOn(preview.previewDigest);
-    };
-    const result = await apply().catch((error: unknown) => error);
-    expect({
-      result,
-      oldSettings: oldProfile.readSettingsText(),
-      newSettings: nextProfile.readSettingsText(),
-    }).toEqual({
-      result: expect.objectContaining({ code: 'claude_settings_conflict' }),
-      oldSettings,
-      newSettings,
-    });
-  });
-
-  it('settles overlapping switch requests without leaving a prepared capture', async () => {
-    const world = rig({ settings: 'command-with-padding.json' });
-    const { capture } = world;
-    const preview = await capture.preview('install');
-    const original = world.readSettingsText();
-
-    const [installed, removed] = await Promise.allSettled([
-      capture.turnOn(preview.previewDigest),
-      capture.turnOff(),
-    ]);
-
-    const { phase } = await capture.health();
-    if (removed.status === 'fulfilled') {
-      expect(phase).toBe('off');
-      expect(world.readSettingsText()).toBe(original);
-    } else {
-      expect(removed.reason).toMatchObject({ code: 'claude_settings_conflict' });
-      expect(phase).toBe('active');
-      expect(installed.status).toBe('fulfilled');
-      expect(world.readSettingsJson()['statusLine']).toEqual(preview.next);
-    }
-  });
-});
-
 describe('preparing and verifying the manual settings edit', () => {
   it('leaves a missing profile untouched while preparing the private hook', async () => {
     const world = rig();
@@ -138,7 +63,7 @@ describe('preparing and verifying the manual settings edit', () => {
     ]);
   });
 
-  it('refuses a changed status line, and any other change to the file after the preview', () => {
+  it('refuses a changed status line, but allows other keys to change after the preview', () => {
     const world = rig({ settings: 'command-with-padding.json' });
     const { capture } = world;
     const plan = capture.plan();
@@ -150,11 +75,9 @@ describe('preparing and verifying the manual settings edit', () => {
     );
     expect(tree(world.root)).toEqual(afterOwnerEdit);
     world.writeSettings({ ...original, theme: 'light', extra: 1 });
-    const afterOtherEdit = tree(world.root);
-    expect(() => prepare(capture, plan.previewDigest)).toThrow(
-      expect.objectContaining({ code: 'claude_settings_conflict' }),
-    );
-    expect(tree(world.root)).toEqual(afterOtherEdit);
+    const beforePrepare = world.readSettingsText();
+    prepare(capture, plan.previewDigest);
+    expect(world.readSettingsText()).toBe(beforePrepare);
     expect(plan.next).toMatchObject({ padding: 2 });
   });
 
@@ -189,13 +112,13 @@ describe('preparing and verifying the manual settings edit', () => {
     expect(existsSync(world.capture.paths.state)).toBe(false);
   });
 
-  it('plans afresh after the owner saves another status line, and refuses a wrong edit', async () => {
+  it('keeps the original prepared edit across restart and refuses a wrong edit', async () => {
     const world = rig({ settings: 'command-plain.json' });
     const plan = world.capture.plan();
     prepare(world.capture);
     world.writeSettings({ statusLine: { type: 'command', command: 'echo something else' } });
     const restarted = world.another();
-    expect((await restarted.preview('install')).next).not.toEqual(plan.next);
+    expect((await restarted.preview('install')).next).toEqual(plan.next);
     expect(() => verify(restarted)).toThrow(
       expect.objectContaining({ code: 'claude_settings_conflict' }),
     );
@@ -288,7 +211,7 @@ describe('preparing and verifying the manual settings edit', () => {
     },
   );
 
-  it('adopts a verified v1 hook at restart and restores the original status-line bytes', async () => {
+  it('adopts a verified v1 hook at restart and keeps its original backup bytes', async () => {
     const world = rig({ settings: 'command-plain.json' });
     const { paths } = world.capture;
     const previousStatusLine = world.readSettingsJson()['statusLine'];
@@ -351,9 +274,5 @@ describe('preparing and verifying the manual settings edit', () => {
       snapshot: { five_hour: { used_percentage: 23 } },
     });
     expect(readFileSync(paths.script)).toEqual(readFileSync(ASSET));
-
-    await capture.turnOff();
-    expect(world.readSettingsText()).toBe(original.toString('utf8'));
-    expect(readFileSync(backupPath)).toEqual(original);
   });
 });

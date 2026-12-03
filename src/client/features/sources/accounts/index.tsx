@@ -8,7 +8,7 @@ import { ClaudeRow } from './ClaudeRow';
 import { ACCOUNTS_COPY } from './copy';
 import { useAccounts } from './data';
 
-// The Accounts section of Sources & repos: GitHub access, ChatGPT sign-in, and the Claude plan limits switch.
+// The Accounts section of Sources & repos: GitHub access, ChatGPT sign-in, and on-demand Claude plan limits.
 // GitHub is the first row (features/sources/github), as in D7: GitHub, then ChatGPT and Claude. The Sources page mounts this section
 // (route.tsx), so the name `AccountsSection` and this file's place are the contract.
 //

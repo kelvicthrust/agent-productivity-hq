@@ -13,7 +13,7 @@ const PATH = '/api/paseo-quota';
 const PERCENT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const SAVED_SOURCE: Record<Provider, string> = {
   codex: 'Saved ChatGPT report',
-  claude: 'Saved Claude Code reading',
+  claude: 'Last Claude Code check',
 };
 const DIRECT_SOURCE: Record<Provider, string> = {
   codex: 'Direct Codex check',

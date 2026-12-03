@@ -817,7 +817,7 @@ it('shows a host recovery message and retries the managed launch without using t
   await waitFor(() => expect(openExternal).toHaveBeenCalledExactlyOnceWith(handoffUrl));
 });
 
-it('opens live HQ, navigates only matched agents, and shows the saved Claude quota in Paseo', async () => {
+it('opens live HQ in Paseo, navigates only matched agents, and uses the explicit quota fallback', async () => {
   const date = '2026-11-20T12:00:00.000Z';
   const quota = {
     provider: 'codex',
@@ -890,12 +890,12 @@ it('opens live HQ, navigates only matched agents, and shows the saved Claude quo
             quota,
             {
               provider: 'claude',
-              source: 'saved',
-              usedPercent: 5,
-              resetsAt: date,
-              refreshedAt: date,
+              source: null,
+              usedPercent: null,
+              resetsAt: null,
+              refreshedAt: null,
               stale: false,
-              canCheck: false,
+              canCheck: true,
             },
             {
               ...quota,
@@ -909,6 +909,10 @@ it('opens live HQ, navigates only matched agents, and shows the saved Claude quo
         return ok({ sources: [], accounts: [] });
       case 'repos':
         return ok({ active: [] });
+      case 'usageFallback':
+        return ok({
+          providers: [{ ...quota, provider: 'claude', source: 'direct', usedPercent: 5 }],
+        });
     }
   });
   const openExternal = vi.fn(async () => {});
@@ -933,15 +937,22 @@ it('opens live HQ, navigates only matched agents, and shows the saved Claude quo
   expect(native.mock.calls.map(([input]) => input.operation)).not.toContain('usage');
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   await screen.findByText('25%');
-  expect(screen.getAllByText('used this week')).toHaveLength(3);
+  expect(screen.getAllByText('used this week')).toHaveLength(2);
   expect(screen.getByText('Weekly · Fable · 23% used')).toBeTruthy();
   expect(screen.getAllByText('Source · Paseo')).toHaveLength(2);
-  expect(screen.getByText('5%')).toBeTruthy();
-  expect(screen.getByText('Source · Saved Claude Code reading')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Check Claude Code directly' })).toBeNull();
+  expect(screen.getByText('Weekly quota unavailable')).toBeTruthy();
   expect(native.mock.calls.map(([input]) => input.operation)).not.toContain('usageFallback');
   expect(launch).not.toHaveBeenCalled();
   expect(openExternal).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Check Claude Code directly' }));
+  await screen.findByText('5%');
+  expect(screen.getByText('Source · Claude Code')).toBeTruthy();
+  expect(screen.getByText('25%')).toBeTruthy();
+  expect(native).toHaveBeenLastCalledWith({
+    operation: 'usageFallback',
+    parameters: { provider: 'claude' },
+  });
 
   fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
@@ -951,7 +962,7 @@ it('opens live HQ, navigates only matched agents, and shows the saved Claude quo
   expect(screen.queryByText('25%')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Check Antigravity directly' })).toBeNull();
   expect(native.mock.calls.filter(([input]) => input.operation === 'usageFallback')).toHaveLength(
-    0,
+    1,
   );
 });
 

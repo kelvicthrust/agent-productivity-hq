@@ -75,21 +75,7 @@ export function prepareInstall(
 ): void {
   const plan = installPlan(ctx, state);
   if (digest !== plan.previewDigest) throw conflict(plan.settingsPath);
-  // A prepared record is kept only when it is the change planned now (the owner has not saved another status line since).
-  if (
-    state?.v === 2 &&
-    state.phase === 'awaiting_edit' &&
-    hookRunnable(state) &&
-    isDeepStrictEqual(plan.next, state.expectedStatusLine)
-  ) {
-    // The owner may have reformatted their line since: keep the text that turning off will put back current.
-    if (
-      plan.previousStatusLineSource !== null &&
-      plan.previousStatusLineSource !== state.previousStatusLineSource
-    )
-      writeState(ctx.paths, { ...state, previousStatusLineSource: plan.previousStatusLineSource });
-    return;
-  }
+  if (state?.v === 2 && state.phase === 'awaiting_edit' && hookRunnable(state)) return;
   if (
     state?.v === 2 &&
     state.phase === 'active' &&
@@ -121,12 +107,6 @@ export function prepareInstall(
       script: ctx.paths.script,
       wrapper: plan.wrapperCommand,
       previousStatusLine: plan.previousStatusLine,
-      // Recorded before the settings are written, so an interrupted turn on can still be undone to the same text.
-      previousStatusLineSource:
-        plan.previousStatusLineSource ??
-        (state?.v === 2 && isDeepStrictEqual(state.previousStatusLine, plan.previousStatusLine)
-          ? (state.previousStatusLineSource ?? null)
-          : null),
       expectedStatusLine: plan.next,
       backupPath: state?.backupPath ?? null,
       installedAt: state?.installedAt ?? ctx.now(),
@@ -198,11 +178,7 @@ export function adoptLegacy(ctx: InstallContext, state: CaptureState): void {
     snapshotId,
     phase: 'active',
     settingsRealPath: read.realPath,
-    // What the earlier version wrote, rebuilt the way it was built: a line the owner edited since is theirs and is not removed.
-    expectedStatusLine: {
-      ...(state.previousStatusLine ?? { type: 'command' }),
-      command: state.wrapper,
-    },
+    expectedStatusLine: statusLineOf(read),
   };
   try {
     const prior = readSnapshot(ctx.paths.snapshot);

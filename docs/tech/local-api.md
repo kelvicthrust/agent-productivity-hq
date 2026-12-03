@@ -1,12 +1,11 @@
 # Local HTTP API (T1–T5, scoped clarification T6)
 
-The current contract exposes the Claude plan limits switch (a preview and a turn on or off, with no sign-in
-or Anthropic request) and a read-only GitHub repository picker. Earlier milestone deltas below describe their
-original revisions. The Sources response includes saved account coverage. To report the switch's health it reads
-Claude Code's user-level `settings.json` locally (only its `statusLine`); it never reads a Claude credential or the
-Keychain and never calls a provider. The browser's refresh buttons
-send only the ordinary `/api/refresh` run, which does not recheck Claude. Claude's saved limits change only
-when the owner turns the switch on or off, or when Claude Code's status line reports them.
+The current contract exposes an explicit Claude subscription check and a read-only GitHub repository
+picker. Earlier milestone deltas below describe their original revisions. The Sources response
+includes saved account coverage and does not trigger Claude credential reads or provider checks.
+The standalone browser refresh buttons also send `{ "mode": "refresh" }` to the protected plan-check
+endpoint. This checks only a profile with a saved successful OAuth reading and honors the existing
+cooldown. The ordinary `/api/refresh` run proceeds independently.
 
 Standalone Overview's ChatGPT report contains the saved weekly Codex subscription limit when the source
 identified the general Codex quota. `coverage.accounts` carries connection status even when the
@@ -17,9 +16,8 @@ The managed Paseo session reports its mode in `/api/bootstrap` and serves weekly
 readings for Codex, Claude Code and Antigravity at `/api/paseo-quota`. This cache is independent of
 the roster and local token history. It reads the host's Paseo usage report, which Paseo answers from
 its own short cache. When Paseo has no current Codex or Claude Code reading, the response falls back
-to the reading HQ saved (source `saved`): its own scheduled ChatGPT account read for Codex, and the limits
-Claude Code's status line last reported through the Claude plan limits switch for Claude Code. Only Codex has an
-explicit per-provider check, which uses the selected Codex sign-in. Claude Code has no check route, and
+to the reading HQ saved: its own scheduled ChatGPT account read for Codex, and the last explicit
+Claude plan check. The explicit per-provider action uses the selected Codex or Claude Code sign-in.
 Antigravity has no direct check: its limits come only from Paseo and are otherwise unavailable.
 
 ### Native Paseo reports
@@ -61,7 +59,7 @@ share ends. The browser stores it in its tab's session storage.
 The session authorizes the native report and management operations shown above, plus bootstrap,
 roster, sources, the GitHub and ChatGPT connections, repo operations and managed quota. Work Review
 uses the same session for account management, generation and automatic refresh. Setup
-runs in Paseo. Reset, the Claude plan limits switch and the Claude Code hooks switch use the Mac
+runs in Paseo. Reset and Claude Code settings, including legacy capture previews, use the Mac
 owner's browser session. The Tailscale owner check applies to both browser sessions.
 
 **Product follow-up:** `RefreshRun.linkRebuild` is `null` when the run reaches the link stage and
@@ -96,7 +94,7 @@ Supporting contract for [TECH.md](../../TECH.md). The single local server proces
 
 Setup uses the D7 **wrapping pill indicator**, implemented as a product-owned ordered list, superseding the old design-to-code mapping to Astryx `Stepper`. It has three fixed labels: Local sources, Accounts, Repositories. The existing transient client `step` (zero-based 0/1/2) selects the body, `SetupProgress.activeStep` and the app-bar `Step N of 3` caption together. It is not sent to this API or persisted; reload begins at Local sources. Exactly one list item has `aria-current="step"`; earlier items show a check and an accessible done announcement, meaning passed in the flow even when skipped. Checks do not assert source, account or repository success. Back/Continue/Skip change only that client position; request errors leave it unchanged. The list itself is not interactive. Responsive/state styling and the complete nine-screen comparison are in [Setup indicator reconciliation](design-to-code.md#setup-indicator-reconciliation).
 
-The accepted M10 boundary remains controlling: Discover takes an empty body and only checks source locations/status and GitHub/ChatGPT account status. It records location/status without a collection attempt and **imports no transcript, usage or history**. Local sources can be missing, denied or partial without requiring a picker or account connection. Use the returned location/status; do not add a history read to imitate the prototype's fixture dates. Before Finish, launch and timer do not start a refresh. Claude's optional plan limits switch stays on Sources & repos. GitHub's `gh`/App fallback and the ChatGPT Codex sign-in disclosure are retained.
+The accepted M10 boundary remains controlling: Discover takes an empty body and only checks source locations/status and GitHub/ChatGPT account status. It records location/status without a collection attempt and **imports no transcript, usage or history**. Local sources can be missing, denied or partial without requiring a picker or account connection. Use the returned location/status; do not add a history read to imitate the prototype's fixture dates. Before Finish, launch and timer do not start a refresh. Claude's optional manual capture setup stays on Sources & repos. GitHub's `gh`/App fallback and the ChatGPT Codex sign-in disclosure are retained.
 
 Finish calls `POST /api/setup/complete`, remains on Repositories while pending, and keeps that step and the inline error on failure. Success returns `202 RefreshRun`, refreshes bootstrap state and navigates to Overview with import progress. Zero sources/repos are allowed. Repeated Complete retains the existing idempotency rule; changing the indicator must not add another request/run. No progress field, connection prerequisite or new Claude endpoint is introduced.
 
@@ -137,7 +135,7 @@ Finish calls `POST /api/setup/complete`, remains on Repositories while pending, 
   | `github_app_required` | 422 | gh isn't signed in and no GitHub App client ID is saved yet. `details.guideUrl` points to the setup guide. |
   | `claude_settings_unreadable` | 422 | The Claude Code settings file exists but isn't valid JSON, or can't be read. Nothing was changed. |
   | `claude_statusline_unsupported` | 422 | The existing `statusLine` isn't a `command` type, so it can't be chained. Nothing was changed. |
-  | `claude_settings_conflict` | 409 | `PUT /api/accounts/claude/usage-capture`: the settings file changed after the preview (the preview digest covers the whole file, and the write checks the profile still points at it), turning on while a capture an older version paused still awaits **Turn off**,, or turning off finds a status line the owner edited since HQ wrote it, so nothing was written. Turning off leaves that line as it is. Also `PUT /api/hq/claude-hooks`: a settings file kept changing while HQ was updating it, so it was not written. |
+  | `claude_settings_conflict` | 409 | The preview is stale, the requested action does not match the capture phase, the saved install edit cannot be verified, or a settings file still references the hook during removal. Also `PUT /api/hq/claude-hooks`: a settings file kept changing while HQ was updating it, so it was not written. |
   | `claude_hooks_blocked` | 422 | `PUT /api/hq/claude-hooks`: a Claude Code settings file cannot be changed, so HQ left it as it was. `details.reason` is one of `unreadable`, `not_json`, `not_an_object`, `unsupported_shape`, `unsupported_layout` (the file is valid JSON but its text cannot be edited by a local change that leaves every other byte alone and reads back as exactly the intended settings, e.g. nested deeper than 64 levels, or removing HQ's entries would change what a repeated key resolves to: HQ never rewrites a file from a parsed copy), `backup_unusable` (the one-time copy beside the file, `settings.json.agent-productivity-backup`, is empty or is not a settings file: nothing was changed or overwritten, `details.files` names that file, home-relative, and the message tells the owner to look at it), `not_writable` (also: the one-time backup could not be proven, the file is read-only, not the owner's, in a folder that cannot be written, or has a hard link HQ was not given) or `unsupported_path` (HQ's data folder or Node path has a control character, a lone surrogate or more than 1,024 characters, so no command can be built and read back; spaces, quotes, `$`, backticks, backslashes and any other characters are supported). The message is fixed: it never carries the file's text or an absolute path (`backup_unusable` names the copy, home-relative, as `rollback_failed` names its files). When a failed change could not take back everything HQ had written (the owner saved over it, or it could not be removed) `details.left` names it (`script`, `registry`, `backup`, `temp`), and the message says so; HQ never deletes a file that is no longer exactly what it wrote. **Every refusal of the action, whatever its code (this one, `claude_settings_conflict`, `claude_hooks_unavailable`, `claude_hooks_stale`, `claude_hooks_failed`), carries the same `details.left` and the same closing sentence whenever anything was left behind**: one builder makes them all, and the page shows the message. |
   | `claude_hooks_unavailable` | 422 | `PUT /api/hq/claude-hooks`: this session has no Claude Code integration, or HQ found no Claude Code folder on this computer. |
   | `claude_hooks_stale` | 409 | `PUT /api/hq/claude-hooks`: the request carried no `preview`, or one that is not the current fingerprint of what the change would do (a settings file, the script or the plan changed since the owner was shown it). Nothing was written; read the preview again. The message is fixed. |
@@ -175,7 +173,8 @@ Finish calls `POST /api/setup/complete`, remains on Repositories while pending, 
 | `GET` / `POST /api/repos`, `DELETE /api/repos/{owner}/{name}`, `POST /api/repos/{owner}/{name}/recheck` | Tracked repo management | Sources & repos, Setup step 3 |
 | `POST /api/accounts/{account}/connect`, `GET /api/accounts/{account}/connect/{loginId}`, `POST /api/accounts/{account}/disconnect` | Provider-owned connection flows | Setup step 2, Sources |
 | `PUT /api/accounts/github/app` | Save the GitHub App client ID (owner choice P2) | Setup step 2 / Sources, when gh isn't signed in |
-| `GET /api/accounts/claude/usage-capture/preview`, `PUT /api/accounts/claude/usage-capture` | Preview, then turn on or off, the Claude plan limits switch (Claude Code's `statusLine` only) | Sources › Claude plan limits › Turn on / Turn off |
+| `POST /api/accounts/claude/plan-limits/check` | One account check, returning current status and the saved report | Sources › Show Claude plan limits |
+| `GET /api/accounts/claude/usage-capture/preview`, `PUT /api/accounts/claude/usage-capture` | Read restoration instructions and verify legacy hook removal | Sources › Remove old status line |
 | `GET /api/repos/discover` | One page of repository metadata for the specified connected account | Setup and Sources › Find a repository |
 | `POST /api/setup/discover`, `POST /api/setup/complete` | First-launch flow | Setup |
 | `POST /api/setup/reset` | Clear local state and return to onboarding | Sources & repos |
@@ -431,19 +430,20 @@ components:
         status: { type: string, enum: [existing, connected, notconnected, needsapp, reconnect, unavailable, connecting, failed] }
         statusText: { type: string }
         login: { type: [string, "null"], description: GitHub login (github only) }
-        via: { type: [string, "null"], enum: [gh, app, codex, statusline, null] }
+        via: { type: [string, "null"], enum: [gh, app, codex, statusline, claude_code, null] }
         planLimits:
           type: object
-          required: [state, lastCheckedAt, report]
+          required: [state, lastCheckedAt, retryAt, report]
           properties:
-            state: {type: string, enum: [unchecked, ok], description: ok once Claude Code's status line has reported plan limits through HQ's capture}
+            state: {type: string, enum: [unchecked, ok, signed_out, credential_denied, unsupported, reconnect, limited, failed]}
             lastCheckedAt: {type: [string, "null"], format: date-time}
+            retryAt: {type: [string, "null"], format: date-time}
             report: {anyOf: [{$ref: "#/components/schemas/AccountReport"}, {type: "null"}]}
         appClientIdSaved: { type: [boolean, "null"], description: github only; true once a GitHub App client ID is stored }
-        captureEnabled: { type: [boolean, "null"], description: claude only; true while the Claude plan limits switch is on and HQ's status line is in place }
+        captureEnabled: { type: [boolean, "null"], description: claude only; legacy field, false after retirement }
         captureHealth:
           type: [object, "null"]
-          description: claude only. State of the Claude plan limits switch and of the status line HQ recorded; phase and state also describe a capture an older version paused.
+          description: claude only. Recorded state for guided removal of a legacy status line.
           required: [phase, state, recorded]
           properties:
             phase: { type: string, enum: [off, awaiting_edit, active, awaiting_removal, needs_attention] }
@@ -453,20 +453,20 @@ components:
             capturedAt: { type: [string, "null"], format: date-time }
             settingsPath: { type: [string, "null"], description: the recorded Claude Code settings file }
             projectOverrides: { type: integer, description: known project directories that define their own statusLine (presence only) }
-            backupPath: { type: [string, "null"], description: path of the one-time backup of the settings file }
-        reason: { type: [string, "null"], description: "why the card is not plainly connected; github uses keychain_refused, reconnect, login_mismatch" }
+            backupPath: { type: [string, "null"], description: path of a retained legacy backup }
+        reason: { type: [string, "null"], description: "why the card is not plainly connected; github uses keychain_refused, reconnect, login_mismatch", example: "Claude doesn't offer account usage to other apps." }
     AccountReport:
       type: object
       required: [account, unit, scopeLabel, refreshedAt]
       properties:
-        account: { type: string, enum: [chatgpt, claude], description: "Claude reports contain the subscription windows Claude Code's status line last reported through HQ's capture; always unit percent" }
+        account: { type: string, enum: [chatgpt, claude], description: "Claude reports contain saved subscription windows or legacy readings; always unit percent" }
         unit: { type: string, enum: [tokens, percent] }
         periodTokens: { type: [integer, "null"], description: sum of daily buckets inside the selected period; null if buckets absent }
         bucketSpan: { type: [object, "null"], properties: { start: { type: string, format: date }, end: { type: string, format: date } }, description: dates actually covered by returned buckets }
         rateLimits:
           type: array
           items: { type: object, required: [limitId, usedPercent], properties: { limitId: { type: string }, label: { type: [string, "null"] }, usedPercent: { type: number }, windowMinutes: { type: [integer, "null"] }, resetsAt: { type: [string, "null"], format: date-time } } }
-        provenance: {type: string, enum: [claude_statusline]}
+        provenance: {type: string, enum: [claude_code_oauth, claude_statusline]}
         scopeLabel: { type: string, example: "ChatGPT subscription plan limits" }
         localSameWindow: { type: [integer, "null"], description: this machine's Codex provider_total over the same dates; shown beside, never added }
         windowDiffers: { type: boolean }
@@ -900,14 +900,14 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
   /api/paseo-quota:
     get:
-      description: Read the managed Paseo session's weekly subscription percentages, independent of local token counts and roster availability. Paseo's report comes first. For Codex, a passive read falls back to the newer of a direct check made in this session (source direct) and the reading HQ saved (source saved). For Claude Code it falls back to the reading HQ saved from Claude Code's status line (source saved) and has no direct check. Disconnecting ChatGPT removes the Codex fallback and its check. A passive read never starts a direct check.
+      description: Read the managed Paseo session's weekly subscription percentages, independent of local token counts and roster availability. Paseo's report comes first. For Codex and Claude Code, a passive read falls back to the newer of a direct check made in this session (source direct) and the reading HQ saved (source saved). Disconnecting ChatGPT removes the Codex fallback and its check. A passive read never starts a direct check.
       responses:
         "200": { description: Codex, Claude Code and Antigravity quota readings, content: { application/json: { schema: { $ref: "#/components/schemas/PaseoQuotaResponse" } } } }
         "404": { $ref: "#/components/responses/Error" }
   /api/paseo-quota/{provider}/check:
     post:
-      description: Use the Mac's Codex sign-in for an explicit Codex limits check. Only codex is accepted; Claude Code's limits come from Paseo or its status line, Antigravity's from Paseo.
-      parameters: [ { name: provider, in: path, required: true, schema: { type: string, const: codex } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
+      description: Use the selected provider's existing sign-in for an explicit limits check.
+      parameters: [ { name: provider, in: path, required: true, schema: { $ref: "#/components/schemas/Provider" } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       responses:
         "200": { description: Updated quota readings, content: { application/json: { schema: { $ref: "#/components/schemas/PaseoQuotaResponse" } } } }
         "404": { $ref: "#/components/responses/Error" }
@@ -1181,7 +1181,7 @@ paths:
         Starts a provider-owned flow. github: if `gh` is signed in, returns {mode: existing}; else if a GitHub App client ID
         is saved, starts the device flow and returns userCode + verificationUri (server polls GitHub at its interval);
         else 422 github_app_required. chatgpt (owner choice P4): Codex app-server account/login/start returns authUrl
-        (browser) — the UI states "This signs Codex in on this computer too." claude: 422. Claude plan limits are turned on and off with PUT /api/accounts/claude/usage-capture.
+        (browser) — the UI states "This signs Codex in on this computer too." claude: 422. Use POST /api/accounts/claude/plan-limits/check to check limits with the current Claude Code sign-in.
       parameters: [ { name: account, in: path, required: true, schema: { type: string, enum: [github, chatgpt, claude] } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       responses:
         "200": { description: Flow started or already connected, content: { application/json: { schema: { type: object, properties: { loginId: { type: [string, "null"] }, mode: { type: string, enum: [existing, browser, device] }, authUrl: { type: [string, "null"], format: uri }, userCode: { type: [string, "null"] }, verificationUri: { type: [string, "null"], format: uri }, expiresAt: { type: [string, "null"], format: date-time } } } } } }
@@ -1198,54 +1198,48 @@ paths:
       responses:
         "200": { description: Saved, content: { application/json: { schema: { $ref: "#/components/schemas/AccountStatus" } } } }
         "400": { $ref: "#/components/responses/Error" }
+  /api/accounts/claude/plan-limits/check:
+    post:
+      description: Check the active Claude Code profile once in a standalone session. Refresh mode requires a previous successful check for that profile. Expected provider failures are returned as account states. Managed sessions use /api/paseo-quota/claude/check.
+      parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { mode: { type: string, const: refresh } }, additionalProperties: false } } } }
+      responses:
+        "200": { description: Saved reading and check outcome, content: { application/json: { schema: {type: object, required: [account], properties: {account: {$ref: "#/components/schemas/AccountStatus"}}} } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /api/accounts/claude/usage-capture/preview:
     get:
-      description: What the Claude plan limits switch would change in Claude Code's settings. install (the default) shows the statusLine before and after and the fingerprint turning on must send back; remove shows what turning off restores. Reads the settings file only.
-      parameters: [ { name: action, in: query, schema: { type: string, enum: [install, remove] } } ]
+      description: Read the restoration instructions for a recorded legacy installation.
+      parameters: [ { name: action, in: query, schema: { type: string, const: remove } } ]
       responses:
         "200":
-          description: The change the switch would make
+          description: Instructions for restoring the recorded profile
           content:
             application/json:
               schema:
-                oneOf:
-                  - type: object
-                    required: [action, settingsPath, resolvedSettingsPath, settingsFileExists, current, next, wrapperCommand, notes, sampleStatusRow, previewDigest, projectOverrides]
-                    properties:
-                      action: { type: string, const: install }
-                      settingsPath: { type: string }
-                      resolvedSettingsPath: { type: string }
-                      settingsFileExists: { type: boolean }
-                      current: { type: [object, "null"] }
-                      next: { type: object }
-                      wrapperCommand: { type: string }
-                      notes: { type: array, items: { type: string, enum: [footer_hints_hidden, project_status_lines_override, previous_status_line_kept, compact_usage_line_shown] } }
-                      sampleStatusRow: { type: [string, "null"] }
-                      previewDigest: { type: string }
-                      projectOverrides: { type: integer, minimum: 0 }
-                  - type: object
-                    required: [action, settingsPath, files, backupPath]
-                    properties:
-                      action: { type: string, const: remove }
-                      settingsPath: { type: string }
-                      files:
-                        type: array
-                        items:
-                          type: object
-                          required: [path, exists, current, next, hookReferenced]
-                          properties:
-                            path: { type: string }
-                            exists: { type: boolean }
-                            current: {}
-                            next: { type: [object, "null"] }
-                            hookReferenced: { type: boolean }
-                      backupPath: { type: [string, "null"] }
+                type: object
+                required: [action, settingsPath, files, backupPath]
+                properties:
+                  action: { type: string, const: remove }
+                  settingsPath: { type: string }
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, exists, current, next, hookReferenced]
+                      properties:
+                        path: { type: string }
+                        exists: { type: boolean }
+                        current: {}
+                        next: { type: [object, "null"] }
+                        hookReferenced: { type: boolean }
+                  backupPath: { type: [string, "null"] }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
   /api/accounts/claude/usage-capture:
     put:
-      description: The owner's Claude plan limits switch. turn_on sends back the install preview's previewDigest; HQ prepares its status-line script, writes only Claude Code's statusLine (the owner's own status line keeps running inside it, and a one-time copy of the settings file is kept beside it) and verifies it. A file that changed since the preview is refused with 409 and nothing is written. turn_off restores the status line HQ found, or removes the key it added, and removes HQ's capture files.
+      description: Verify the recorded profile before removing legacy hook files. The owner makes all provider settings edits.
       parameters: [ { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       requestBody:
         required: true
@@ -1253,8 +1247,8 @@ paths:
           application/json:
             schema:
               oneOf:
-                - { type: object, required: [action, confirm], additionalProperties: false, properties: { action: { type: string, const: turn_on }, confirm: { type: string, pattern: "^[0-9a-f]{64}$" } } }
-                - { type: object, required: [action], additionalProperties: false, properties: { action: { type: string, const: turn_off } } }
+                - { type: object, required: [action], additionalProperties: false, properties: { action: { type: string, const: begin_remove } } }
+                - { type: object, required: [action], additionalProperties: false, properties: { action: { type: string, const: verify_remove } } }
       responses:
         "200": { description: New state, content: { application/json: { schema: { type: object, required: [account], properties: { account: { $ref: "#/components/schemas/AccountStatus" } } } } } }
         "400": { $ref: "#/components/responses/Error" }
@@ -1321,6 +1315,6 @@ ModelShare:
 - **Scope echo (P-12, P-37).** `accounts[]` in `/api/overview` ignores `repos` and `provider` filters except to choose which provider cards to show. Its `scopeLabel` says it is the account's own report and that what it counts is not confirmed (the live E4 comparison found the figure below this machine's own total, so it is not called account-wide); the card adds a notice when the figure is lower than this machine's.
 - **Undo (P-26).** The client's Undo calls `DELETE` (for confirm, reject and add) or re-`PUT`s the previous decision (for remove), using the toast's captured prior state.
 - **Refresh concurrency.** Per-source locks run inside one run. Polling `GET /api/refresh/{id}` every 1 s while `running` is the only push mechanism. There is no SSE or WebSocket in MVP.
-- **Claude Code hooks (HQ).** This switch and the Claude plan limits switch (`PUT /api/accounts/claude/usage-capture`, which sets only `statusLine`) are the only places the app changes a provider's settings, and only when the owner presses them. `GET /api/hq/claude-hooks` is the preview and never writes. `PUT` adds (or removes) one entry for each of five events (`PermissionRequest`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`) in the user-level `settings.json` of each existing Claude Code folder, as the shape `hooks.<Event>[] = { hooks: [{ type: "command", command, timeout: 3 }] }`. Every `Stop` event also carries a bounded task snapshot of background work; there is no separate switch. The ingest route is mounted on the loopback listener only. Its answers carry no event details, and a wrong token is not logged. The route and its token are described in data-and-sources › Claude Code hooks.
+- **Claude Code hooks (HQ).** The switch is the one place the app changes a provider's settings, and only when the owner presses it. `GET /api/hq/claude-hooks` is the preview and never writes. `PUT` adds (or removes) one entry for each of five events (`PermissionRequest`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`) in the user-level `settings.json` of each existing Claude Code folder, as the shape `hooks.<Event>[] = { hooks: [{ type: "command", command, timeout: 3 }] }`. Every `Stop` event also carries a bounded task snapshot of background work; there is no separate switch. The ingest route is mounted on the loopback listener only. Its answers carry no event details, and a wrong token is not logged. The route and its token are described in data-and-sources › Claude Code hooks.
 - **Antigravity discovery.** Setup and Sources expose passive diagnostics when the process can inspect the local machine. Counts describe readable transcript files only. The Setup discovery POST repeats the filesystem check. The Sources GET can reuse a check for 30 seconds.
 - **Live roster (HQ).** `GET /api/hq` answers from an in-memory roster and never writes SQLite. The HQ page polls it every 2 s while the tab is visible, and every 10 s after a failed request; there is no SSE or WebSocket. A process with no live feeder answers 200 with all three feeds `unavailable`, no agents and `truncated: false`. The payload carries state words, a coarse activity category, timestamps, opaque ids and the title, repo and workspace labels; it never carries a prompt, response, tool name or argument, permission detail or error text. `exactPrompts` says whether the owner's Claude Code hooks switch is on; an agent whose hook reported that it waits has `confidence: reported`.

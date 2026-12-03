@@ -102,10 +102,8 @@ function accountStatus(account: AccountStatus, report: SourceReport['chatgptCove
         : { text: 'Limits only', tone: 'ok' };
     }
     if (plan?.state === 'ok') return { text: 'No current windows', tone: 'neutral' };
-    // In Paseo, Claude's limits come from Paseo's own report; this row only reflects HQ's status-line reading.
-    return account.via === 'statusline'
-      ? { text: 'Waiting for Claude Code', tone: 'neutral' }
-      : { text: 'From Paseo', tone: 'neutral' };
+    if (!plan || plan.state === 'unchecked') return { text: 'Not checked yet', tone: 'neutral' };
+    return { text: account.statusText || 'Last check unsuccessful', tone: 'warn' };
   }
   if (account.status === 'reconnect') return { text: 'Reconnect needed', tone: 'warn' };
   if (account.status === 'failed')
@@ -681,13 +679,12 @@ export function NativeSources({
           </NativeText>
         )}
         <NativeProblem message={discover.problem} />
+        <NativeUsagePanel request={request} provider="claude" inline compact={compact} />
         <ReportText size={12} muted>
           Sign-in opens the provider’s own page. The dashboard never asks for your password, model
           API keys or browser cookies. Local usage works without any account connection.
         </ReportText>
       </NativeCard>
-      {/* As in the Paseo browser's Sources: Claude's weekly quota is its own card after Accounts. */}
-      <NativeUsagePanel request={request} provider="claude" compact={compact} />
       <NativeRepos
         account={githubAccount}
         request={request}
@@ -708,8 +705,9 @@ export function NativeSources({
             sends selected session excerpts and pull request metadata to OpenAI for cloud
             processing. This happens when you confirm generation or opt in to automatic refresh. HQ
             saves the generated notes, reviews and evidence links on this machine and protects the
-            Work Review credentials in macOS Keychain. Claude plan limits come from Paseo or from
-            Claude Code’s own status line; HQ saves the limit percentages and reset times.
+            Work Review credentials in macOS Keychain. Checking Claude plan limits contacts
+            Anthropic using your existing Claude Code sign-in and saves the limit percentages, reset
+            times and check status.
           </ReportText>
         </View>
       </NativeCard>

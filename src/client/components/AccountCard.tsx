@@ -134,16 +134,20 @@ export function AccountCard({
         <WeeklyUsage limit={weekly} when={when} />
       ) : (
         <p className="text-caption text-ink-muted">
-          {unchecked ? CLAUDE_PLAN_COPY.off : 'Weekly usage unavailable.'}
+          {unchecked ? CLAUDE_PLAN_COPY.unchecked : 'Weekly usage unavailable.'}
         </p>
       )}
       {usage && checkedAt && (
         <p className="text-caption text-ink-muted">
-          {claude
-            ? (usage.stale ? CLAUDE_PLAN_COPY.staleReport : CLAUDE_PLAN_COPY.reported)(checkedAt)
-            : usage.stale
-              ? `Last report ${checkedAt}, so these figures may be out of date.`
-              : `As of ${checkedAt}`}
+          {usage.provenance === 'claude_statusline'
+            ? CLAUDE_PLAN_COPY.legacyReport(checkedAt)
+            : claude
+              ? (usage.stale ? CLAUDE_PLAN_COPY.staleReport : CLAUDE_PLAN_COPY.lastChecked)(
+                  checkedAt,
+                )
+              : usage.stale
+                ? `Last report ${checkedAt}, so these figures may be out of date.`
+                : `As of ${checkedAt}`}
         </p>
       )}
       {claude && <p className="text-caption text-ink-muted">{fiveHourText(fiveHour, when)}</p>}

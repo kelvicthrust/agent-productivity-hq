@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { isRecord } from './files.ts';
 import { CONFIG_FILE } from './paths.ts';
 import type { SnapshotRead } from './snapshot.ts';
-import { commandOf, withoutBom, type SettingsRead } from './settings.ts';
+import { commandOf, type SettingsRead } from './settings.ts';
 import type { CaptureState } from './state.ts';
 import { isWrapper } from './wrapper.ts';
 
@@ -141,7 +141,7 @@ async function definesStatusLine(file: string, userSettings: string): Promise<bo
     // A session started in the home folder finds the USER settings here, which are the dashboard's own target and not a project's.
     if ((await realpath(file)) === userSettings) return false;
     if ((await stat(file)).size > MAX_PROJECT_SETTINGS_BYTES) return false;
-    const parsed: unknown = JSON.parse(withoutBom(await readFile(file, 'utf8')));
+    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
     return isRecord(parsed) && Object.hasOwn(parsed, 'statusLine');
   } catch {
     return false; // no such file, not readable or not JSON: it does not override anything we can see

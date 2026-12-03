@@ -36,7 +36,7 @@ export interface AccountStatus {
   statusText?: string;
   name?: string;
   login?: string | null;
-  via?: 'gh' | 'app' | 'codex' | 'statusline' | null;
+  via?: 'gh' | 'app' | 'codex' | 'statusline' | 'claude_code' | null;
   planLimits?: ReportAccount['planLimits'];
 }
 

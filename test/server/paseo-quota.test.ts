@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { paseoBootDeps } from '../../src/server/paseo-native.ts';
+import type { ClaudeAccounts } from '../../src/server/services/claude-account.ts';
 import { createPaseoQuotaService } from '../../src/server/services/paseo-quota.ts';
 import type { AccountReport } from '../../src/shared/contracts/accounts.ts';
 import { HOST, WRITE, call, testApp } from './helpers.ts';
@@ -32,10 +33,9 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/** What Claude Code's status line last reported, as HQ saved it. */
 const directClaude: AccountReport = {
   account: 'claude',
-  provenance: 'claude_statusline',
+  provenance: 'claude_code_oauth',
   unit: 'percent',
   scopeLabel: 'Claude subscription plan limits',
   refreshedAt: FETCHED,
@@ -50,18 +50,20 @@ function setup(host: unknown = report([])) {
   let now = NOW;
   const listUsage = vi.fn<() => Promise<unknown>>().mockResolvedValue(host);
   const checkCodex = vi.fn<() => Promise<AccountReport | null>>().mockResolvedValue(null);
+  const checkClaude = vi.fn<() => Promise<AccountReport | null>>().mockResolvedValue(directClaude);
   return {
     listUsage,
     checkCodex,
+    checkClaude,
     clock: (value: number) => {
       now = value;
     },
-    quota: createPaseoQuotaService({ listUsage, checkCodex, now: () => now }),
+    quota: createPaseoQuotaService({ listUsage, checkCodex, checkClaude, now: () => now }),
   };
 }
 
 describe('Paseo weekly quotas', () => {
-  it('reads the managed quota through Paseo and checks only Codex directly', async () => {
+  it('reads the managed quota through Paseo and keeps explicit checks scoped to one provider', async () => {
     const readPaseo = vi.fn(async () => ({ fetchedAt: FETCHED, providers: [] }));
     const { paseoUsage } = paseoBootDeps(readPaseo);
     const checkCodex = vi.fn(async (): Promise<AccountReport> => ({
@@ -71,14 +73,29 @@ describe('Paseo weekly quotas', () => {
       refreshedAt: FETCHED,
       rateLimits: [{ limitId: 'weekly', windowMinutes: 10_080, usedPercent: 42, resetsAt: RESET }],
     }));
-    const quota = createPaseoQuotaService({ listUsage: paseoUsage!, checkCodex, now: () => NOW });
+    const checkClaude = vi.fn(async () => directClaude);
+    const quota = createPaseoQuotaService({
+      listUsage: paseoUsage!,
+      checkCodex,
+      checkClaude,
+      now: () => NOW,
+    });
 
     expect((await quota.read()).providers).toMatchObject([
       { provider: 'codex', source: null, canCheck: true },
-      { provider: 'claude', source: null, canCheck: false },
+      { provider: 'claude', source: null, canCheck: true },
       { provider: 'antigravity', source: null, canCheck: false },
     ]);
     expect(readPaseo).toHaveBeenCalledWith({ kind: 'usage' });
+    expect(checkCodex).not.toHaveBeenCalled();
+    expect(checkClaude).not.toHaveBeenCalled();
+
+    expect((await quota.check('claude')).providers[1]).toMatchObject({
+      provider: 'claude',
+      source: 'direct',
+      usedPercent: 23.4,
+    });
+    expect(checkClaude).toHaveBeenCalledTimes(1);
     expect(checkCodex).not.toHaveBeenCalled();
     expect((await quota.check('codex')).providers[0]).toMatchObject({
       provider: 'codex',
@@ -86,6 +103,7 @@ describe('Paseo weekly quotas', () => {
       usedPercent: 42,
     });
     expect(checkCodex).toHaveBeenCalledTimes(1);
+    expect(checkClaude).toHaveBeenCalledTimes(1);
   });
 
   it('reports the Antigravity summary bucket and other weekly buckets from Paseo, leaving short windows out', async () => {
@@ -287,11 +305,13 @@ describe('Paseo weekly quotas', () => {
       rateLimits: [{ limitId: 'weekly', windowMinutes: 10_080, usedPercent: 37, resetsAt: RESET }],
     }));
     const checkCodex = vi.fn(async () => null);
+    const checkClaude = vi.fn(async () => null);
     const quota = createPaseoQuotaService({
       listUsage: async () => {
         throw new Error('Paseo is not running');
       },
       checkCodex,
+      checkClaude,
       savedCodex,
       savedClaude: () => directClaude,
       now: () => NOW,
@@ -303,12 +323,13 @@ describe('Paseo weekly quotas', () => {
         provider: 'claude',
         source: 'saved',
         usedPercent: 23.4,
-        canCheck: false,
+        canCheck: true,
         windows: [{ id: 'seven_day_opus', usedPercent: 66 }],
       },
       { provider: 'antigravity', source: null, usedPercent: null, canCheck: false },
     ]);
     expect(checkCodex).not.toHaveBeenCalled();
+    expect(checkClaude).not.toHaveBeenCalled();
   });
 
   it('prefers a newer saved ChatGPT weekly reading over an older manual check', async () => {
@@ -326,6 +347,7 @@ describe('Paseo weekly quotas', () => {
     const quota = createPaseoQuotaService({
       listUsage: async () => report([]),
       checkCodex,
+      checkClaude: async () => null,
       savedCodex: saved,
       now: () => now,
     });
@@ -347,7 +369,7 @@ describe('Paseo weekly quotas', () => {
   });
 
   it('uses only explicit general weekly limits, preserving each scoped weekly limit and its freshness', async () => {
-    const { quota, listUsage, checkCodex } = setup(
+    const { quota, listUsage, checkCodex, checkClaude } = setup(
       report([
         provider('codex', [
           window('unknown_secondary', 'Weekly', 33),
@@ -404,7 +426,7 @@ describe('Paseo weekly quotas', () => {
         refreshedAt: null,
         resetsAt: null,
         stale: false,
-        canCheck: false,
+        canCheck: true,
         windows: [
           {
             id: 'weekly_model_fable',
@@ -439,6 +461,7 @@ describe('Paseo weekly quotas', () => {
       },
     ]);
     expect(checkCodex).not.toHaveBeenCalled();
+    expect(checkClaude).not.toHaveBeenCalled();
   });
 
   it('drops a Codex check that finishes after ChatGPT was disconnected', async () => {
@@ -446,6 +469,7 @@ describe('Paseo weekly quotas', () => {
     const quota = createPaseoQuotaService({
       listUsage: async () => report([]),
       checkCodex: () => pending.promise,
+      checkClaude: async () => null,
       now: () => NOW,
     });
     const checking = quota.check('codex');
@@ -464,25 +488,20 @@ describe('Paseo weekly quotas', () => {
 
   it('starts the direct check after a bounded wait when the Paseo read stalls', async () => {
     const stalled = deferred<unknown>();
-    const checkCodex = vi.fn(async (): Promise<AccountReport> => ({
-      account: 'chatgpt',
-      unit: 'percent',
-      scopeLabel: 'ChatGPT subscription plan limits',
-      refreshedAt: FETCHED,
-      rateLimits: [{ limitId: 'weekly', windowMinutes: 10_080, usedPercent: 31, resetsAt: RESET }],
-    }));
+    const checkClaude = vi.fn(async () => directClaude);
     const quota = createPaseoQuotaService({
       listUsage: () => stalled.promise,
-      checkCodex,
+      checkCodex: async () => null,
+      checkClaude,
       checkHostWaitMs: 10,
       now: () => NOW,
     });
 
-    expect((await quota.check('codex')).providers[0]).toMatchObject({
+    expect((await quota.check('claude')).providers[1]).toMatchObject({
       source: 'direct',
-      usedPercent: 31,
+      usedPercent: 23.4,
     });
-    expect(checkCodex).toHaveBeenCalledOnce();
+    expect(checkClaude).toHaveBeenCalledOnce();
     stalled.resolve(report([]));
   });
 
@@ -493,6 +512,7 @@ describe('Paseo weekly quotas', () => {
     const quota = createPaseoQuotaService({
       listUsage: () => pending.promise,
       checkCodex,
+      checkClaude: async () => null,
       codexAllowed: () => connected,
       now: () => NOW,
     });
@@ -515,6 +535,7 @@ describe('Paseo weekly quotas', () => {
     const quota = createPaseoQuotaService({
       listUsage: () => pending.promise,
       checkCodex,
+      checkClaude: async () => null,
       codexAllowed: () => connected,
       now: () => NOW,
     });
@@ -540,38 +561,33 @@ describe('Paseo weekly quotas', () => {
     expect(checkCodex).toHaveBeenCalledOnce();
   });
 
-  it('checks Codex once, re-reading Paseo before any authorized fallback', async () => {
-    const { quota, listUsage, checkCodex } = setup();
+  it('checks the requested provider once, re-reading Paseo before any authorized fallback', async () => {
+    const { quota, listUsage, checkCodex, checkClaude } = setup();
     await quota.read();
-    listUsage.mockResolvedValueOnce(report([provider('codex', [window('weekly', 'Weekly', 50)])]));
-    expect((await quota.check('codex')).providers[0]).toMatchObject({
+    listUsage.mockResolvedValueOnce(report([provider('claude', [window('weekly', 'Weekly', 50)])]));
+    expect((await quota.check('claude')).providers[1]).toMatchObject({
       source: 'paseo',
       usedPercent: 50,
       canCheck: false,
     });
-    expect(checkCodex).not.toHaveBeenCalled();
+    expect(checkClaude).not.toHaveBeenCalled();
     listUsage.mockResolvedValue(
-      report([provider('codex', [window('limit:gpt-x:weekly', 'GPT X · Weekly', 65)])]),
+      report([provider('claude', [window('weekly_model_fable', 'Weekly · Fable', 65)])]),
     );
-    checkCodex.mockResolvedValue({
-      account: 'chatgpt',
-      unit: 'percent',
-      scopeLabel: 'ChatGPT subscription plan limits',
-      refreshedAt: FETCHED,
-      rateLimits: [
-        { limitId: 'weekly', windowMinutes: 10_080, usedPercent: 23.4, resetsAt: RESET },
-      ],
-    });
-    const checking = quota.check('codex');
-    expect(await quota.check('codex')).toEqual(await checking);
-    expect(checkCodex).toHaveBeenCalledOnce();
+    const checking = quota.check('claude');
+    expect(await quota.check('claude')).toEqual(await checking);
+    expect(checkClaude).toHaveBeenCalledOnce();
+    expect(checkCodex).not.toHaveBeenCalled();
     expect(listUsage).toHaveBeenCalledTimes(3);
-    expect((await checking).providers[0]).toMatchObject({
+    expect((await checking).providers[1]).toMatchObject({
       source: 'direct',
       usedPercent: 23.4,
       canCheck: true,
       resetsAt: RESET,
-      windows: [{ id: 'limit:gpt-x:weekly', source: 'paseo' }],
+      windows: [
+        { id: 'weekly_model_fable', source: 'paseo' },
+        { id: 'seven_day_opus', source: 'direct' },
+      ],
     });
     expect(await quota.read()).toEqual(await checking);
   });
@@ -624,7 +640,7 @@ describe('Paseo weekly quotas', () => {
   });
 
   it('ignores broken rows and does not use a direct token or legacy history report', async () => {
-    const { quota, checkCodex } = setup(
+    const { quota, checkCodex, checkClaude } = setup(
       report([
         null,
         provider('codex', [
@@ -636,11 +652,12 @@ describe('Paseo weekly quotas', () => {
       ]),
     );
     checkCodex.mockResolvedValue({ ...directClaude, account: 'chatgpt', unit: 'tokens' });
+    checkClaude.mockResolvedValue({ ...directClaude, provenance: 'claude_statusline' });
     expect((await quota.check('codex')).providers[0]).toMatchObject({
       usedPercent: null,
       source: null,
     });
-    expect((await quota.read()).providers[1]).toMatchObject({
+    expect((await quota.check('claude')).providers[1]).toMatchObject({
       usedPercent: null,
       source: null,
       windows: [{ id: 'weekly_model_opus' }],
@@ -648,67 +665,77 @@ describe('Paseo weekly quotas', () => {
   });
 
   it('discards an in-flight host read and direct result when quota data is cleared', async () => {
-    const { quota, listUsage, checkCodex } = setup();
+    const { quota, listUsage, checkClaude } = setup();
     const first = deferred<unknown>();
     listUsage.mockReturnValueOnce(first.promise);
-    const oldCheck = quota.check('codex');
+    const oldCheck = quota.check('claude');
     quota.clear();
-    first.resolve(report([provider('claude', [window('weekly', 'Weekly', 50)])]));
-    expect((await oldCheck).providers[1]?.usedPercent).toBeNull();
-    expect(checkCodex).not.toHaveBeenCalled();
+    first.resolve(report([provider('codex', [window('weekly', 'Weekly', 50)])]));
+    expect((await oldCheck).providers[0]?.usedPercent).toBeNull();
+    expect(checkClaude).not.toHaveBeenCalled();
 
     const directResult = deferred<AccountReport | null>();
     const started = deferred<void>();
-    checkCodex.mockImplementationOnce(() => {
+    checkClaude.mockImplementationOnce(() => {
       started.resolve();
       return directResult.promise;
     });
-    const direct = quota.check('codex');
+    const direct = quota.check('claude');
     await started.promise;
     quota.clear();
-    directResult.resolve({
-      account: 'chatgpt',
-      unit: 'percent',
-      scopeLabel: 'ChatGPT subscription plan limits',
-      refreshedAt: FETCHED,
-      rateLimits: [{ limitId: 'weekly', windowMinutes: 10_080, usedPercent: 40, resetsAt: RESET }],
-    });
-    expect((await direct).providers[0]?.usedPercent).toBeNull();
-    expect((await quota.read()).providers[0]?.usedPercent).toBeNull();
+    directResult.resolve(directClaude);
+    expect((await direct).providers[1]?.usedPercent).toBeNull();
+    expect((await quota.read()).providers[1]?.usedPercent).toBeNull();
   });
 
-  it('limits managed direct access to the guarded Codex action', async () => {
-    const { quota, checkCodex } = setup();
-    const { app } = testApp({ paseoQuota: quota });
+  it('limits managed direct access to the guarded per-provider action', async () => {
+    const { quota, checkCodex, checkClaude } = setup();
+    const legacyCheck = vi.fn<ClaudeAccounts['check']>();
+    const claude = { check: legacyCheck } as unknown as ClaudeAccounts;
+    const { app } = testApp({ paseoQuota: quota, claude });
     const plain = testApp().app;
     const bootstrap = await call(app, '/api/bootstrap', { headers: HOST });
     expect(await bootstrap.json()).toHaveProperty('paseoManaged', true);
     expect((await call(plain, '/api/paseo-quota', { headers: HOST })).status).toBe(404);
     expect((await call(app, '/api/paseo-quota', { headers: HOST })).status).toBe(200);
     expect(
-      (await call(app, '/api/paseo-quota/codex/check', { method: 'POST', headers: HOST })).status,
-    ).toBe(403);
-    for (const other of ['claude', 'antigravity']) {
-      expect(
-        (
-          await call(app, `/api/paseo-quota/${other}/check`, {
-            method: 'POST',
-            headers: WRITE,
-            body: '{}',
-          })
-        ).status,
-      ).toBe(404);
-    }
-    expect(checkCodex).not.toHaveBeenCalled();
+      (
+        await call(app, '/api/accounts/claude/plan-limits/check', {
+          method: 'POST',
+          headers: WRITE,
+          body: '{"mode":"refresh"}',
+        })
+      ).status,
+    ).toBe(422);
     expect(
       (
-        await call(app, '/api/paseo-quota/codex/check', {
+        await call(app, '/api/paseo-quota/claude/check', {
+          method: 'POST',
+          headers: HOST,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(app, '/api/paseo-quota/antigravity/check', {
+          method: 'POST',
+          headers: WRITE,
+          body: '{}',
+        })
+      ).status,
+    ).toBe(404);
+    expect(legacyCheck).not.toHaveBeenCalled();
+    expect(checkClaude).not.toHaveBeenCalled();
+    expect(
+      (
+        await call(app, '/api/paseo-quota/claude/check', {
           method: 'POST',
           headers: WRITE,
           body: '{}',
         })
       ).status,
     ).toBe(200);
-    expect(checkCodex).toHaveBeenCalledOnce();
+    expect(checkClaude).toHaveBeenCalledOnce();
+    expect(checkCodex).not.toHaveBeenCalled();
   });
 });

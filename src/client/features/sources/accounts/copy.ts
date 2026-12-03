@@ -35,46 +35,34 @@ export const ACCOUNTS_COPY = {
 
   claude: {
     title: 'Claude plan limits',
-    turnOn: 'Turn on',
-    turnOff: 'Turn off',
+    check: 'Show Claude plan limits',
+    checkAgain: 'Check again',
+    checking: 'Checking…',
+    checkFailed: 'Agent Productivity HQ couldn’t complete the plan limits check. Try again.',
     window: 'Window',
+    legacyHook:
+      'Agent Productivity HQ found a legacy status-line hook. Review the steps to remove it.',
+    recordUnreadable: 'Agent Productivity HQ couldn’t read its saved Claude status-line record.',
+    remove: 'Remove old status line',
     close: 'Close',
     saving: 'Working…',
-    on: 'Claude plan limits are on. They appear after Claude Code’s next reply.',
-    off: 'Claude plan limits are off. Your status line is back as it was.',
+    removed: 'Legacy Claude status-line hook removed.',
   },
 
   preview: {
-    install: {
-      heading: 'Turn on Claude plan limits',
-      intro:
-        'HQ changes one setting in Claude Code: the status line below. Turning this off puts it back.',
-      button: 'Turn on',
-    },
-    remove: {
-      heading: 'Turn off Claude plan limits',
-      intro: 'HQ puts your Claude Code status line back as shown and removes its own files.',
-      button: 'Turn off',
-    },
+    heading: 'Make and verify the Claude capture removal',
+    intro:
+      'Remove the capture hook from the listed settings, save your changes, then verify removal here.',
+    button: 'Verify removal',
     loading: 'Reading your Claude Code settings…',
     retry: 'Read settings again',
     file: 'Settings file',
     resolvedFile: 'Resolved file',
     current: 'Status line now',
-    next: 'Status line after',
-    restore: 'Status line after',
-    removeKey: 'No status line (the setting HQ added is removed).',
-    alreadyRemoved: 'This file no longer runs HQ’s status line. Nothing in it changes.',
+    restore: 'Previous statusLine value',
+    removeKey: 'Remove the statusLine key.',
+    alreadyRemoved: 'This file no longer references the capture hook. Keep your current settings.',
     none: 'None',
-    notes: {
-      kept: 'Your current status line keeps running; HQ reads the plan limits Claude Code passes to it.',
-      compact: (sample: string) =>
-        `Without a status line of your own, Claude Code shows a short usage line, for example “${sample}”.`,
-      footer: 'Claude Code hides its footer hints while a status line is set.',
-      overrides: (count: number) =>
-        `${count} project ${count === 1 ? 'folder sets its' : 'folders set their'} own status line; plan limits aren’t read while working there.`,
-      undo: 'A copy of your settings file is kept beside it the first time HQ changes it.',
-    },
     refusal: {
       conflict: 'Review the settings and try again.',
       unreadable: 'Fix or restore the file, then try again.',

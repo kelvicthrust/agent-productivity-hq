@@ -31,34 +31,12 @@ export const GithubAppRequest = z
   })
   .strict();
 
-export const CapturePreviewAction = z.enum(['install', 'remove']);
+export const CapturePreviewAction = z.literal('remove');
 export type CapturePreviewAction = z.infer<typeof CapturePreviewAction>;
 
 const StatusLine = z.record(z.string(), z.unknown());
 
-/** What turning the status-line switch on would change: the `statusLine` before and after, and the fingerprint the change must send back. */
-export const UsageCaptureInstallPreview = z.object({
-  action: z.literal('install'),
-  settingsPath: z.string(),
-  resolvedSettingsPath: z.string(),
-  settingsFileExists: z.boolean(),
-  current: StatusLine.nullable(),
-  next: StatusLine,
-  wrapperCommand: z.string(),
-  notes: z.array(
-    z.enum([
-      'footer_hints_hidden',
-      'project_status_lines_override',
-      'previous_status_line_kept',
-      'compact_usage_line_shown',
-    ]),
-  ),
-  sampleStatusRow: z.string().nullable(),
-  previewDigest: z.string(),
-  projectOverrides: z.int().nonnegative(),
-});
-
-export const UsageCaptureRemovalPreview = z.object({
+export const UsageCapturePreview = z.object({
   action: z.literal('remove'),
   settingsPath: z.string(),
   files: z.array(
@@ -73,16 +51,16 @@ export const UsageCaptureRemovalPreview = z.object({
   backupPath: z.string().nullable(),
 });
 
-export const UsageCapturePreview = z.discriminatedUnion('action', [
-  UsageCaptureInstallPreview,
-  UsageCaptureRemovalPreview,
-]);
-
-/** The owner's switch. Turning on sends back the install preview's `previewDigest`; a file that changed since is refused. */
 export const UsageCaptureRequest = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('turn_on'), confirm: z.string().regex(/^[0-9a-f]{64}$/) }),
-  z.strictObject({ action: z.literal('turn_off') }),
+  z.strictObject({ action: z.literal('begin_remove') }),
+  z.strictObject({ action: z.literal('verify_remove') }),
 ]);
 export type CaptureRequest = z.infer<typeof UsageCaptureRequest>;
 
 export const UsageCaptureResponse = z.object({ account: AccountStatus });
+
+export const ClaudePlanLimitsCheckRequest = z.strictObject({
+  mode: z.literal('refresh').optional(),
+});
+export type ClaudePlanLimitsCheckRequest = z.infer<typeof ClaudePlanLimitsCheckRequest>;
+export const ClaudePlanLimitsCheckResponse = z.object({ account: AccountStatus });
