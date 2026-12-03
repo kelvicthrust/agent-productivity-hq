@@ -272,7 +272,7 @@ The [server configuration](../../src/server/lib/config.ts) defines these platfor
 Set `AGENT_PRODUCTIVITY_DATA_DIR` to select a different directory. The app creates it with mode
 `0700` and its data files with mode `0600`. It holds `agent-productivity.db`,
 `logs/agent-productivity.log`, the ownership database `agent-productivity-lock.sqlite` and the
-running instance details in `agent-productivity.lock`. Keep using the same directory to resume your
+running instance details in `agent-productivity.lock`. Work Review also keeps `work-review-codex/`, a content-free Codex startup cache that is safe to delete (see the [Work Review contract](../tech/data-and-sources.md#work-review)). Keep using the same directory to resume your
 existing setup. Select an empty directory for a fresh start.
 
 After Setup, normal startup reads the installation host's Codex and Claude Code history and starts

@@ -718,6 +718,9 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         : undefined;
       const account = reviewAuth;
       const nativeReview = deps.workReviewCodex;
+      nativeReview?.observeTiming?.((phase, elapsedMs) =>
+        logger.debug('Work Review Codex timing', { source: 'work_review', phase, elapsedMs }),
+      );
       const reviewProviders = [
         ...(nativeReview
           ? [

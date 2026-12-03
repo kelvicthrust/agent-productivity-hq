@@ -6,6 +6,7 @@ import {
   readdir,
   realpath,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -43,7 +44,20 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture() {
+async function filesUnder(root: string): Promise<Record<string, string>> {
+  const found: Record<string, string> = {};
+  async function walk(directory: string) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else found[path.slice(root.length)] = await readFile(path, 'utf8');
+    }
+  }
+  await walk(root);
+  return found;
+}
+
+async function fixture(options: { warm?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'hq-review-codex-test-'));
   roots.push(home);
   const codex = join(home, 'codex');
@@ -68,7 +82,12 @@ async function fixture() {
     replaceCredential: false,
     output: validNotes,
     includedTool: false,
+    failSeed: false,
   };
+  const stateDir = join(home, 'data', 'work-review-codex');
+  const launches: ('probe' | 'seed' | 'inspect' | 'exec')[] = [];
+  // What the inspections and the model run found in their own state folder when they started.
+  const stateSeen: string[][] = [];
   let beforeModel: (() => Promise<void>) | undefined;
   const rpc: { method: string; params: unknown }[] = [];
   const prompts: string[] = [];
@@ -85,6 +104,7 @@ async function fixture() {
     expect(options.env['PATH']).toBe('/usr/bin:/bin:/usr/sbin:/sbin');
 
     if (options.args.includes('--print-startup-config')) {
+      launches.push('probe');
       expect(options.env['CODEX_HOME']).not.toBe(nativeHome);
       expect(await readdir(options.env['CODEX_HOME']!)).toEqual([]);
       return {
@@ -95,8 +115,33 @@ async function fixture() {
         }),
       };
     }
+    if (options.protocol && options.env['CODEX_HOME'] !== nativeHome) {
+      // Template seeding runs with an empty Codex home and receives no prompt.
+      launches.push('seed');
+      expect(await readdir(options.env['CODEX_HOME']!)).toEqual([]);
+      expect(options.input).toBeUndefined();
+      expect(options.env['TMPDIR']).toBe(options.env['CODEX_SQLITE_HOME']);
+      if (active.failSeed) return { code: 1, stdout: '' };
+      await writeFile(join(options.env['TMPDIR']!, 'fake.sqlite'), 'migrated');
+      let stopped = false;
+      options.protocol.start((value) => {
+        const request = JSON.parse(value) as { method: string; id?: number };
+        expect(request.method).toBe('initialize');
+        options.protocol!.line(
+          JSON.stringify({ id: request.id, result: {} }),
+          () => {},
+          () => {
+            stopped = true;
+          },
+        );
+      });
+      expect(stopped).toBe(true);
+      return { code: null, stdout: '' };
+    }
     expect(options.env['CODEX_HOME']).toBe(nativeHome);
+    stateSeen.push(await readdir(options.env['TMPDIR']!));
     if (options.protocol) {
+      launches.push('inspect');
       expect(options.input).toBeUndefined();
       expect(options.args).toEqual(
         expect.arrayContaining([
@@ -107,6 +152,15 @@ async function fixture() {
         ]),
       );
       const protocol = options.protocol;
+      // A damaged copy of the template makes Codex fail to start.
+      if (
+        (await readFile(join(options.env['TMPDIR']!, 'fake.sqlite'), 'utf8').catch(() => '')) ===
+        'corrupt'
+      ) {
+        return { code: 1, stdout: '' };
+      }
+      // A real Codex records what it handles in its state folder. The template must never receive that.
+      await writeFile(join(options.env['TMPDIR']!, 'inspect.log'), 'account inspected');
       let stopped = false;
       const results: Record<string, object> = {
         initialize: {},
@@ -173,8 +227,10 @@ async function fixture() {
       additionalProperties: false,
       required: ['notes'],
     });
+    launches.push('exec');
     contexts.push({ cwd: options.cwd, schema });
     prompts.push(options.input ?? '');
+    await writeFile(join(options.env['TMPDIR']!, 'thread.log'), options.input ?? '');
     if (beforeModel) await beforeModel();
     if (active.replaceCredential) {
       active.userId = 'user-switched';
@@ -200,7 +256,13 @@ async function fixture() {
       CLAUDE_CODE_OAUTH_TOKEN: 'should-not-be-forwarded',
       NODE_OPTIONS: 'should-not-be-forwarded',
     },
+    ...(options.warm ? { stateDir } : {}),
     runProcess: run,
+  });
+  const timings: string[] = [];
+  codexReview.observeTiming((phase, elapsedMs) => {
+    expect(elapsedMs).toBeGreaterThanOrEqual(0);
+    timings.push(phase);
   });
   async function connection() {
     const status = await codexReview.status();
@@ -216,6 +278,10 @@ async function fixture() {
     contexts,
     active,
     connection,
+    launches,
+    stateDir,
+    stateSeen,
+    timings,
     pauseModel(callback: () => Promise<void>) {
       beforeModel = callback;
     },
@@ -358,6 +424,109 @@ describe('native Codex Work Review', () => {
     await expect(worker.extract(reviewInput, signal())).rejects.toMatchObject({
       code: 'invalid_output',
     });
+  });
+});
+
+describe('reusable Codex state', () => {
+  it('launches Codex three times per generation, from a warm folder', async () => {
+    const { codexReview, connection, launches, stateSeen, timings } = await fixture({
+      warm: true,
+    });
+    const worker = codexReview.worker(await connection());
+    expect(launches).toEqual(['probe', 'seed', 'inspect']);
+
+    launches.length = 0;
+    stateSeen.length = 0;
+    timings.length = 0;
+    await worker.extract(reviewInput, signal());
+    expect(launches).toEqual(['probe', 'inspect', 'exec']);
+    // The inspection and the model run both start from the migrated copy.
+    expect(stateSeen).toEqual([
+      expect.arrayContaining(['fake.sqlite']),
+      expect.arrayContaining(['fake.sqlite', 'inspect.log']),
+    ]);
+    expect(timings).toEqual(['probe', 'warm_restore', 'inspect', 'exec']);
+
+    launches.length = 0;
+    await worker.extract(reviewInput, signal());
+    expect(launches).toEqual(['probe', 'inspect', 'exec']);
+  });
+
+  it('adds one more launch only when the sign-in changes during the run', async () => {
+    const { codexReview, active, connection, launches } = await fixture({ warm: true });
+    const worker = codexReview.worker(await connection());
+    launches.length = 0;
+    active.replaceCredential = true;
+    await expect(worker.extract(reviewInput, signal())).rejects.toMatchObject({
+      code: 'sign_in_required',
+    });
+    expect(launches).toEqual(['probe', 'inspect', 'exec', 'inspect']);
+  });
+
+  it('keeps the reusable folder private and free of anything a run handles', async () => {
+    const { codexReview, connection, stateDir } = await fixture({ warm: true });
+    const worker = codexReview.worker(await connection());
+    const before = await filesUnder(stateDir);
+    await worker.extract(reviewInput, signal());
+    await worker.extract(reviewInput, signal());
+    const after = await filesUnder(stateDir);
+
+    expect(after).toEqual(before);
+    expect(Object.values(after).join('\n')).not.toMatch(/Synthetic selected evidence|inspected/);
+    expect(Object.keys(after).map((file) => file.replace(/seed-[a-f0-9]+/, 'seed'))).toEqual([
+      '/seed/.hq-seeded',
+      '/seed/fake.sqlite',
+    ]);
+    expect((await stat(stateDir)).mode & 0o777).toBe(0o700);
+    expect(await readdir(stateDir)).toEqual([expect.stringMatching(/^seed-[a-f0-9]{24}$/)]);
+  });
+
+  it('shares one seeding launch between simultaneous first uses', async () => {
+    const { codexReview, launches } = await fixture({ warm: true });
+    await Promise.all([codexReview.status(signal()), codexReview.status(signal())]);
+    expect(launches.filter((launch) => launch === 'seed')).toHaveLength(1);
+  });
+
+  it('starts over from a fresh folder when the reusable one is damaged', async () => {
+    const { codexReview, connection, launches, stateDir, stateSeen, prompts } = await fixture({
+      warm: true,
+    });
+    const worker = codexReview.worker(await connection());
+    const [seed] = await readdir(stateDir);
+    await writeFile(join(stateDir, seed!, 'fake.sqlite'), 'corrupt');
+
+    launches.length = 0;
+    stateSeen.length = 0;
+    expect(await worker.extract(reviewInput, signal())).toEqual(JSON.parse(validNotes).notes);
+    // The failed start, a retry from an empty folder, then the single model run.
+    expect(launches).toEqual(['probe', 'inspect', 'inspect', 'exec']);
+    expect(stateSeen[0]).toContain('fake.sqlite');
+    expect(stateSeen[1]).toEqual([]);
+    expect(prompts).toHaveLength(1);
+
+    // The next run rebuilds the template.
+    launches.length = 0;
+    await worker.extract(reviewInput, signal());
+    expect(launches).toEqual(['probe', 'seed', 'inspect', 'exec']);
+    const [rebuilt] = await readdir(stateDir);
+    expect(await readFile(join(stateDir, rebuilt!, 'fake.sqlite'), 'utf8')).toBe('migrated');
+  });
+
+  it('works from a fresh folder when the reusable one cannot be built', async () => {
+    const { codexReview, active, connection, launches, stateDir } = await fixture({ warm: true });
+    active.failSeed = true;
+    const worker = codexReview.worker(await connection());
+    expect(await worker.extract(reviewInput, signal())).toEqual(JSON.parse(validNotes).notes);
+    expect(launches).toEqual(['probe', 'seed', 'inspect', 'probe', 'inspect', 'exec']);
+    expect(await readdir(stateDir)).toEqual([]);
+  });
+
+  it('never seeds for a runtime that fails the startup check', async () => {
+    const { codexReview, active, launches, stateDir } = await fixture({ warm: true });
+    active.hostManaged = true;
+    expect(await codexReview.status()).toEqual({ status: 'unsupported' });
+    expect(launches).toEqual(['probe']);
+    await expect(readdir(stateDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
 

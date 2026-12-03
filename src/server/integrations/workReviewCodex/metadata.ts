@@ -191,6 +191,34 @@ export async function readCodexMetadata(
   return status;
 }
 
+/** Starts the app server and waits for `initialize` to finish, which is when Codex has created and migrated its state. */
+export async function initializeOnly(
+  run: RunCodexProcess,
+  options: Omit<CodexProcessOptions, 'args' | 'protocol' | 'input'>,
+  args: readonly string[],
+): Promise<boolean> {
+  let initialized = false;
+  await run({
+    ...options,
+    args,
+    protocol: {
+      start(send) {
+        call(send, 1, 'initialize', {
+          clientInfo: { name: 'agent-productivity', version: '1' },
+          capabilities: { experimentalApi: true },
+        });
+      },
+      line(line, _send, stop) {
+        const message = record(JSON.parse(line));
+        if (!message || message['id'] !== 1 || 'method' in message) return;
+        initialized = 'result' in message && !('error' in message);
+        stop();
+      },
+    },
+  });
+  return initialized;
+}
+
 export function modelText(stdout: string, code: number | null): string {
   let text: string | undefined;
   let completed = false;

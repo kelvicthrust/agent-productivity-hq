@@ -1,0 +1,129 @@
+import { randomBytes } from 'node:crypto';
+import { chmod, cp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const MARKER = '.hq-seeded';
+const SEEDING_PREFIX = '.seeding-';
+const TEMPLATE_PREFIX = 'seed-';
+// After a build fails, later operations run from fresh folders instead of paying for another attempt each time.
+const RETRY_AFTER_FAILURE_MS = 10 * 60_000;
+
+export interface SeedFolders {
+  /** Becomes the template: Codex's TMPDIR and CODEX_SQLITE_HOME. */
+  state: string;
+  /** An empty folder for Codex's own home, so seeding can never see a credential or a session. */
+  home: string;
+  work: string;
+  logs: string;
+}
+
+export interface WarmStateOptions {
+  /** HQ's private folder for the template, created with mode 0700. */
+  root: string;
+  onTiming?: (phase: string, elapsedMs: number) => void;
+}
+
+/** Launches Codex once, with `home` empty, so it creates and migrates its database files in `state`. */
+export type Seed = (folders: SeedFolders, signal: AbortSignal) => Promise<void>;
+
+export interface WarmState {
+  /**
+   * Copies the template for `key` into the existing, empty `destination`. Returns false when no usable
+   * template exists, in which case the caller keeps a fresh folder and pays Codex's cold start.
+   */
+  restore(key: string, destination: string, signal: AbortSignal, seed: Seed): Promise<boolean>;
+  /** Removes the template for `key` after a run suggests it is damaged. */
+  discard(key: string): Promise<void>;
+}
+
+/**
+ * A reusable, content-free Codex state folder. Cold start spends seconds migrating Codex's databases and
+ * importing thread metadata from the native sessions. The template is built only by a launch whose Codex home is
+ * empty, so it never holds a thread, a transcript excerpt, a prompt or a model response. Every real run works on
+ * its own copy, which the caller deletes with the rest of its scratch folder. Nothing is ever written to the
+ * template after it is published.
+ */
+export function createWarmState(options: WarmStateOptions): WarmState {
+  const { root, onTiming } = options;
+  const building = new Map<string, Promise<boolean>>();
+  const failedUntil = new Map<string, number>();
+  const templatePath = (key: string) => join(root, `${TEMPLATE_PREFIX}${key}`);
+
+  async function prepareRoot() {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await chmod(root, 0o700);
+  }
+
+  async function ready(key: string): Promise<boolean> {
+    try {
+      const names = await readdir(templatePath(key));
+      return names.includes(MARKER);
+    } catch {
+      return false;
+    }
+  }
+
+  async function build(key: string, signal: AbortSignal, seed: Seed): Promise<boolean> {
+    const started = performance.now();
+    const staging = join(root, `${SEEDING_PREFIX}${randomBytes(6).toString('hex')}`);
+    try {
+      // One HQ owns the data folder, so any other staging folder is debris from an interrupted build.
+      for (const name of await readdir(root)) {
+        if (name.startsWith(SEEDING_PREFIX))
+          await rm(join(root, name), { recursive: true, force: true });
+        else if (name.startsWith(TEMPLATE_PREFIX) && name !== `${TEMPLATE_PREFIX}${key}`) {
+          await rm(join(root, name), { recursive: true, force: true });
+        }
+      }
+      const folders: SeedFolders = {
+        state: join(staging, 'state'),
+        home: join(staging, 'home'),
+        work: join(staging, 'work'),
+        logs: join(staging, 'logs'),
+      };
+      await mkdir(staging, { mode: 0o700 });
+      await Promise.all(Object.values(folders).map((folder) => mkdir(folder, { mode: 0o700 })));
+      await seed(folders, signal);
+      // Only the state folder is kept. The others existed to keep the launch contained.
+      await writeFile(join(folders.state, MARKER), 'ok\n', { mode: 0o600 });
+      await rm(templatePath(key), { recursive: true, force: true });
+      await rename(folders.state, templatePath(key));
+      onTiming?.('warm_seed', Math.round(performance.now() - started));
+      return true;
+    } catch {
+      // A cancelled or failed build leaves the caller on a fresh folder. The caller checks its own signal.
+      if (!signal.aborted) failedUntil.set(key, performance.now() + RETRY_AFTER_FAILURE_MS);
+      return false;
+    } finally {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  return {
+    async restore(key, destination, signal, seed) {
+      try {
+        await prepareRoot();
+        if (!(await ready(key))) {
+          if ((failedUntil.get(key) ?? 0) > performance.now()) return false;
+          let pending = building.get(key);
+          if (!pending) {
+            pending = build(key, signal, seed).finally(() => building.delete(key));
+            building.set(key, pending);
+          }
+          if (!(await pending) || !(await ready(key))) return false;
+        }
+        const started = performance.now();
+        await cp(templatePath(key), destination, { recursive: true });
+        await rm(join(destination, MARKER), { force: true });
+        onTiming?.('warm_restore', Math.round(performance.now() - started));
+        return true;
+      } catch {
+        await rm(templatePath(key), { recursive: true, force: true }).catch(() => undefined);
+        return false;
+      }
+    },
+    async discard(key) {
+      await rm(templatePath(key), { recursive: true, force: true }).catch(() => undefined);
+    },
+  };
+}
