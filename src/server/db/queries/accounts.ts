@@ -441,19 +441,24 @@ export function localTokensBetween(
 export const GITHUB_APP_DISCONNECTED = 'github_app_disconnected';
 export const CHATGPT_DISCONNECTED = 'chatgpt_disconnected';
 const CONNECTED_AT = 'chatgpt_connected_at';
+const CONNECTION_EPOCH = 'chatgpt_connection_epoch';
 
 export interface ChatgptConnection {
   /** True after Disconnect: the dashboard stops calling the app-server until Connect is pressed again. Imported data stays. */
   disconnected: boolean;
   /** When the owner finished Connect from this dashboard (epoch ms), or null: a sign-in that was there before reads `existing`. */
   connectedAt: number | null;
+  /** Counts Disconnects. A read started under one value must not ask for or save anything once it changes. */
+  epoch: number;
 }
 
 export function readChatgptConnection(db: Db): ChatgptConnection {
   const connectedAt = Number(getMeta(db, CONNECTED_AT));
+  const epoch = Number(getMeta(db, CONNECTION_EPOCH));
   return {
     disconnected: getMeta(db, CHATGPT_DISCONNECTED) === '1',
     connectedAt: Number.isSafeInteger(connectedAt) && connectedAt > 0 ? connectedAt : null,
+    epoch: Number.isSafeInteger(epoch) && epoch > 0 ? epoch : 0,
   };
 }
 
@@ -470,6 +475,7 @@ export function markChatgptDisconnected(db: Db): void {
   inTransaction(db, () => {
     setMeta(db, CHATGPT_DISCONNECTED, '1');
     setMeta(db, CONNECTED_AT, '0');
+    setMeta(db, CONNECTION_EPOCH, String(readChatgptConnection(db).epoch + 1));
   });
 }
 

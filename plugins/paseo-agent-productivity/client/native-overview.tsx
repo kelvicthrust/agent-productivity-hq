@@ -169,7 +169,7 @@ export function NativeOverview({ workReview }: { workReview: ReactNode }) {
             onSelect={setPeriod}
           />
         </View>
-        {wide && provider !== 'antigravity' && (
+        {wide && (
           <View style={{ flex: 1, minWidth: 0 }}>
             <NativeUsagePanel request={request} provider={provider} timezone={bootstrap.timezone} />
           </View>
@@ -181,7 +181,7 @@ export function NativeOverview({ workReview }: { workReview: ReactNode }) {
           <Repositories data={data} narrow={screenWidth < 640} />
         </>
       )}
-      {!wide && provider !== 'antigravity' && (
+      {!wide && (
         <NativeUsagePanel request={request} provider={provider} timezone={bootstrap.timezone} />
       )}
       {period && (

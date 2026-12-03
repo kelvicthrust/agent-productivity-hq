@@ -39,7 +39,9 @@ import { MAX_ROOTS_LIMIT } from './services/usage.ts';
 
 const json = z.json();
 type JsonValue = z.infer<typeof json>;
-export type PaseoRead = (request: { kind: 'agents'; options: JsonValue }) => Promise<JsonValue>;
+export type PaseoRead = (
+  request: { kind: 'agents'; options: JsonValue } | { kind: 'usage' },
+) => Promise<JsonValue>;
 export type NativeResult =
   | { ok: true; data: JsonValue }
   | {
@@ -69,9 +71,9 @@ export function paseoBootDeps(read: PaseoRead): Pick<BootDeps, 'paseo' | 'hq' | 
   return {
     paseo: { open },
     hq: { open },
-    // Paseo's host-wide RPC can execute configured usage sources before returning. Keep
-    // the existing Codex and Claude direct checks available without making that RPC.
-    paseoUsage: async () => ({ providers: [] }),
+    // Paseo answers from its own short cache. Its usage sources (including an installed
+    // Antigravity quota plugin) are Paseo's to run; HQ never starts a provider for this read.
+    paseoUsage: () => read({ kind: 'usage' }),
   };
 }
 

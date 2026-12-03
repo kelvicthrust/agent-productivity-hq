@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createWorkReviewCodex } from '../../src/server/integrations/workReviewCodex/index.ts';
 import {
   CHATGPT_ORIGIN,
-  CODEX_VERSION,
+  MIN_CODEX_VERSION,
   type RunCodexProcess,
 } from '../../src/server/integrations/workReviewCodex/metadata.ts';
 import { runCodexProcess } from '../../src/server/integrations/workReviewCodex/process.ts';
@@ -61,7 +61,7 @@ async function fixture() {
     origin: CHATGPT_ORIGIN,
     authStore: 'file',
     backend: `${CHATGPT_ORIGIN}/backend-api/`,
-    version: CODEX_VERSION,
+    version: MIN_CODEX_VERSION,
     authType: 'chatgpt',
     managed: false,
     hostManaged: false,
@@ -237,8 +237,9 @@ describe('native Codex Work Review', () => {
     await expect(readdir(contexts[0]!.cwd)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('runs one bound account inspection for manual generation', async () => {
-    const { codexReview, rpc, prompts } = await fixture();
+  it('runs one bound account inspection for manual generation on a later Codex release', async () => {
+    const { active, codexReview, rpc, prompts } = await fixture();
+    active.version = '0.172.0';
     const worker = await codexReview.manualWorker();
     expect(rpc).toEqual([]);
     expect(await worker.extract(reviewInput, signal())).toEqual(JSON.parse(validNotes).notes);
@@ -258,8 +259,21 @@ describe('native Codex Work Review', () => {
     expect(prompts).toEqual([]);
   });
 
+  it.each(['0.169.2', '0.172.0', '1.0.0'])(
+    'accepts the later Codex release %s',
+    async (version) => {
+      const { active, codexReview } = await fixture();
+      active.version = version;
+      expect(await codexReview.status()).toMatchObject({ status: 'connected' });
+    },
+  );
+
   it.each([
-    { version: '0.169.2' },
+    { version: '0.169.0' },
+    { version: '0.168.9' },
+    { version: '0.172.0-alpha.1' },
+    { version: '0.0172.0' },
+    { version: 'unknown' },
     { authStore: 'auto' },
     { authStore: 'keyring' },
     { managed: true },

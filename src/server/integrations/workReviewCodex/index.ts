@@ -11,7 +11,7 @@ import {
 import { WorkReviewWorkerError } from '../../services/work-review/worker-error.ts';
 import {
   CHATGPT_ORIGIN,
-  CODEX_VERSION,
+  isSupportedCodexVersion,
   modelText,
   readCodexMetadata,
   record,
@@ -232,7 +232,8 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
       });
       const metadata = startup.code === 0 ? record(JSON.parse(startup.stdout)) : undefined;
       if (
-        metadata?.['appServerVersion'] !== CODEX_VERSION ||
+        !metadata ||
+        !isSupportedCodexVersion(metadata['appServerVersion']) ||
         record(metadata['configRequirements'])?.['requirements'] !== null
       ) {
         throw new WorkReviewWorkerError('unsupported');

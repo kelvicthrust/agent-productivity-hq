@@ -2,14 +2,17 @@ import { copyFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { OverviewResponse } from '../../src/shared/contracts/overview.ts';
+import { PaseoQuotaResponse } from '../../src/shared/contracts/paseo-quota.ts';
 import { boot, type ListenFn } from '../../src/server/boot.ts';
 import { listMigrations, migrate } from '../../src/server/db/migrate.ts';
 import { openDatabase } from '../../src/server/db/open.ts';
 import {
   markChatgptConnected,
   readAccountSnapshot,
+  readChatgptReportOutcome,
   replaceRateLimits,
 } from '../../src/server/db/queries/accounts.ts';
+import { codexSession, localEvent, nameOf } from '../collectors/chatgpt/helpers.ts';
 import { loadScenario, scriptedAppServer, withMethods } from '../collectors/chatgpt/scripted.ts';
 import type { Scenario } from '../fixtures/appserver/scenario.ts';
 import { makeHome } from '../integration/import/helpers.ts';
@@ -27,8 +30,44 @@ const listen: ListenFn = async () => ({ close: (callback) => callback?.() });
 
 type Scripted = ReturnType<typeof scriptedAppServer>;
 
+/** A promise with its resolver (Promise.withResolvers is outside the project's TypeScript lib). */
+function resolvers() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function holdFirstReply(app: Scripted, method: string, next = app) {
+  const sent = resolvers();
+  const reply = resolvers();
+  const launch: Scripted['launch'] = async () => {
+    if (app.launches() > 0) return next.launch();
+    const child = await app.launch();
+    if (!child) return null;
+    return {
+      send: child.send,
+      kill: child.kill,
+      async nextLine(timeoutMs) {
+        if (app.children[0]?.methods().at(-1) === method) {
+          sent.resolve();
+          await reply.promise;
+        }
+        return child.nextLine(timeoutMs);
+      },
+    };
+  };
+  return { launch, sent: sent.promise, release: reply.resolve };
+}
+
 async function bootOver(
-  options: { chatgpt?: Pick<Scripted, 'launch'>; callTimeoutMs?: number; now?: () => number } = {},
+  options: {
+    chatgpt?: Pick<Scripted, 'launch'>;
+    callTimeoutMs?: number;
+    now?: () => number;
+    paseoUsage?: () => Promise<unknown>;
+  } = {},
   config = tempConfig(),
 ) {
   const { logger } = memoryLogger('debug');
@@ -39,6 +78,7 @@ async function bootOver(
     timezone: TZ,
     scheduler: false,
     local: { env: {}, home: makeHome() },
+    ...(options.paseoUsage ? { managed: true, paseoUsage: options.paseoUsage } : {}),
     ...(options.chatgpt
       ? {
           chatgpt: {
@@ -123,6 +163,244 @@ describe('ChatGPT through boot', () => {
       const card = overview.coverage.accounts.find((a) => a.id === 'chatgpt');
       expect(['existing', 'connected']).toContain(card?.status);
     } finally {
+      await server.shutdown();
+    }
+  });
+
+  it('collects the saved weekly Codex fallback in a managed session and stops on disconnect', async () => {
+    const app = scriptedAppServer(loadScenario('chatgpt-with-threads'));
+    const server = await bootOver({ chatgpt: app, paseoUsage: async () => ({ providers: [] }) });
+    const codexQuota = async () =>
+      PaseoQuotaResponse.parse(await get<unknown>(server, '/api/paseo-quota')).providers.find(
+        ({ provider }) => provider === 'codex',
+      );
+
+    try {
+      expect(await codexQuota()).toMatchObject({ usedPercent: null });
+      expect(app.launches()).toBe(0);
+
+      expect((await refresh(server, ['chatgpt_account'])).state).toBe('succeeded');
+      expect(await codexQuota()).toMatchObject({ source: 'saved', usedPercent: 41 });
+      expect((await get<OverviewAnswer>(server, WEEK)).accounts).toEqual([]);
+      expect(app.launches()).toBe(1);
+
+      expect((await post(server, '/api/paseo-quota/codex/check')).status).toBe(200);
+      expect(app.launches()).toBe(2);
+      expect((await post(server, '/api/accounts/chatgpt/disconnect')).status).toBe(200);
+      await refresh(server, ['chatgpt_account']);
+      expect((await post(server, '/api/paseo-quota/codex/check')).status).toBe(200);
+      expect(app.launches()).toBe(2);
+      expect(await codexQuota()).toMatchObject({
+        source: null,
+        usedPercent: null,
+        canCheck: false,
+      });
+    } finally {
+      await server.shutdown();
+    }
+  });
+
+  it('does not restore a manual managed quota after disconnect and reconnect', async () => {
+    const scenario = loadScenario('chatgpt-with-threads');
+    const manual = scriptedAppServer(
+      withMethods(scenario, {
+        'account/rateLimits/read': {
+          result: {
+            rateLimits: {
+              limitId: 'codex',
+              secondary: {
+                usedPercent: 41,
+                windowDurationMins: 10_080,
+                resetsAt: NOW / 1_000 + 86_400,
+              },
+            },
+          },
+        },
+      }),
+    );
+    const reconnected = scriptedAppServer(
+      withMethods(scenario, {
+        'account/rateLimits/read': { error: { code: -32603, message: 'Unavailable' } },
+      }),
+    );
+    const server = await bootOver({
+      chatgpt: { launch: () => (manual.launches() === 0 ? manual.launch() : reconnected.launch()) },
+      paseoUsage: async () => ({ providers: [] }),
+    });
+
+    try {
+      const checked = await post(server, '/api/paseo-quota/codex/check');
+      expect(PaseoQuotaResponse.parse(await checked.json()).providers[0]).toMatchObject({
+        source: 'direct',
+        usedPercent: 41,
+        stale: false,
+      });
+      expect((await post(server, '/api/accounts/chatgpt/disconnect')).status).toBe(200);
+      expect((await post(server, '/api/accounts/chatgpt/connect')).status).toBe(200);
+      expect((await refresh(server, ['chatgpt_account'])).state).toBe('partial');
+      const quota = PaseoQuotaResponse.parse(await get<unknown>(server, '/api/paseo-quota'));
+      expect(quota.providers[0]).toMatchObject({ source: null, usedPercent: null, canCheck: true });
+    } finally {
+      await server.shutdown();
+    }
+  });
+
+  it.each([
+    { held: 'account/usage/read', forbidden: 'account/rateLimits/read', reconnect: false },
+    { held: 'initialize', forbidden: 'account/read', reconnect: false },
+    { held: 'account/usage/read', forbidden: 'account/rateLimits/read', reconnect: true },
+  ])(
+    'stops a managed ChatGPT refresh held at $held across disconnect (reconnect: $reconnect)',
+    async ({ held, forbidden, reconnect }) => {
+      const scenario = loadScenario('chatgpt-with-threads');
+      const app = scriptedAppServer(scenario);
+      const afterReconnect = scriptedAppServer(
+        withMethods(scenario, {
+          'account/rateLimits/read': { error: { code: -32603, message: 'Unavailable' } },
+        }),
+      );
+      const heldReply = holdFirstReply(app, held, afterReconnect);
+      const server = await bootOver({
+        chatgpt: heldReply,
+        paseoUsage: async () => ({ providers: [] }),
+      });
+
+      const running = refresh(server, ['chatgpt_account']);
+      try {
+        await Promise.race([heldReply.sent, running]);
+        expect(app.children[0]?.methods()).toContain(held);
+        expect((await post(server, '/api/accounts/chatgpt/disconnect')).status).toBe(200);
+        if (reconnect) {
+          expect((await post(server, '/api/accounts/chatgpt/connect')).status).toBe(200);
+        }
+        heldReply.release();
+        await running;
+        expect(app.children[0]?.methods()).not.toContain(forbidden);
+        expect(readAccountSnapshot(server.db!, 'chatgpt').rateLimits).toEqual([]);
+      } finally {
+        heldReply.release();
+        await server.shutdown();
+      }
+    },
+  );
+
+  it('ignores a failed managed ChatGPT initialization after disconnect', async () => {
+    const scenario = withMethods(loadScenario('chatgpt-with-threads'), { initialize: 'silent' });
+    const heldReply = holdFirstReply(scriptedAppServer(scenario), 'initialize');
+    const server = await bootOver({
+      chatgpt: heldReply,
+      paseoUsage: async () => ({ providers: [] }),
+    });
+
+    const running = refresh(server, ['chatgpt_account']);
+    try {
+      expect(await Promise.race([heldReply.sent.then(() => 'initializing'), running])).toBe(
+        'initializing',
+      );
+      expect((await post(server, '/api/accounts/chatgpt/disconnect')).status).toBe(200);
+      heldReply.release();
+      await running;
+      expect(readChatgptReportOutcome(server.db!, 'limits')).toBeNull();
+    } finally {
+      heldReply.release();
+      await server.shutdown();
+    }
+  });
+
+  it.each(['refresh', 'direct check'])(
+    'does not initialize a Codex child that finishes starting after a managed %s is disconnected',
+    async (operation) => {
+      const app = scriptedAppServer(loadScenario('chatgpt-with-threads'));
+      const starting = resolvers();
+      const resume = resolvers();
+      const server = await bootOver({
+        chatgpt: {
+          async launch() {
+            const child = await app.launch();
+            starting.resolve();
+            await resume.promise;
+            return child;
+          },
+        },
+        paseoUsage: async () => ({ providers: [] }),
+      });
+
+      const running =
+        operation === 'refresh'
+          ? refresh(server, ['chatgpt_account'])
+          : post(server, '/api/paseo-quota/codex/check');
+      try {
+        expect(await Promise.race([starting.promise.then(() => 'starting'), running])).toBe(
+          'starting',
+        );
+        expect((await post(server, '/api/accounts/chatgpt/disconnect')).status).toBe(200);
+        resume.resolve();
+        await running;
+        expect(app.children[0]?.methods()).toEqual([]);
+        expect(app.children[0]?.killed).toBe(true);
+      } finally {
+        resume.resolve();
+        await server.shutdown();
+      }
+    },
+  );
+
+  it.each([
+    { held: 'initialize', forbidden: 'account/read' },
+    { held: 'account/read', forbidden: 'account/rateLimits/read' },
+  ])(
+    'stops a managed direct Codex check held at $held across disconnect',
+    async ({ held, forbidden }) => {
+      const scenario = loadScenario('chatgpt-with-threads');
+      const app = scriptedAppServer(scenario);
+      const heldReply = holdFirstReply(app, held, scriptedAppServer(scenario));
+      const server = await bootOver({
+        chatgpt: heldReply,
+        paseoUsage: async () => ({ providers: [] }),
+      });
+
+      const checking = post(server, '/api/paseo-quota/codex/check');
+      try {
+        await Promise.race([heldReply.sent, checking]);
+        expect(app.children[0]?.methods()).toContain(held);
+        expect((await post(server, '/api/accounts/chatgpt/disconnect')).status).toBe(200);
+        if (held === 'account/read') {
+          expect((await post(server, '/api/accounts/chatgpt/connect')).status).toBe(200);
+        }
+        heldReply.release();
+        expect((await checking).status).toBe(200);
+        expect(app.children[0]?.methods()).not.toContain(forbidden);
+      } finally {
+        heldReply.release();
+        await server.shutdown();
+      }
+    },
+  );
+
+  it('stops paging Codex thread names when a managed refresh is disconnected', async () => {
+    const app = scriptedAppServer(loadScenario('chatgpt-with-threads'));
+    const heldReply = holdFirstReply(app, 'thread/list');
+    const server = await bootOver({
+      chatgpt: heldReply,
+      paseoUsage: async () => ({ providers: [] }),
+    });
+    const db = server.db!;
+    const session = codexSession(db, 'codex-thread-aaa');
+    localEvent(db, session, NOW, 1);
+
+    const running = refresh(server, ['chatgpt_account']);
+    try {
+      await Promise.race([heldReply.sent, running]);
+      expect(app.children[0]?.methods()).toContain('thread/list');
+      expect((await post(server, '/api/accounts/chatgpt/disconnect')).status).toBe(200);
+      heldReply.release();
+      await running;
+      expect
+        .soft(app.children[0]?.methods().filter((method) => method === 'thread/list'))
+        .toHaveLength(1);
+      expect(nameOf(db, session)).toEqual({ name: null, source: null });
+    } finally {
+      heldReply.release();
       await server.shutdown();
     }
   });

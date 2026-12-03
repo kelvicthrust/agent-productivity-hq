@@ -1,7 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Provider, ProviderFilter } from '../../shared/contracts/common';
+import type { ActivityProvider, Provider, ProviderFilter } from '../../shared/contracts/common';
 import { PaseoQuotaResponse } from '../../shared/contracts/paseo-quota';
 import { apiGet, apiSend } from '../lib/api';
 import { PROVIDER_NAMES } from '../lib/copy';
@@ -11,6 +11,10 @@ import { WRAPPING_LABEL } from '../lib/wrapLabel';
 
 const PATH = '/api/paseo-quota';
 const PERCENT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const SAVED_SOURCE: Record<Provider, string> = {
+  codex: 'Saved ChatGPT report',
+  claude: 'Last Claude Code check',
+};
 const DIRECT_SOURCE: Record<Provider, string> = {
   codex: 'Direct Codex check',
   claude: 'Direct Claude Code check',
@@ -46,16 +50,20 @@ export function PaseoQuotaCard({
 
   const when = (value: string) => formatWhen(value, { timeZone, today });
   function details(
-    id: Provider,
+    id: ActivityProvider,
     reading: {
-      source: 'paseo' | 'direct' | null;
+      source: 'paseo' | 'direct' | 'saved' | null;
       stale: boolean;
       refreshedAt: string | null;
       resetsAt: string | null;
     },
   ) {
     return [
-      reading.source === 'paseo' ? 'Paseo report' : DIRECT_SOURCE[id],
+      reading.source === 'paseo' || id === 'antigravity'
+        ? 'Paseo report'
+        : reading.source === 'saved'
+          ? SAVED_SOURCE[id]
+          : DIRECT_SOURCE[id],
       reading.stale ? 'Stale reading' : null,
       reading.refreshedAt ? `Reported ${when(reading.refreshedAt)}` : 'Report time unavailable',
       reading.resetsAt ? `Reset time ${when(reading.resetsAt)}` : null,
@@ -111,19 +119,28 @@ export function PaseoQuotaCard({
                       <h3 className="text-label font-semibold text-ink">{name}</h3>
                       {row.usedPercent === null ? (
                         <p className="text-caption text-ink-muted">
-                          General weekly quota unavailable.
+                          {row.provider === 'antigravity'
+                            ? 'Plan limits unavailable.'
+                            : 'General weekly quota unavailable.'}
                         </p>
                       ) : (
                         <p className="font-display text-title-page tabular-nums text-ink">
                           {PERCENT.format(row.usedPercent)}%{' '}
                           <span className="font-sans text-label tracking-normal text-ink-muted">
-                            of general weekly limit used
+                            {row.provider === 'antigravity' && row.label
+                              ? `of ${row.label} limit used`
+                              : 'of general weekly limit used'}
                           </span>
                         </p>
                       )}
                     </div>
                     {row.usedPercent !== null && (
                       <p className="text-caption text-ink-muted">{details(row.provider, row)}</p>
+                    )}
+                    {row.provider === 'antigravity' && row.usedPercent === null && (
+                      <p className="text-caption text-ink-muted">
+                        Paseo reports these when its Antigravity quota source is on.
+                      </p>
                     )}
                     {row.windows.length > 0 && (
                       <ul className="m-0 mt-2 flex list-none flex-col gap-2 border-s border-border py-0 pe-0 ps-3">
@@ -140,7 +157,7 @@ export function PaseoQuotaCard({
                       </ul>
                     )}
                   </div>
-                  {row.canCheck && (
+                  {row.canCheck && row.provider !== 'antigravity' && (
                     <div className="flex flex-col items-start gap-1">
                       <Button
                         label={pending ? `Checking ${name}…` : `Check ${name} quota`}
@@ -151,7 +168,9 @@ export function PaseoQuotaCard({
                         aria-busy={pending || undefined}
                         aria-disabled={check.isPending || undefined}
                         onClick={() => {
-                          if (!check.isPending) check.mutate(row.provider);
+                          if (!check.isPending && row.provider !== 'antigravity') {
+                            check.mutate(row.provider);
+                          }
                         }}
                       />
                       <p id={descriptionId} className="text-caption text-ink-muted">

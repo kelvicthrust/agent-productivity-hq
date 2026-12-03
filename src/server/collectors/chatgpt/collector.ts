@@ -72,19 +72,27 @@ export function createChatgptAdapter(options: ChatgptAdapterOptions): SourceAdap
 
 /** An explicit managed fallback reads just the general Codex quota. */
 export async function checkCodexQuota(
-  options: ChatgptAdapterOptions,
+  options: ChatgptAdapterOptions & {
+    /** False once the connection that started the check has ended; no further request is sent after that. */
+    connected?: () => boolean;
+  },
   now: () => number,
 ): Promise<AccountReport | null> {
+  const connected = options.connected ?? (() => true);
   const opened = await openSession(options.launch, {
     ...(options.clientVersion === undefined ? {} : { clientVersion: options.clientVersion }),
     ...(options.callTimeoutMs === undefined ? {} : { callTimeoutMs: options.callTimeoutMs }),
+    proceed: connected,
   });
   if (opened.kind !== 'ready') return null;
   const { session } = opened;
   try {
+    if (!connected()) return null;
     const account = await session.call('account/read', { refreshToken: false });
+    if (!connected()) return null;
     if (account.kind !== 'result' || parseAccount(account.result) !== 'chatgpt') return null;
     const reply = await session.call('account/rateLimits/read', {});
+    if (!connected()) return null;
     if (reply.kind !== 'result') return null;
     const report = parseRateLimits(reply.result);
     if (report?.quota !== 'codex') return null;
@@ -128,14 +136,23 @@ async function refreshChatgpt(
   options: ChatgptAdapterOptions,
 ): Promise<AdapterReport> {
   const { db, now, logger } = context;
-  if (readChatgptConnection(db).disconnected) {
+  const connection = readChatgptConnection(db);
+  if (connection.disconnected) {
     return { result: 'skipped', message: CHATGPT_MESSAGE.disconnected };
   }
 
+  const ended = () => {
+    const current = readChatgptConnection(db);
+    return current.disconnected || current.epoch !== connection.epoch;
+  };
   const opened = await openSession(options.launch, {
     ...(options.clientVersion === undefined ? {} : { clientVersion: options.clientVersion }),
     ...(options.callTimeoutMs === undefined ? {} : { callTimeoutMs: options.callTimeoutMs }),
+    proceed: () => !ended(),
   });
+  if (opened.kind !== 'ready' && ended()) {
+    return { result: 'skipped', message: CHATGPT_MESSAGE.disconnected };
+  }
   if (opened.kind === 'absent') {
     recordObserved(db, 'no_codex', now());
     return { result: 'skipped', message: CHATGPT_MESSAGE.noCodex };
@@ -152,16 +169,29 @@ async function refreshChatgpt(
 
   // The child is killed whatever happens below, so no attempt leaves one running.
   try {
-    return await readAccount(context, opened.session);
+    return await readAccount(context, opened.session, connection.epoch);
   } finally {
     opened.session.close();
   }
 }
 
-async function readAccount(context: AdapterContext, session: RpcSession): Promise<AdapterReport> {
+async function readAccount(
+  context: AdapterContext,
+  session: RpcSession,
+  epoch: number,
+): Promise<AdapterReport> {
   const { db, now, logger } = context;
+  // Disconnect can land while a read is running, even followed by a reconnect: the read belongs to the connection that
+  // started it, so nothing more is asked for or saved once that connection has ended.
+  const disconnected = () => {
+    const current = readChatgptConnection(db);
+    return current.disconnected || current.epoch !== epoch;
+  };
+  const stopped: AdapterReport = { result: 'skipped', message: CHATGPT_MESSAGE.disconnected };
+  if (disconnected()) return stopped;
 
   const account = await session.call('account/read', { refreshToken: false });
+  if (disconnected()) return stopped;
   if (account.kind !== 'result') return failedAccountRead(db, now(), failureOf(account) ?? 'error');
   const kind = parseAccount(account.result);
   if (kind === null) return failedAccountRead(db, now(), 'error');
@@ -170,7 +200,7 @@ async function readAccount(context: AdapterContext, session: RpcSession): Promis
     // Names are the machine's own Codex threads and do not need a ChatGPT sign-in, so they are read here too.
     const observed: Observed = kind === 'signed_out' ? 'signed_out' : 'unsupported';
     recordObserved(db, observed, now());
-    await nameThreads(db, session, logger);
+    if ((await nameThreads(db, session, logger, disconnected)) === null) return stopped;
     return {
       result: 'skipped',
       message: kind === 'signed_out' ? CHATGPT_MESSAGE.signedOut : CHATGPT_MESSAGE.unsupported,
@@ -183,6 +213,7 @@ async function readAccount(context: AdapterContext, session: RpcSession): Promis
   const failures: Failure[] = [];
 
   const usage = await session.call('account/usage/read', {});
+  if (disconnected()) return stopped;
   const usageReport = usage.kind === 'result' ? parseUsage(usage.result) : null;
   if (usageReport !== null) {
     // `null` buckets clear the stored ones: an old sum must never sit beside a report that has none (the percent-only card).
@@ -196,6 +227,7 @@ async function readAccount(context: AdapterContext, session: RpcSession): Promis
   }
 
   const limits = await session.call('account/rateLimits/read', {});
+  if (disconnected()) return stopped;
   const limitsReport = limits.kind === 'result' ? parseRateLimits(limits.result) : null;
   if (limitsReport !== null) {
     saveChatgptRateLimits(db, limitsReport.limits, now(), limitsReport.quota);
@@ -214,8 +246,12 @@ async function readAccount(context: AdapterContext, session: RpcSession): Promis
   recordObserved(db, 'ok', now());
 
   // A child that stopped answering would only make the names wait out another timeout.
-  if (responsive && !(await nameThreads(db, session, logger)))
-    problems.push(CHATGPT_MESSAGE.namesMissed);
+  if (disconnected()) return stopped;
+  if (responsive) {
+    const complete = await nameThreads(db, session, logger, disconnected);
+    if (complete === null) return stopped;
+    if (!complete) problems.push(CHATGPT_MESSAGE.namesMissed);
+  }
 
   const tally = unreadable > 0 ? { unreadable } : {};
   return problems.length === 0
@@ -223,13 +259,18 @@ async function readAccount(context: AdapterContext, session: RpcSession): Promis
     : { result: 'partial', message: problems.join(' '), ...tally };
 }
 
-/** Reads and applies the thread names. True when every list was read to its end. Counts only are logged, never a name. */
+/**
+ * Reads and applies the thread names. True when every list was read to its end; null when the connection ended first, in
+ * which case nothing is written. Counts only are logged, never a name.
+ */
 async function nameThreads(
   db: Db,
   session: RpcSession,
   logger: AdapterContext['logger'],
-): Promise<boolean> {
-  const names = await readThreadNames(session);
+  ended: () => boolean,
+): Promise<boolean | null> {
+  const names = await readThreadNames(session, ended);
+  if (names === null || ended()) return null;
   const result = applyThreadNames(db, names);
   logger.debug('codex thread names applied', {
     source: 'chatgpt_account',

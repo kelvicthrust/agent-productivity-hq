@@ -58,7 +58,11 @@ export interface ThreadNames {
  * Reads every thread's name: the live list and the archived one, each paged until the app-server says there is no more. A page
  * that is not answered ends that list (and says so with `complete: false`); the names read before it are kept.
  */
-export async function readThreadNames(session: RpcSession): Promise<ThreadNames> {
+/** `stop` is asked after every reply; once it answers true, no further page is requested and null is returned. */
+export async function readThreadNames(
+  session: RpcSession,
+  stop: () => boolean = () => false,
+): Promise<ThreadNames | null> {
   const threads: CodexThreadName[] = [];
   let complete = true;
   for (const archived of [false, true]) {
@@ -76,6 +80,7 @@ export async function readThreadNames(session: RpcSession): Promise<ThreadNames>
         sourceKinds: [],
         archived,
       });
+      if (stop()) return null;
       const parsed = reply.kind === 'result' ? parseThreadPage(reply.result) : null;
       if (parsed === null) {
         complete = false;

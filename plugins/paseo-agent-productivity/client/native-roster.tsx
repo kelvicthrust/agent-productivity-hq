@@ -40,7 +40,12 @@ import {
   usePalette,
 } from './native-ui.tsx';
 
-const providers = { codex: 'Codex', claude: 'Claude Code', other: 'Other agent' } as const;
+const providers = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+  other: 'Other agent',
+} as const;
 const feedName = { codex: 'Codex', claude: 'Claude Code', paseo: 'Paseo' } as const;
 const feedStatus: Record<NativeRoster['feeds'][number]['status'], string> = {
   unavailable: 'Unavailable',
@@ -408,7 +413,14 @@ function QuotaRow({
   const reset = formatQuotaTime(quota?.resetsAt ?? null, timezone);
   const refreshed = formatQuotaTime(quota?.refreshedAt ?? null, timezone);
   const name = providers[provider];
-  const source = quota?.source === 'paseo' ? 'Paseo' : quota?.source === 'direct' ? name : null;
+  const source =
+    quota?.source === 'paseo'
+      ? 'Paseo'
+      : quota?.source === 'direct'
+        ? name
+        : quota?.source === 'saved'
+          ? `Saved ${name} reading`
+          : null;
 
   const button = quota?.canCheck && (
     <NativeButton
@@ -435,9 +447,11 @@ function QuotaRow({
   const status =
     quota?.usedPercent != null
       ? `${quota.usedPercent}% used this week`
-      : inline && !refreshed
-        ? 'Not checked yet'
-        : 'Weekly quota unavailable';
+      : provider === 'antigravity'
+        ? 'Plan limits unavailable'
+        : inline && !refreshed
+          ? 'Not checked yet'
+          : 'Weekly quota unavailable';
   const windows = quota?.windows?.map((window) => {
     const windowReset = formatQuotaTime(window.resetsAt, timezone);
     const label = `${window.label} · ${window.usedPercent}% used`;
@@ -539,7 +553,9 @@ function QuotaRow({
           >
             {quota.usedPercent}%{' '}
             <NativeText size={12} tone="foregroundMuted">
-              used this week
+              {provider === 'antigravity' && quota.label
+                ? `of ${quota.label} limit used`
+                : 'used this week'}
             </NativeText>
           </NativeText>
         ) : (
@@ -548,6 +564,11 @@ function QuotaRow({
           </NativeText>
         )}
       </View>
+      {provider === 'antigravity' && quota?.usedPercent == null && !inline ? (
+        <NativeText size={12} tone="foregroundMuted">
+          Paseo reports these when its Antigravity quota source is on.
+        </NativeText>
+      ) : null}
       {(source || reset || refreshed) && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4 }}>
           {details}
@@ -598,18 +619,20 @@ export function NativeUsagePanel({
   }
 
   const rows = quotas ? (
-    (provider === 'all' ? (['codex', 'claude'] as const) : [provider]).map((provider) => (
-      <QuotaRow
-        key={provider}
-        provider={provider}
-        quota={quotas.find((quota) => quota.provider === provider)}
-        request={request}
-        timezone={timezone ?? bootstrap.timezone}
-        onChecked={updateQuota}
-        inline={inline}
-        compact={compact}
-      />
-    ))
+    (provider === 'all' ? (['codex', 'claude', 'antigravity'] as const) : [provider]).map(
+      (provider) => (
+        <QuotaRow
+          key={provider}
+          provider={provider}
+          quota={quotas.find((quota) => quota.provider === provider)}
+          request={request}
+          timezone={timezone ?? bootstrap.timezone}
+          onChecked={updateQuota}
+          inline={inline}
+          compact={compact}
+        />
+      ),
+    )
   ) : (
     <ReportLoading label="weekly quota" error={query.error} retry={() => void query.refetch()} />
   );

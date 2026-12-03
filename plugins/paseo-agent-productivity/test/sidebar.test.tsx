@@ -897,6 +897,12 @@ it('opens live HQ in Paseo, navigates only matched agents, and uses the explicit
               stale: false,
               canCheck: true,
             },
+            {
+              ...quota,
+              provider: 'antigravity',
+              usedPercent: 38,
+              windows: [{ ...quota.windows[0], id: 'gemini', label: 'Gemini · Weekly' }],
+            },
           ],
         });
       case 'sources':
@@ -931,9 +937,9 @@ it('opens live HQ in Paseo, navigates only matched agents, and uses the explicit
   expect(native.mock.calls.map(([input]) => input.operation)).not.toContain('usage');
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   await screen.findByText('25%');
-  expect(screen.getByText('used this week')).toBeTruthy();
+  expect(screen.getAllByText('used this week')).toHaveLength(2);
   expect(screen.getByText('Weekly · Fable · 23% used')).toBeTruthy();
-  expect(screen.getByText('Source · Paseo')).toBeTruthy();
+  expect(screen.getAllByText('Source · Paseo')).toHaveLength(2);
   expect(screen.getByText('Weekly quota unavailable')).toBeTruthy();
   expect(native.mock.calls.map(([input]) => input.operation)).not.toContain('usageFallback');
   expect(launch).not.toHaveBeenCalled();
@@ -947,6 +953,17 @@ it('opens live HQ in Paseo, navigates only matched agents, and uses the explicit
     operation: 'usageFallback',
     parameters: { provider: 'claude' },
   });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
+  expect(screen.getByRole('heading', { name: 'Weekly subscription quota' })).toBeTruthy();
+  expect(screen.getByText('38%')).toBeTruthy();
+  expect(screen.getByText('Gemini · Weekly · 23% used')).toBeTruthy();
+  expect(screen.queryByText('25%')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check Antigravity directly' })).toBeNull();
+  expect(native.mock.calls.filter(([input]) => input.operation === 'usageFallback')).toHaveLength(
+    1,
+  );
 });
 
 it('shows unreviewed results and background work, then reveals recent idle on demand', async () => {
