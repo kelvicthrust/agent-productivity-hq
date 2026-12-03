@@ -8,7 +8,7 @@ import { StepCard } from './parts';
 // Step 2, "Connect accounts": GitHub (merged PRs and private repo access) and ChatGPT (account-reported Codex usage), both optional. The
 // cards are server state, read from `GET /api/sources` like the Sources page, so a connection made here shows there at once. Discovery adds
 // the one thing a read of stored rows cannot know on a first launch: whether `codex` is on this computer, which decides whether ChatGPT
-// can be connected at all. Claude plan limits can be checked on demand in Sources.
+// can be connected at all. Claude plan limits are turned on in Sources.
 
 export function AccountsStep({
   accounts,

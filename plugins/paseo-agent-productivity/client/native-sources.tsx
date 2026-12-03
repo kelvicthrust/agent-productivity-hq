@@ -25,6 +25,7 @@ import {
   NativeCard,
   NativeProblem,
   NativeText,
+  useDashboardLayout,
   usePalette,
 } from './native-ui.tsx';
 
@@ -553,6 +554,7 @@ export function NativeSources({
   compact?: boolean;
 }) {
   const { request, bootstrap } = useDashboard();
+  const layout = useDashboardLayout();
   const invalidate = useRefreshDashboardData();
   const discover = useNativeAction();
   const checkAntigravity = useNativeAction();
@@ -640,7 +642,10 @@ export function NativeSources({
             {hookStates[hooks]}
           </ReportText>
         )}
-        <NativeActions trailing>{ownerAction('Open owner settings')}</NativeActions>
+        {/* As on the web Sources cards: at the right edge on wide screens, at the left under 720 px. */}
+        <NativeActions trailing={!layout.compact}>
+          {ownerAction('Open owner settings')}
+        </NativeActions>
       </NativeCard>
       <NativeCard title="Accounts">
         <ReportText size={12} muted>
@@ -697,10 +702,13 @@ export function NativeSources({
         <View style={{ maxWidth: 660 }}>
           <ReportText size={14}>
             Usage metrics and link metadata are kept for 12 months on this machine so history
-            survives log cleanup. Prompts, responses, tool output and credentials aren’t stored.
-            GitHub and account-report reads are the only network requests. Claude plan limits come
-            from Paseo or from Claude Code’s own status line; HQ saves the limit percentages and
-            reset times.
+            survives log cleanup. HQ keeps raw prompts, responses, tool output and credentials out
+            of dashboard history. Generating a Work Review with its separate ChatGPT connection
+            sends selected session excerpts and pull request metadata to OpenAI for cloud
+            processing. This happens when you confirm generation or opt in to automatic refresh. HQ
+            saves the generated notes, reviews and evidence links on this machine and protects the
+            Work Review credentials in macOS Keychain. Claude plan limits come from Paseo or from
+            Claude Code’s own status line; HQ saves the limit percentages and reset times.
           </ReportText>
         </View>
       </NativeCard>

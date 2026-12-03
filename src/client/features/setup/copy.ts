@@ -66,7 +66,7 @@ export const SETUP_COPY = {
     noLocalCodex:
       'Connected, but no local Codex history was found on this machine. You’ll see account-reported totals only, without session detail.',
     claude:
-      'You can check Claude plan limits later in Sources & repos using your existing Claude Code sign-in.',
+      'You can turn on Claude plan limits later in Sources & repos. They come from Claude Code’s own status line, with no sign-in.',
     footnote:
       'Sign-in happens on the provider’s own page. This dashboard never asks for your password, model API keys or browser cookies. Local usage works without any of these.',
     githubUnavailable: 'GitHub sign-in isn’t available in this session.',

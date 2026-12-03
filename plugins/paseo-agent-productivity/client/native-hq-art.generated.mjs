@@ -1266,7 +1266,7 @@ function failureWord(consecutiveFailures) {
 var REFRESH_COPY = {
 	refresh: "Refresh",
 	refreshAll: "Refresh all",
-	allDescription: "Refresh sources and recheck any previously enabled Claude plan limits.",
+	allDescription: "Refresh local sources, GitHub and account reports.",
 	refreshing: "Refreshing…",
 	retry: "Retry",
 	retrying: "Retrying…",

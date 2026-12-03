@@ -548,6 +548,37 @@ it('retains headline-only batch summaries and their original citations across a 
   expect(worker.summarize).toHaveBeenCalledTimes(3);
 });
 
+it('waits for in-flight summary batches to finish after one batch fails', async () => {
+  const { db, service, add, worker, filters } = fixture();
+  for (let n = 2; n <= 81; n++) add(n, 'me');
+  const siblingStarted = gate();
+  const releaseSibling = gate();
+  worker.summarize.mockImplementationOnce(async () => {
+    await siblingStarted.promise;
+    throw new Error('Summary failed');
+  });
+  worker.summarize.mockImplementationOnce(async ({ items }) => {
+    siblingStarted.release();
+    await releaseSibling.promise;
+    return { headline: 'I shipped the repairs.', ids: [items[0]!.id], bullets: [] };
+  });
+
+  try {
+    service.generate(filters, false);
+    await vi.waitFor(() => expect(worker.summarize).toHaveBeenCalledTimes(2));
+    const outcome = await Promise.race([
+      service.idle().then(() => 'idle'),
+      new Promise((resolve) => setImmediate(() => resolve('running'))),
+    ]);
+    expect(outcome).toBe('running');
+  } finally {
+    siblingStarted.release();
+    releaseSibling.release();
+    await service.close();
+    db.close();
+  }
+});
+
 it('requires completed setup before starting a Work Review sign-in', async () => {
   const { app } = testApp();
   const result = await call(app, '/api/work-review/account/connect', {

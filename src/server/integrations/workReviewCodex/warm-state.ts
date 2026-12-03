@@ -47,6 +47,8 @@ export function createWarmState(options: WarmStateOptions): WarmState {
   const { root, onTiming } = options;
   const building = new Map<string, Promise<boolean>>();
   const failedUntil = new Map<string, number>();
+  /** Staging folders of builds running now in this process; every other staging folder is debris. */
+  const staging = new Set<string>();
   const templatePath = (key: string) => join(root, `${TEMPLATE_PREFIX}${key}`);
 
   async function prepareRoot() {
@@ -65,23 +67,30 @@ export function createWarmState(options: WarmStateOptions): WarmState {
 
   async function build(key: string, signal: AbortSignal, seed: Seed): Promise<boolean> {
     const started = performance.now();
-    const staging = join(root, `${SEEDING_PREFIX}${randomBytes(6).toString('hex')}`);
+    const name = `${SEEDING_PREFIX}${randomBytes(6).toString('hex')}`;
+    const folder = join(root, name);
+    staging.add(name);
     try {
-      // One HQ owns the data folder, so any other staging folder is debris from an interrupted build.
-      for (const name of await readdir(root)) {
-        if (name.startsWith(SEEDING_PREFIX))
-          await rm(join(root, name), { recursive: true, force: true });
-        else if (name.startsWith(TEMPLATE_PREFIX) && name !== `${TEMPLATE_PREFIX}${key}`) {
-          await rm(join(root, name), { recursive: true, force: true });
+      // One HQ owns the data folder, so a staging folder no build here is using is debris from an interrupted one. Another
+      // runtime's template that is being built now is left alone; it is replaced once that build is over.
+      for (const entry of await readdir(root)) {
+        if (entry.startsWith(SEEDING_PREFIX) && !staging.has(entry))
+          await rm(join(root, entry), { recursive: true, force: true });
+        else if (
+          entry.startsWith(TEMPLATE_PREFIX) &&
+          entry !== `${TEMPLATE_PREFIX}${key}` &&
+          !building.has(entry.slice(TEMPLATE_PREFIX.length))
+        ) {
+          await rm(join(root, entry), { recursive: true, force: true });
         }
       }
       const folders: SeedFolders = {
-        state: join(staging, 'state'),
-        home: join(staging, 'home'),
-        work: join(staging, 'work'),
-        logs: join(staging, 'logs'),
+        state: join(folder, 'state'),
+        home: join(folder, 'home'),
+        work: join(folder, 'work'),
+        logs: join(folder, 'logs'),
       };
-      await mkdir(staging, { mode: 0o700 });
+      await mkdir(folder, { mode: 0o700 });
       await Promise.all(Object.values(folders).map((folder) => mkdir(folder, { mode: 0o700 })));
       await seed(folders, signal);
       // Only the state folder is kept. The others existed to keep the launch contained.
@@ -95,7 +104,8 @@ export function createWarmState(options: WarmStateOptions): WarmState {
       if (!signal.aborted) failedUntil.set(key, performance.now() + RETRY_AFTER_FAILURE_MS);
       return false;
     } finally {
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+      staging.delete(name);
     }
   }
 

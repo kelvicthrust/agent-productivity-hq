@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -113,10 +115,44 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
   }
 
   /** The install plan. A capture an earlier version paused is planned as if its removal (which turning on does first) were done. */
-  const plan = (): CapturePlan => {
-    const state = stateForChange();
-    return installPlan(ctx, state?.v === 2 && state.phase === 'awaiting_removal' ? null : state);
-  };
+  /**
+   * The install plan for `state`. A capture an earlier version paused is planned as if its removal (which turning on does first) were
+   * done, and the files that removal edits are part of what the preview's digest covers: `guard` holds each one's fingerprint.
+   */
+  function planFor(state: CaptureState | null): {
+    plan: CapturePlan;
+    guard: Map<string, string> | null;
+  } {
+    if (state?.v !== 2 || state.phase !== 'awaiting_removal')
+      return { plan: installPlan(ctx, state), guard: null };
+    const base = installPlan(ctx, null);
+    const guard = new Map(
+      readRemovalPaths(state).map((read) => [read.realPath, settingsHashOf(read.text)] as const),
+    );
+    const previewDigest = createHash('sha256')
+      .update(JSON.stringify([base.previewDigest, [...guard]]))
+      .digest('hex');
+    return { plan: { ...base, previewDigest }, guard };
+  }
+  const plan = (): CapturePlan => planFor(stateForChange()).plan;
+
+  /** One switch change at a time: a turn on and a turn off never interleave their settings writes and state updates. */
+  let queue: Promise<unknown> = Promise.resolve();
+  function serial<T>(change: () => Promise<T>): Promise<T> {
+    const result = queue.then(change);
+    queue = result.catch(() => undefined);
+    return result;
+  }
+
+  /** The owner's status line exactly as written, from the one-time backup of an older install that did not record it. */
+  function backupSource(state: CaptureState): string | undefined {
+    if (state.backupPath === null || state.previousStatusLine === null) return undefined;
+    try {
+      return topLevelSource(readFileSync(state.backupPath, 'utf8'), 'statusLine');
+    } catch {
+      return undefined;
+    }
+  }
   const snapshotPath = (): string | null => activeSnapshotPath(paths);
   const snapshot = (): SnapshotRead => {
     const path = snapshotPath();
@@ -181,68 +217,77 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
     return value['statusLine'];
   };
 
-  async function turnOff(): Promise<void> {
+  /** `guard`: the fingerprint each settings file must still have (a paused capture's removal, as previewed by turning on). */
+  async function turnOff(guard: Map<string, string> | null = null): Promise<void> {
     const state = stateForChange();
     if (state === null) return;
     beginRemove(ctx, state);
     const removing = stateForChange();
     if (removing === null) return;
+    const installed = removing.v === 2 ? removing.expectedStatusLine : null;
+    const source =
+      (removing.v === 2 ? removing.previousStatusLineSource : undefined) ?? backupSource(removing);
     for (const read of readRemovalPaths(removing)) {
       if (!referencesHook(read, removing)) continue;
       await writeSettings(read.realPath, (text) => {
-        // Only HQ's own wrapper, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
+        if (guard !== null && settingsHashOf(text) !== guard.get(read.realPath))
+          throw conflict(read.realPath);
+        // Only HQ's own line, exactly as HQ wrote it, is replaced: a status line the owner edited since (even one that still runs
         // HQ's script) is left as it is, and removal then asks the owner to edit it.
-        if (
-          commandOf({ ...read, value: { statusLine: parsedStatusLine(text) } }) !== removing.wrapper
-        )
-          return null;
+        const line = parsedStatusLine(text);
+        const ours =
+          installed !== null
+            ? isDeepStrictEqual(line, installed)
+            : commandOf({ ...read, value: { statusLine: line } }) === removing.wrapper;
+        if (!ours) return null;
         return setTopLevelMember(
           text,
           'statusLine',
           removing.previousStatusLine ?? undefined,
-          removing.v === 2 ? (removing.previousStatusLineSource ?? undefined) : undefined,
+          source ?? undefined,
         );
       });
     }
     verifyRemove(ctx, stateForChange());
   }
 
+  async function turnOn(digest: string): Promise<void> {
+    const existing = stateForChange();
+    const paused = existing?.v === 2 && existing.phase === 'awaiting_removal';
+    // The digest is checked against what the preview showed before anything changes, including the files a paused capture's
+    // removal edits (the preview showed it as already removed); that removal then refuses a file changed since.
+    const { plan: previewed, guard } = planFor(existing);
+    if (previewed.previewDigest !== digest) throw conflict(previewed.settingsPath);
+    if (paused) await turnOff(guard);
+    // After that removal, HQ's own edit is the only change since the preview: the plan is the same change, freshly read.
+    const before = paused ? installPlan(ctx, stateForChange()) : previewed;
+    prepareInstall(ctx, stateForChange(), before.previewDigest);
+    const prepared = stateForChange();
+    if (prepared?.v !== 2 || prepared.expectedStatusLine === null) throw conflict(settingsPath);
+    const expected = prepared.expectedStatusLine;
+    // The owner's line as written, kept so turning off restores the same text (a repair keeps the one recorded at first install).
+    let source: string | null =
+      existing?.v === 2 && isDeepStrictEqual(existing.previousStatusLine, before.previousStatusLine)
+        ? (existing.previousStatusLineSource ?? null)
+        : null;
+    await writeSettings(prepared.settingsRealPath ?? prepared.settingsPath, (text) => {
+      // The file must still be the one the preview was made from, byte for byte.
+      if (settingsHashOf(text) !== before.settingsHash) throw conflict(prepared.settingsPath);
+      const line = parsedStatusLine(text) ?? null;
+      if (isDeepStrictEqual(line, expected)) return null;
+      if (line !== null && isDeepStrictEqual(line, before.previousStatusLine))
+        source = topLevelSource(text, 'statusLine') ?? null;
+      return setTopLevelMember(text, 'statusLine', expected);
+    });
+    if (source !== null) writeState(paths, { ...prepared, previousStatusLineSource: source });
+    verifyInstall(ctx, stateForChange());
+  }
+
   return {
     settingsPath,
     paths,
-    async turnOn(digest) {
-      const existing = stateForChange();
-      const paused = existing?.v === 2 && existing.phase === 'awaiting_removal';
-      // The digest is checked against what the preview showed before anything changes, including removing a paused capture (which
-      // the preview showed as already removed).
-      const previewed = installPlan(ctx, paused ? null : existing);
-      if (previewed.previewDigest !== digest) throw conflict(previewed.settingsPath);
-      if (paused) await turnOff();
-      // After that removal, HQ's own edit is the only change since the preview: the plan is the same change, freshly read.
-      const before = paused ? installPlan(ctx, stateForChange()) : previewed;
-      prepareInstall(ctx, stateForChange(), before.previewDigest);
-      const prepared = stateForChange();
-      if (prepared?.v !== 2 || prepared.expectedStatusLine === null) throw conflict(settingsPath);
-      const expected = prepared.expectedStatusLine;
-      // The owner's line as written, kept so turning off restores the same text (a repair keeps the one recorded at first install).
-      let source: string | null =
-        existing?.v === 2 &&
-        isDeepStrictEqual(existing.previousStatusLine, before.previousStatusLine)
-          ? (existing.previousStatusLineSource ?? null)
-          : null;
-      await writeSettings(prepared.settingsRealPath ?? prepared.settingsPath, (text) => {
-        // The file must still be the one the preview was made from, byte for byte.
-        if (settingsHashOf(text) !== before.settingsHash) throw conflict(prepared.settingsPath);
-        const line = parsedStatusLine(text) ?? null;
-        if (isDeepStrictEqual(line, expected)) return null;
-        if (line !== null && isDeepStrictEqual(line, before.previousStatusLine))
-          source = topLevelSource(text, 'statusLine') ?? null;
-        return setTopLevelMember(text, 'statusLine', expected);
-      });
-      if (source !== null) writeState(paths, { ...prepared, previousStatusLineSource: source });
-      verifyInstall(ctx, stateForChange());
-    },
-    turnOff,
+    turnOn: (digest) => serial(() => turnOn(digest)),
+    turnOff: () => serial(() => turnOff()),
     initialize() {
       const state = readState(paths);
       if (state !== null) adoptLegacy(ctx, state);

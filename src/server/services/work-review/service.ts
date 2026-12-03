@@ -163,26 +163,61 @@ async function summarizeBatch(
   return { headline: summary.headline, headlineEvidence, bullets };
 }
 
+/**
+ * Runs `task` over `inputs` with at most `limit` at once, keeping the results in input order. After the
+ * first failure no new task starts; every running task settles before the first error is thrown.
+ */
+async function mapLimit<T, R>(
+  inputs: readonly T[],
+  limit: number,
+  task: (input: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(inputs.length);
+  let next = 0;
+  let failure: { error: unknown } | undefined;
+  const lane = async () => {
+    while (!failure && next < inputs.length) {
+      const index = next++;
+      try {
+        results[index] = await task(inputs[index]!);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, inputs.length) }, lane));
+  if (failure) throw failure.error;
+  return results;
+}
+
+/** Summary batches of one level are independent, so they run side by side within the model-run limit. */
+const SUMMARY_CONCURRENCY = 4;
+
 async function compose(worker: WorkReviewWorker, scope: Scope, items: Item[], run: ReviewRun) {
   let compacted = items;
   // Resolve roll-up citations back to the original items at each level.
   while (compacted.length > 80) {
-    const next: Item[] = [];
+    const batches: { kind: Item['kind']; batch: Item[] }[] = [];
     for (const kind of ['shipped', 'team', 'progress', 'open'] as const) {
       const section = compacted.filter((item) => item.kind === kind);
-      for (let offset = 0; offset < section.length; offset += 80) {
-        const batch = section.slice(offset, offset + 80);
-        const result = await summarizeBatch(worker, scope, batch, run);
-        if (result.bullets.length) next.push(...result.bullets);
-        else
-          next.push({
-            kind,
-            text: result.headline,
-            group: batch[0]!.group,
-            evidence: result.headlineEvidence,
-          });
-      }
+      for (let offset = 0; offset < section.length; offset += 80)
+        batches.push({ kind, batch: section.slice(offset, offset + 80) });
     }
+    const results = await mapLimit(batches, SUMMARY_CONCURRENCY, ({ batch }) =>
+      summarizeBatch(worker, scope, batch, run),
+    );
+    const next: Item[] = [];
+    results.forEach((result, index) => {
+      const { kind, batch } = batches[index]!;
+      if (result.bullets.length) next.push(...result.bullets);
+      else
+        next.push({
+          kind,
+          text: result.headline,
+          group: batch[0]!.group,
+          evidence: result.headlineEvidence,
+        });
+    });
     compacted = next;
   }
   const result = await summarizeBatch(worker, scope, compacted, run);

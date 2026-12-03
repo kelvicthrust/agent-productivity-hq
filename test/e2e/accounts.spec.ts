@@ -629,7 +629,7 @@ test.describe('managed weekly subscription quota', () => {
     await world.claude.turnOn();
     await page.reload();
     await expect(quota).toContainText('62% of general weekly limit used');
-    await expect(quota).toContainText('Claude Code status line');
+    await expect(quota).toContainText('Saved Claude Code reading');
     await expect(quota.getByRole('button')).toHaveCount(0);
   });
 });

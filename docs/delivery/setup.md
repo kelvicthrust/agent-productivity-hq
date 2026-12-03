@@ -284,21 +284,20 @@ Setup. The GitHub App can suggest repos available to that installation.
 ### Turn on Claude plan limits
 
 In **Sources & repos → Accounts**, choose **Turn on** beside **Claude plan limits**. HQ shows the
-one change it makes to Claude Code's `settings.json` (its `statusLine`) before and after; confirm to
-make it. Your own status line keeps running. The limits appear after Claude Code's next reply and
-update as you work, with no sign-in or Keychain prompt. **Turn off** puts the status line back.
-In Paseo, Paseo reports Claude's limits itself. Local Claude Code sessions and tokens import without
-this step or Paseo.
+one change it makes to Claude Code's user-level `settings.json` (its `statusLine`) before and after; confirm to
+make it. That file is `settings.json` in `$CLAUDE_CONFIG_DIR` (the whole value taken as one folder, as Claude Code does) when it
+is set, else `~/.claude/settings.json`. Your own status line keeps running. The limits appear after Claude Code's next
+reply and update as you work (Pro and Max subscribers). HQ never reads a Claude credential or the Keychain, and
+never calls Anthropic, so there is no sign-in or Keychain prompt. Before the change, HQ saves a copy of the file beside it once, as
+`settings.json.agent-productivity-backup`. If the file changes after the preview, HQ refuses and leaves it
+unchanged; read the preview again. Starting HQ never edits the file.
 
-Sign in through Claude Code if your session expired. If the provider asks you to wait, retry at the
-time shown. When a check fails, the last successful reading keeps its date. Provider support for
-this undocumented endpoint can change. Anthropic restricts third-party use of Claude.ai credentials;
-an on-demand check still uses that credential. See [Anthropic’s credential guidance](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
-
-If the dashboard shows a legacy hook, open **Remove old status line** in the Claude row. Restore
-the indicated value in the recorded Claude Code profile, then verify removal in that installation.
-Keep the indicated recovery files until verification succeeds. For a Kelvin Agent Crew installation,
-complete this step in that installation before [moving to Agent Productivity HQ](#move-from-kelvin-agent-crew).
+**Turn off** puts your previous status line back exactly as it was written, or removes the
+`statusLine` entry HQ added. If you edited the status line after turning on, HQ leaves it as it is
+and says so; edit it yourself, then turn off again. In Paseo, Paseo reports Claude's limits itself and
+Sources offers only **Turn off** for a switch you already turned on. Without Paseo's report, HQ
+shows the reading the status line saved. Local Claude Code sessions and tokens import without this
+step or Paseo.
 
 ### Let Claude Code tell HQ when it needs you (optional)
 

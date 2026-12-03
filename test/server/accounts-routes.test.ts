@@ -353,7 +353,7 @@ describe('disconnect and the other accounts', () => {
       ['/api/accounts/chatgpt/disconnect', 'ChatGPT sign-in isn’t available yet.'],
       [
         '/api/accounts/claude/connect',
-        'Use Sources to check plan limits with your Claude Code sign-in.',
+        'Turn on Claude plan limits in Sources; they need no sign-in.',
       ],
       ['/api/accounts/claude/disconnect', 'Claude has no sign-in to disconnect here.'],
     ] as const) {

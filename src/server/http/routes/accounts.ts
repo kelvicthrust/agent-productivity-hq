@@ -64,7 +64,7 @@ export function accountRoutes(deps: {
       case 'claude':
         throw new ApiError(
           'invalid_input',
-          'Use Sources to check plan limits with your Claude Code sign-in.',
+          'Turn on Claude plan limits in Sources; they need no sign-in.',
           { status: 422 },
         );
     }

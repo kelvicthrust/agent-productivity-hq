@@ -12,7 +12,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createWorkReviewCodex } from '../../src/server/integrations/workReviewCodex/index.ts';
+import {
+  createWorkReviewCodex,
+  MAX_MODEL_RUNS,
+} from '../../src/server/integrations/workReviewCodex/index.ts';
 import {
   CHATGPT_ORIGIN,
   MIN_CODEX_VERSION,
@@ -384,25 +387,29 @@ describe('native Codex Work Review', () => {
     expect(prompts).toEqual([]);
   });
 
-  it('keeps concurrent callers from starting a second native model process', async () => {
+  it('runs up to the model-run limit side by side and refuses one more', async () => {
     const { codexReview, prompts, connection, pauseModel } = await fixture();
     const worker = codexReview.worker(await connection());
-    const entered = deferred();
+    let entered = 0;
+    const allIn = deferred();
     const release = deferred();
     pauseModel(async () => {
-      entered.resolve();
+      entered += 1;
+      if (entered === MAX_MODEL_RUNS) allIn.resolve();
       await release.promise;
     });
-    const first = worker.extract(reviewInput, signal());
+    const running = Array.from({ length: MAX_MODEL_RUNS }, () =>
+      worker.extract(reviewInput, signal()),
+    );
     try {
-      await entered.promise;
+      await allIn.promise;
       await expect(worker.extract(reviewInput, signal())).rejects.toMatchObject({
         code: 'unavailable',
       });
-      expect(prompts).toHaveLength(1);
+      expect(prompts).toHaveLength(MAX_MODEL_RUNS);
     } finally {
       release.resolve();
-      await first;
+      await Promise.all(running);
     }
   });
 

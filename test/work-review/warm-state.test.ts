@@ -53,4 +53,31 @@ describe('warm Codex state template', () => {
     expect(await warm.restore('key', destination, signal, seed)).toBe(true);
     expect(await readdir(destination)).toEqual(['a.sqlite']);
   });
+
+  it('keeps a build in progress when another runtime’s template is built meanwhile', async () => {
+    const { root, destination } = await workspace();
+    const other = join(destination, '..', 'other-state');
+    await mkdir(other, { mode: 0o700 });
+    const warm = createWarmState({ root });
+    const signal = new AbortController().signal;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => (entered = resolve));
+    const slow = async ({ state }: { state: string }) => {
+      await writeFile(join(state, 'old.sqlite'), 'migrated');
+      entered();
+      await held;
+    };
+    const fast = async ({ state }: { state: string }) => {
+      await writeFile(join(state, 'new.sqlite'), 'migrated');
+    };
+
+    const first = warm.restore('first', destination, signal, slow);
+    await started;
+    expect(await warm.restore('second', other, signal, fast)).toBe(true);
+    release();
+    expect(await first).toBe(true);
+    expect(await readdir(destination)).toEqual(['old.sqlite']);
+  });
 });

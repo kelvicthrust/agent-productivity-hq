@@ -371,8 +371,8 @@ export function NativeSetup({ request, onFinish }: { request: NativeRequest; onF
             </NativeText>
           ) : null}
           <NativeText size={12} tone="foregroundMuted">
-            You can check Claude plan limits later in Sources &amp; repos using your existing Claude
-            Code sign-in.
+            You can turn on Claude plan limits later in Sources &amp; repos. They come from Claude
+            Code’s own status line, with no sign-in.
           </NativeText>
           <NativeText size={12} tone="foregroundMuted">
             Sign-in happens on the provider’s own page. This dashboard never asks for your password,

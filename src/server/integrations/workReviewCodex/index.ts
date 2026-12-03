@@ -34,6 +34,8 @@ const MODEL_TIMEOUT_MS = 60_000;
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 export type WorkReviewCodexModel = typeof DEFAULT_MODEL | 'gpt-6-luna' | 'gpt-6.1-terra';
 const NATIVE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+/** At most this many restricted model processes at once; Work Review's summary batches use the same limit. */
+export const MAX_MODEL_RUNS = 4;
 const MAX_PROMPT_BYTES = MAX_WORK_REVIEW_REQUEST_BYTES + 16 * 1024;
 
 const DISABLED_FEATURES = [
@@ -186,7 +188,8 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
   const run = options.runProcess ?? runCodexProcess;
   const configuredHome = env['CODEX_HOME'];
   const codexHome = configuredHome ?? join(home, '.codex');
-  let modelInProgress = false;
+  /** Model runs going now. Each has its own scratch state, so a review's independent summary batches can run side by side. */
+  let modelRuns = 0;
   let statusInProgress: Promise<CodexWorkReviewStatus> | undefined;
   let statusGeneration = 0;
   let displayCache:
@@ -436,12 +439,12 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
     signal: AbortSignal,
   ): Promise<string> {
     cancelled(signal);
-    if (modelInProgress) throw new WorkReviewWorkerError('unavailable');
+    if (modelRuns >= MAX_MODEL_RUNS) throw new WorkReviewWorkerError('unavailable');
     const prompt = `${request.instructions}\n\nEvidence (JSON):\n${request.input}\n`;
     if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) {
       throw new WorkReviewWorkerError('invalid_input');
     }
-    modelInProgress = true;
+    modelRuns += 1;
     try {
       return await inScratch(signal, async (scratch) => {
         const { account, stamp } = await inspect(scratch, signal, 'inspect');
@@ -478,7 +481,7 @@ export function createWorkReviewCodex(options: WorkReviewCodexOptions): WorkRevi
         return modelText(reply.stdout, reply.code);
       });
     } finally {
-      modelInProgress = false;
+      modelRuns -= 1;
     }
   }
 

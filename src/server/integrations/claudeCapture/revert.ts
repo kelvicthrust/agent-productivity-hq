@@ -84,7 +84,8 @@ export function beginRemove(ctx: InstallContext, state: CaptureState | null): vo
     snapshotId,
     phase: 'awaiting_removal',
     settingsRealPath: realPath,
-    expectedStatusLine: null,
+    // The status line HQ wrote, kept so removal replaces only that exact line and never one the owner edited since.
+    expectedStatusLine: state.v === 2 && state.phase === 'active' ? state.expectedStatusLine : null,
   });
 }
 
