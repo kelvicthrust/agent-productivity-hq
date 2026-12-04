@@ -50,6 +50,8 @@ export const USAGE_COPY = {
     loadingSessions: 'Loading sessions…',
     sessionsFailed: 'Couldn’t load these sessions.',
     parentOutside: 'parent outside current filters',
+    parentUnknown: 'parent under Unknown relationship',
+    parentListed: 'parent listed in this group',
     unknownHeading: (count: number) => `Unknown relationship (${count})`,
     unknownNote: 'Parent not recorded, so these aren’t counted as roots or children',
     showMore: (n: number) => `Show ${n} more ${plural(n, 'root')}`,

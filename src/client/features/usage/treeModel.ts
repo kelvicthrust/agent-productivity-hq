@@ -84,8 +84,18 @@ export function layoutGroup(
     };
   });
   if (sessions.remaining > 0) nodes.push({ kind: 'more', remaining: sessions.remaining });
+  // An orphan's parent can be in view without being a root: under Unknown relationship, or as another orphan of this group.
+  const unknownIds = new Set(sessions.unknown.map((session) => session.id));
+  const orphanIds = new Set(sessions.orphans.map((session) => session.id));
   for (const orphan of sessions.orphans) {
-    nodes.push(leaf(orphan, 2, [USAGE_COPY.tree.parentOutside]));
+    const parent = orphan.parentId ?? null;
+    const note =
+      parent !== null && unknownIds.has(parent)
+        ? USAGE_COPY.tree.parentUnknown
+        : parent !== null && orphanIds.has(parent)
+          ? USAGE_COPY.tree.parentListed
+          : USAGE_COPY.tree.parentOutside;
+    nodes.push(leaf(orphan, 2, [note]));
   }
   if (sessions.unknown.length > 0) {
     const open = expanded.has(unknownId(groupKey));

@@ -549,3 +549,41 @@ it('expands and pages Usage roots and drills through on the merge day in the rep
     prId: pr.id,
   });
 });
+
+it('labels each orphan row by the location of its immediate parent', async () => {
+  const base: Session = {
+    ...session,
+    provider: 'antigravity',
+    linkedPrs: [],
+    linkStatus: 'repo_unknown',
+  };
+  const parent: Session = { ...base, id: 10, kind: 'unknown', nameLead: 'Parent conversation' };
+  const listed: Session = { ...base, id: 11, kind: 'child', parentId: 10, nameLead: 'Listed' };
+  const away: Session = { ...base, id: 12, kind: 'child', parentId: 99, nameLead: 'Away' };
+  const nested: Session = { ...base, id: 13, kind: 'child', parentId: 12, nameLead: 'Nested' };
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') return {};
+    if (operation === 'usageGroups') {
+      return { groups: [{ key: pr.repo, roots: 0, sessions: 4, tokens: {} }] };
+    }
+    if (operation === 'usageRoots') {
+      return {
+        roots: [],
+        orphans: [listed, away, nested],
+        unknownRelationship: [parent],
+        remaining: 0,
+      };
+    }
+    return null;
+  });
+  reporting(<NativeUsage compact={false} />, request);
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand kelvin/app' }));
+  expect(
+    await screen.findByRole('row', { name: /Listed.*parent under Unknown relationship/ }),
+  ).toBeTruthy();
+  expect(screen.getByRole('row', { name: /Away.*parent outside current filters/ })).toBeTruthy();
+  expect(screen.getByRole('row', { name: /Nested.*parent listed in this group/ })).toBeTruthy();
+  expect(screen.getAllByText(/parent under Unknown relationship/)).toHaveLength(1);
+  expect(screen.getAllByText(/parent outside current filters/)).toHaveLength(1);
+  expect(screen.getAllByText(/parent listed in this group/)).toHaveLength(1);
+});

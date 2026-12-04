@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { createAntigravityAdapter } from '../../../src/server/collectors/antigravity/adapter.ts';
 import { transcriptPath } from '../../../src/server/collectors/antigravity/discovery.ts';
 import { summarizeActivity } from '../../../src/server/db/queries/antigravity.ts';
+import { joinPaseoSessions } from '../../../src/server/db/queries/paseo.ts';
 import { getSourceState } from '../../../src/server/db/queries/sources.ts';
 import {
   buildModels,
@@ -20,7 +21,7 @@ import {
   resolveUsageScope,
 } from '../../../src/server/services/usage.ts';
 import { tempDir } from '../../server/helpers.ts';
-import { startMachine, T0, TZ } from './helpers.ts';
+import { everythingStored, FORBIDDEN, startMachine, T0, TZ } from './helpers.ts';
 
 const id = '12345678-1234-1234-1234-123456789abc';
 const old = T0 - 10_000;
@@ -403,6 +404,341 @@ it('explains a stale Antigravity total as the last verified read, not as missing
       value: 30,
       note: 'From the last verified read',
     });
+  } finally {
+    machine.close();
+  }
+});
+
+// Synthetic rows in the shape the CLI saves when a conversation runs `invoke_subagent`: the planner step that calls it, then the
+// completed tool result naming the child conversation.
+const child = '87654321-4321-4321-4321-cba987654321';
+
+function invoke(step: number, at: number): string {
+  return line(step, at, {
+    type: 'PLANNER_RESPONSE',
+    tool_calls: [
+      { name: 'invoke_subagent', args: { Role: '"SENTINEL_ROLE"', TypeName: '"self"' } },
+    ],
+  });
+}
+
+function toolResult(step: number, at: number, content: string): string {
+  return (
+    JSON.stringify({
+      step_index: step,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'DONE',
+      created_at: new Date(at).toISOString(),
+      content,
+    }) + '\n'
+  );
+}
+
+function created(step: number, at: number, conversationId: string): string {
+  return toolResult(
+    step,
+    at,
+    'Created At: fixture\nCompleted At: fixture\nCreated the following subagent:\n' +
+      `{\n  "conversationId": "${conversationId}",\n  "logAbsoluteUri": "file:///fixture",\n  "workspaceUris": []\n}` +
+      '\nThe subagent will send you a message when it has completed its task. SENTINEL_RESULT',
+  );
+}
+
+function childFile(home: string, conversation = child): string {
+  const file = transcriptPath(join(home, '.gemini', 'antigravity-cli', 'brain', conversation));
+  mkdirSync(dirname(file), { recursive: true });
+  return file;
+}
+
+function relationships(db: Parameters<typeof summarizeActivity>[0]) {
+  return db
+    .prepare(
+      `SELECT c.provider_session_id AS conversation, c.kind, p.provider_session_id AS parent, c.parent_basis, c.native_kind
+         FROM session c LEFT JOIN session p ON p.id = c.parent_session_id ORDER BY c.provider_session_id`,
+    )
+    .all();
+}
+
+it('records a subagent the CLI says it created as a native child without moving any tokens', async () => {
+  const home = tempDir();
+  const parentFile = transcriptPath(join(home, '.gemini', 'antigravity-cli', 'brain', id));
+  mkdirSync(dirname(parentFile), { recursive: true });
+  const machine = startMachine({ home, wrap: () => [createAntigravityAdapter(home, TZ)] });
+  const ctx = { nowMs: T0, timezone: TZ };
+  const filters = { start: '2026-11-05', end: '2026-11-05', provider: 'antigravity' };
+  try {
+    writeFileSync(parentFile, invoke(5, T0) + created(6, T0, child));
+    writeFileSync(childFile(home), line(0, T0, { input_tokens: 100, output_tokens: 7 }));
+    expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'succeeded' });
+    expect(relationships(machine.db)).toEqual([
+      { conversation: id, kind: 'unknown', parent: null, parent_basis: null, native_kind: null },
+      {
+        conversation: child,
+        kind: 'child',
+        parent: id,
+        parent_basis: 'native',
+        native_kind: 'antigravity_subagent',
+      },
+    ]);
+    expect(Object.values(everythingStored(machine.db)).join('\n')).not.toMatch(FORBIDDEN);
+    // Overview's session KPIs need covered Codex or Claude Code history, so this view includes them with no sessions.
+    machine.db.exec(`
+      UPDATE source_state SET status = 'ok', oldest_event_at = ${T0 - 30 * 86_400_000},
+        last_success_at = ${T0}, last_attempt_result = 'succeeded'
+        WHERE source_id IN ('codex', 'claude');
+    `);
+    const overview = buildOverview(machine.db, { ...filters, provider: 'all' }, ctx);
+    expect(overview.kpis.childAgents).toMatchObject({ value: 1, native: 1, paseo: 0 });
+    expect(overview.kpis.localTokens?.antigravity?.value).toBe(15 + 107);
+    expect(buildRecords(machine.db, filters, { limit: 30 }, ctx).sessions).toEqual([
+      expect.objectContaining({
+        provider: 'antigravity',
+        relationshipLabel: 'Native subagent',
+        tokens: 107,
+      }),
+      expect.objectContaining({
+        provider: 'antigravity',
+        relationshipLabel: 'Unknown relationship',
+        tokens: 15,
+      }),
+    ]);
+
+    // The parent's saved history later drops the claim: the recorded link stays.
+    machine.tick(1_000);
+    writeFileSync(parentFile, line(7, T0 + 1_000));
+    await machine.refresh();
+    expect(relationships(machine.db)).toContainEqual(
+      expect.objectContaining({ conversation: child, parent: id, parent_basis: 'native' }),
+    );
+  } finally {
+    machine.close();
+  }
+});
+
+it('waits for the child session and rejects unrelated, invalid, incomplete or looping claims', async () => {
+  const home = tempDir();
+  const parentFile = transcriptPath(join(home, '.gemini', 'antigravity-cli', 'brain', id));
+  mkdirSync(dirname(parentFile), { recursive: true });
+  const machine = startMachine({ home, wrap: () => [createAntigravityAdapter(home, TZ)] });
+  const linked = () => relationships(machine.db).filter((row) => row.parent_basis !== null);
+  try {
+    // The same text without a preceding invoke_subagent call (for example a file that was read) is not a claim, and neither
+    // is a truncated result.
+    writeFileSync(parentFile, line(5, T0) + created(6, T0, child));
+    writeFileSync(childFile(home), line(0, T0));
+    await machine.refresh();
+    expect(linked()).toEqual([]);
+    const result = created(6, T0, child);
+    for (const invalid of [
+      result.replace('\\n}', '\\n<truncated 99 bytes>'),
+      result.replace(',\\n', '\\n'),
+      result.replace('"status":"DONE"', '"status":"RUNNING"'),
+    ]) {
+      writeFileSync(parentFile, invoke(5, T0) + invalid);
+      expect((await machine.refresh()).sources['antigravity']).toMatchObject({
+        state: 'succeeded',
+      });
+      expect(linked()).toEqual([]);
+    }
+
+    // A claim about a conversation HQ does not hold yet is applied once that conversation is read.
+    const later = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    writeFileSync(parentFile, invoke(5, T0) + created(6, T0, later));
+    await machine.refresh();
+    expect(linked()).toEqual([]);
+    writeFileSync(childFile(home, later), line(0, T0));
+    await machine.refresh();
+    expect(linked()).toEqual([expect.objectContaining({ conversation: later, parent: id })]);
+
+    // The child claiming its parent back would close a loop and is refused.
+    writeFileSync(childFile(home, later), invoke(0, T0) + created(1, T0, id));
+    await machine.refresh();
+    expect(linked()).toEqual([expect.objectContaining({ conversation: later, parent: id })]);
+  } finally {
+    machine.close();
+  }
+});
+
+it('links a child named by a compact JSON object in a completed invocation result', async () => {
+  const { file, machine } = workspace();
+  try {
+    writeFileSync(
+      file,
+      invoke(5, T0) +
+        toolResult(
+          6,
+          T0,
+          `Created the following subagent:\n${JSON.stringify({ conversationId: child })}`,
+        ),
+    );
+    writeFileSync(childFile(machine.home), line(0, T0));
+    expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'succeeded' });
+    expect(relationships(machine.db)).toContainEqual(
+      expect.objectContaining({ conversation: child, parent: id, parent_basis: 'native' }),
+    );
+  } finally {
+    machine.close();
+  }
+});
+
+it('does not match a later tool result to a failed subagent invocation', async () => {
+  const { file, machine } = workspace();
+  try {
+    writeFileSync(
+      file,
+      invoke(5, T0) +
+        toolResult(6, T0, 'Unable to start the subagent.') +
+        JSON.stringify({
+          step_index: 7,
+          created_at: new Date(T0).toISOString(),
+          type: 'USER_INPUT',
+          source: 'USER',
+          status: 'DONE',
+          content: 'Read a sample of the CLI output.',
+        }) +
+        '\n' +
+        line(8, T0, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'view_file' }] }) +
+        created(9, T0, child),
+    );
+    writeFileSync(childFile(machine.home), line(0, T0));
+    expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'succeeded' });
+    expect(relationships(machine.db)).toContainEqual(
+      expect.objectContaining({ conversation: child, parent: null, parent_basis: null }),
+    );
+  } finally {
+    machine.close();
+  }
+});
+
+it('uses the subagent invocation result when another tool returns a creation record', async () => {
+  const { file, machine } = workspace();
+  const quotedChild = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  try {
+    writeFileSync(
+      file,
+      line(5, T0, {
+        type: 'PLANNER_RESPONSE',
+        tool_calls: [{ name: 'view_file' }, { name: 'invoke_subagent' }],
+      }) +
+        created(6, T0, quotedChild) +
+        created(7, T0, child),
+    );
+    writeFileSync(childFile(machine.home, quotedChild), line(0, T0));
+    writeFileSync(childFile(machine.home), line(0, T0));
+    expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'succeeded' });
+    expect(relationships(machine.db).filter((row) => row.parent_basis !== null)).toEqual([
+      expect.objectContaining({ conversation: child, parent: id, parent_basis: 'native' }),
+    ]);
+  } finally {
+    machine.close();
+  }
+});
+
+it('replaces a Paseo parent and preserves the native parent through competing claims', async () => {
+  const { file, machine } = workspace();
+  const { db, home } = machine;
+  const other = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const otherFile = childFile(home, other);
+  try {
+    writeFileSync(file, line(0, T0));
+    writeFileSync(childFile(home), line(0, T0));
+    writeFileSync(otherFile, line(0, T0));
+    await machine.refresh();
+    db.exec(`
+      INSERT INTO paseo_agent (id, provider, provider_session_id, parent_agent_id, first_seen_at, last_seen_at)
+        VALUES ('paseo-parent', 'antigravity', '${other}', NULL, ${T0}, ${T0}),
+               ('paseo-child', 'antigravity', '${child}', 'paseo-parent', ${T0}, ${T0});
+    `);
+    joinPaseoSessions(db);
+    expect(relationships(db)).toContainEqual(
+      expect.objectContaining({ conversation: child, parent: other, parent_basis: 'paseo' }),
+    );
+
+    writeFileSync(file, invoke(0, T0) + created(1, T0, child));
+    await machine.refresh();
+    const native = expect.objectContaining({
+      conversation: child,
+      kind: 'child',
+      parent: id,
+      parent_basis: 'native',
+      native_kind: 'antigravity_subagent',
+    });
+    expect(relationships(db)).toContainEqual(native);
+
+    writeFileSync(file, line(0, T0));
+    writeFileSync(otherFile, invoke(0, T0) + created(1, T0, child));
+    await machine.refresh();
+    expect(relationships(db)).toContainEqual(native);
+    joinPaseoSessions(db);
+    expect(relationships(db)).toContainEqual(native);
+  } finally {
+    machine.close();
+  }
+});
+
+it('lists a native subagent and its Paseo-linked parent as orphans of the same group', async () => {
+  const { file, machine } = workspace();
+  const { db, home } = machine;
+  const grandparent = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  try {
+    writeFileSync(file, invoke(0, T0) + created(1, T0, child));
+    writeFileSync(childFile(home), line(0, T0));
+    writeFileSync(childFile(home, grandparent), line(0, T0));
+    await machine.refresh();
+    db.prepare(
+      `INSERT INTO paseo_agent (id, provider, provider_session_id, parent_agent_id, first_seen_at, last_seen_at)
+       VALUES ('grandparent', 'antigravity', ?, NULL, ?, ?),
+              ('parent', 'antigravity', ?, 'grandparent', ?, ?)`,
+    ).run(grandparent, T0, T0, id, T0, T0);
+    expect(joinPaseoSessions(db).parented).toBe(1);
+
+    // The parent is now a Paseo child whose own parent is not a root, so the subagent and its parent are both orphans of the
+    // same group. The browser and Paseo label for that case is covered in test/client/usageTree.test.ts and the plugin tests.
+    const filters = { start: '2026-11-05', end: '2026-11-05', provider: 'antigravity' };
+    const scope = resolveUsageScope(db, filters, { nowMs: T0, timezone: TZ });
+    const { orphans = [] } = buildRoots(db, scope, { groupKey: '__unknown', limit: 15 });
+    const subagent = orphans.find(
+      ({ relationshipLabel }) => relationshipLabel === 'Native subagent',
+    );
+    expect(subagent).toBeDefined();
+    expect(orphans).toContainEqual(
+      expect.objectContaining({ id: subagent?.parentId, kind: 'child' }),
+    );
+  } finally {
+    machine.close();
+  }
+});
+
+it('refuses a native link that would close a loop through a Codex session', async () => {
+  const { file, machine } = workspace();
+  const { db, home } = machine;
+  try {
+    writeFileSync(file, line(0, T0));
+    writeFileSync(childFile(home), line(0, T0));
+    await machine.refresh();
+    db.exec(`
+      INSERT INTO session (id, provider, provider_session_id, kind, started_at, started_basis)
+        VALUES (900, 'codex', 'codex-fixture', 'root', ${T0}, 'first_event');
+      INSERT INTO usage_event (provider, dedupe_key, session_id, occurred_at, model, provider_total)
+        VALUES ('codex', 'fixture', 900, ${T0}, 'fixture', 25);
+      INSERT INTO paseo_agent (id, provider, provider_session_id, parent_agent_id, first_seen_at, last_seen_at)
+        VALUES ('first', 'antigravity', '${id}', 'middle', ${T0}, ${T0}),
+               ('middle', 'codex', 'codex-fixture', 'last', ${T0}, ${T0}),
+               ('last', 'antigravity', '${child}', NULL, ${T0}, ${T0});
+    `);
+    expect(joinPaseoSessions(db).parented).toBe(2);
+    const before = relationships(db);
+    expect(before).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ conversation: id, parent: 'codex-fixture' }),
+        expect.objectContaining({ conversation: 'codex-fixture', parent: child }),
+      ]),
+    );
+
+    writeFileSync(file, invoke(0, T0) + created(1, T0, child));
+    expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'succeeded' });
+    expect(relationships(db)).toEqual(before);
   } finally {
     machine.close();
   }

@@ -309,12 +309,18 @@ function SessionRow({
   columns,
   children = [],
   parentOutside = false,
+  parentUnknown = false,
+  parentListed = false,
   nested = false,
 }: {
   session: Session;
   columns: TreeColumns;
   children?: Session[];
   parentOutside?: boolean;
+  /** The parent is listed under Unknown relationship in this group. */
+  parentUnknown?: boolean;
+  /** The parent is another orphan listed in this group. */
+  parentListed?: boolean;
   nested?: boolean;
 }) {
   const colors = usePalette();
@@ -324,7 +330,13 @@ function SessionRow({
   const phone = !columns;
   const details = [
     ...(children.length ? [count(children.length, 'child agent')] : []),
-    ...(parentOutside ? ['parent outside current filters'] : []),
+    ...(parentUnknown
+      ? ['parent under Unknown relationship']
+      : parentListed
+        ? ['parent listed in this group']
+        : parentOutside
+          ? ['parent outside current filters']
+          : []),
   ];
   const identity = (
     <View
@@ -458,6 +470,8 @@ function GroupRoots({
   const { pages } = sessions.data;
   const unknown = pages[0]?.unknownRelationship ?? [];
   const orphans = pages[0]?.orphans ?? [];
+  const unknownIds = new Set(unknown.map((session) => session.id));
+  const orphanIds = new Set(orphans.map((session) => session.id));
   const more = pages.at(-1)?.remaining ?? 0;
   const unknownHeading = (
     <View style={{ flexDirection: 'row', gap: 6, paddingLeft: columns ? 24 : 0 }}>
@@ -522,7 +536,14 @@ function GroupRoots({
         </View>
       )}
       {orphans.map((orphan) => (
-        <SessionRow key={orphan.id} session={orphan} columns={columns} parentOutside />
+        <SessionRow
+          key={orphan.id}
+          session={orphan}
+          columns={columns}
+          parentOutside
+          parentUnknown={orphan.parentId != null && unknownIds.has(orphan.parentId)}
+          parentListed={orphan.parentId != null && orphanIds.has(orphan.parentId)}
+        />
       ))}
       {unknown.length > 0 && (
         <>

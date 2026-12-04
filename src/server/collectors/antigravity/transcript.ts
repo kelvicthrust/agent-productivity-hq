@@ -8,6 +8,7 @@ import {
   realpathSync,
 } from 'node:fs';
 import { z } from 'zod';
+import { normalizeAntigravityConversationId } from '../../../shared/domain/antigravity-session.ts';
 import { parseJsonLine } from '../ingest/lines.ts';
 
 const MAX_TRANSCRIPT_BYTES = 32n * 1024n * 1024n;
@@ -97,6 +98,79 @@ export function readCounters(
     throw new Error('No recognizable Antigravity transcript records.');
   }
   return events;
+}
+
+const SUBAGENT_CREATED = 'Created the following subagent:';
+const createdSubagent = z.object({ conversationId: z.string() });
+
+/** The end of the JSON object that opens at `start`, found by matching braces outside strings; -1 when it never closes. */
+function objectEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let index = start; index < text.length; index++) {
+    const char = text[index];
+    if (inString) {
+      if (char === '\\') index++;
+      else if (char === '"') inString = false;
+    } else if (char === '"') inString = true;
+    else if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) return index + 1;
+  }
+  return -1;
+}
+
+/** The child conversation a completed `invoke_subagent` result names, or null when the content is not that record. */
+function createdConversation(content: string): string | null {
+  const marker = content.indexOf(SUBAGENT_CREATED);
+  if (marker < 0) return null;
+  const rest = content.slice(marker + SUBAGENT_CREATED.length);
+  const start = rest.indexOf('{');
+  if (start < 0 || rest.slice(0, start).trim() !== '') return null;
+  const end = objectEnd(rest, start);
+  if (end < 0) return null;
+  try {
+    const parsed = createdSubagent.safeParse(JSON.parse(rest.slice(start, end)));
+    return parsed.success ? normalizeAntigravityConversationId(parsed.data.conversationId) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The conversation IDs of the subagents this conversation created. The CLI saves one `GENERIC` result row per tool call,
+ * directly after the step that made the calls and in call order, so the k-th result answers the k-th call and any other row
+ * ends the step's results. A claim needs a completed result of an `invoke_subagent` call whose content is the runtime's
+ * "Created the following subagent:" line followed by a JSON object naming the child's `conversationId`. A failed, truncated
+ * or unfamiliar result makes no claim. Only the IDs leave this function.
+ */
+export function readSubagentClaims(bytes: Uint8Array): string[] {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const claims: string[] = [];
+  let calls: unknown[] = [];
+  let answered = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const row = parseJsonLine(line);
+    if (row === null) {
+      calls = [];
+      continue;
+    }
+    if (Array.isArray(row['tool_calls']) && row['tool_calls'].length > 0) {
+      calls = row['tool_calls'] as unknown[];
+      answered = 0;
+      continue;
+    }
+    if (row['type'] !== 'GENERIC' || answered >= calls.length) {
+      calls = [];
+      continue;
+    }
+    const call = calls[answered++] as { name?: unknown } | null;
+    if (call?.name !== 'invoke_subagent' || row['status'] !== 'DONE') continue;
+    const content = row['content'];
+    const id = typeof content === 'string' ? createdConversation(content) : null;
+    if (id !== null) claims.push(id);
+  }
+  return claims;
 }
 
 /** Read a bounded, stable snapshot from an already selected canonical CLI transcript path. */

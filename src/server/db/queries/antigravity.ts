@@ -101,6 +101,68 @@ export function replaceActivitySnapshot(
   });
 }
 
+/**
+ * Records each subagent a parent conversation says it created as that parent's native child. Only sessions HQ already holds
+ * are linked; a claim about a missing session waits for a later refresh. An existing native parent is kept, a Paseo-recorded
+ * parent yields to the runtime's own record, and an edge that would close a loop through any provider is refused. A link is never removed when a
+ * later read no longer shows the claim. Returns the number of children whose link changed.
+ */
+export function linkAntigravitySubagents(
+  db: Db,
+  claims: ReadonlyMap<string, readonly string[]>,
+): number {
+  if (claims.size === 0) return 0;
+  return inTransaction(db, () => {
+    const rows = db
+      .prepare(
+        `SELECT id, provider, provider_session_id AS conversation, parent_session_id AS parent,
+                parent_basis AS basis
+           FROM session`,
+      )
+      .all() as unknown as {
+      id: number;
+      provider: string;
+      conversation: string;
+      parent: number | null;
+      basis: 'native' | 'paseo' | null;
+    }[];
+    const byConversation = new Map(
+      rows.filter((row) => row.provider === 'antigravity').map((row) => [row.conversation, row]),
+    );
+    // Ancestry spans every provider, because a Paseo-recorded edge can pass through a Codex or Claude Code session.
+    const parentOf = new Map(rows.map((row) => [row.id, row.parent]));
+    const reaches = (from: number, target: number): boolean => {
+      const seen = new Set<number>();
+      for (let at: number | null | undefined = from; at != null && !seen.has(at);) {
+        if (at === target) return true;
+        seen.add(at);
+        at = parentOf.get(at);
+      }
+      return false;
+    };
+    const link = db.prepare(
+      `UPDATE session SET kind = 'child', parent_session_id = ?, parent_basis = 'native',
+              native_kind = 'antigravity_subagent' WHERE id = ?`,
+    );
+    let changed = 0;
+    for (const [parentConversation, children] of claims) {
+      const parent = byConversation.get(parentConversation);
+      if (parent === undefined) continue;
+      for (const childConversation of children) {
+        const child = byConversation.get(childConversation);
+        if (child === undefined || child.id === parent.id) continue;
+        if (child.basis === 'native' || reaches(parent.id, child.id)) continue;
+        link.run(parent.id, child.id);
+        child.parent = parent.id;
+        child.basis = 'native';
+        parentOf.set(child.id, parent.id);
+        changed++;
+      }
+    }
+    return changed;
+  });
+}
+
 export function markActivitySnapshotsStale(db: Db, ids: readonly number[]): void {
   if (ids.length === 0) return;
   db.prepare(
