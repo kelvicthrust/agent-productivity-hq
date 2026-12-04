@@ -349,6 +349,11 @@ main #_top,
   line-height: 1.65;
   max-width: 530px;
 }
+.hero-install-label {
+  margin-top: clamp(18px, 2vw, 24px);
+  font-size: 1rem;
+  line-height: 1.25;
+}
 .copy-chip {
   display: flex;
   align-items: center;
@@ -361,7 +366,7 @@ main #_top,
   background: var(--sunken);
 }
 .hero-command {
-  margin-top: 28px;
+  margin-top: 6px;
   min-height: 54px;
 }
 .copy-chip code {
@@ -398,8 +403,8 @@ button.copy-button:hover {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 18px;
-  margin-top: 18px;
+  gap: 10px;
+  margin-top: 12px;
 }
 .hero-actions .site-button {
   min-height: 54px;
@@ -407,10 +412,14 @@ button.copy-button:hover {
   font-family: var(--display);
   font-size: 1.125rem;
 }
-.hero-actions p {
+.hero-alternative,
+.hero-platform {
   color: var(--muted);
   font-size: 0.875rem;
   font-weight: 600;
+}
+.hero-platform {
+  margin-top: 12px;
 }
 
 .hero-picture {
@@ -754,9 +763,10 @@ button.copy-button:hover {
 }
 .prompt-chip {
   align-items: start;
-  overflow-wrap: anywhere;
 }
 .prompt-chip p {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.875rem;
 }
 .first-launch {
@@ -916,10 +926,6 @@ main:has(.missing-page) .site-footer {
   .hero-picture {
     padding-inline: 7% 4%;
   }
-  .hero-actions {
-    align-items: start;
-    flex-direction: column;
-  }
   .drawing-legend {
     margin-top: 14px;
   }
@@ -947,10 +953,6 @@ main:has(.missing-page) .site-footer {
   .hero-title,
   .paseo-title {
     font-size: clamp(2.25rem, 7vw, 3.875rem);
-  }
-  .hero-actions {
-    flex-direction: row;
-    align-items: center;
   }
   .hero-picture {
     padding: 24px clamp(23px, 7vw, 60px) 29px;
@@ -998,6 +1000,9 @@ main:has(.missing-page) .site-footer {
   .privacy-columns {
     grid-template-columns: minmax(0, 1fr);
   }
+  .prompt-chip {
+    flex-direction: column;
+  }
   .paseo-phone {
     justify-self: center;
   }
@@ -1012,18 +1017,11 @@ main:has(.missing-page) .site-footer {
   .hero-description {
     margin-top: 16px;
   }
-  .hero-command {
-    margin-top: 19px;
-  }
-  .hero-actions {
-    align-items: start;
-    flex-direction: column;
-  }
   .hero-actions .site-button {
     min-height: 44px;
     font-size: 1rem;
   }
-  .hero-actions p {
+  .hero-platform {
     font-size: 0.8125rem;
   }
   .drawing-legend li {
@@ -1043,9 +1041,6 @@ main:has(.missing-page) .site-footer {
   }
   .review-top {
     padding-inline: 12px;
-  }
-  .prompt-chip {
-    flex-direction: column;
   }
   .install-tablist {
     gap: 3px;
