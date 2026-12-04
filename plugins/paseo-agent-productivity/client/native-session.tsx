@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { EvidenceItem, LinkClass, Session } from '../shared/report-contracts.ts';
 import { formatInstant, providerNames } from './native-report-details.tsx';
-import { useColors, usePalette } from './native-ui.tsx';
+import { useColors, useDashboardLayout, usePalette } from './native-ui.tsx';
 
 export const linkLabels = {
   evidence: 'Evidence link',
@@ -121,24 +121,57 @@ export function ReportDisclosure({
   compact?: boolean;
 }) {
   const palette = usePalette();
+  const { compact: narrow } = useDashboardLayout();
+  // Below 720px, expand the Pressable hit box to 44x44 without shifting the 24x24 visual slot or
+  // extending past the 6px sibling gap on the right; keep the pressed highlight inside the 24x24 circle.
+  const touch = compact || narrow;
+  const icon = <ReportIcon name={open ? 'down' : 'right'} />;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      aria-expanded={open}
-      onPress={onPress}
-      hitSlop={compact ? 10 : 0}
-      style={({ pressed }) => ({
+    <View
+      style={{
         width: 24,
         height: 24,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 12,
-        backgroundColor: pressed ? palette['surface-sunken'] : 'transparent',
-      })}
+        zIndex: touch ? 1 : undefined,
+      }}
     >
-      <ReportIcon name={open ? 'down' : 'right'} />
-    </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        aria-expanded={open}
+        onPress={onPress}
+        style={{
+          width: touch ? 44 : 24,
+          height: touch ? 44 : 24,
+          marginLeft: touch ? -14 : 0,
+          marginRight: touch ? -6 : 0,
+          marginTop: touch ? -10 : 0,
+          marginBottom: touch ? -10 : 0,
+          paddingLeft: touch ? 14 : 0,
+          paddingRight: touch ? 6 : 0,
+          paddingTop: touch ? 10 : 0,
+          paddingBottom: touch ? 10 : 0,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {({ pressed }) => (
+          <View
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: 12,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: pressed ? palette['surface-sunken'] : 'transparent',
+            }}
+          >
+            {icon}
+          </View>
+        )}
+      </Pressable>
+    </View>
   );
 }
 
@@ -245,14 +278,22 @@ export function ReportTable({
   children: ReactNode;
 }) {
   const minimum = columns.reduce((sum, column) => sum + column.width, 0);
+  const scrollable = width > 0 && width < minimum;
   return (
     <ScrollView
       horizontal
-      scrollEnabled={width < minimum}
-      focusable={width < minimum}
+      role="region"
+      scrollEnabled={scrollable}
+      focusable={scrollable}
+      style={{ marginHorizontal: -16 }}
+      contentContainerStyle={{ minWidth: '100%', paddingHorizontal: 16 }}
       accessibilityLabel={`${label}, scrolls sideways`}
     >
-      <View role="table" accessibilityLabel={label} style={{ width: Math.max(width, minimum) }}>
+      <View
+        role="table"
+        accessibilityLabel={label}
+        style={{ width: width > 0 ? Math.max(width, minimum) : '100%', minWidth: minimum }}
+      >
         <ReportTableRow
           columns={columns}
           heading

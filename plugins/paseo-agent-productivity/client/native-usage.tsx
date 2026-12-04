@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 import type {
   ActivityProvider,
   Session,
@@ -60,14 +60,48 @@ const missingLinks = {
 } satisfies Record<Exclude<Session['linkStatus'], 'linked' | 'unlinked'>, string>;
 const linkOrder = { evidence: 0, owner: 1, suggested: 2 } as const;
 
-function usageColumns(expanded: boolean) {
+export interface UsageColumnMetrics {
+  hasRows: boolean;
+  hasMeasuredTokens: boolean;
+  longestProvider: number;
+  longestModelChars: number;
+  longestLinkedWidth: number;
+}
+
+const PROVIDER_COLUMN_WIDTH: Record<ActivityProvider, number> = {
+  codex: 70,
+  antigravity: 88,
+  claude: 98,
+};
+
+const CELL_HORIZONTAL_PADDING = 20;
+
+const scaleColumn = (width: number, fontScale: number) => {
+  const scale = Number.isFinite(fontScale) && fontScale > 1 ? fontScale : 1;
+  return scale === 1
+    ? width
+    : Math.ceil((width - CELL_HORIZONTAL_PADDING) * scale) + CELL_HORIZONTAL_PADDING;
+};
+
+export function usageColumns(metrics: UsageColumnMetrics, fontScale = 1) {
+  const { hasRows, hasMeasuredTokens, longestProvider, longestModelChars, longestLinkedWidth } =
+    metrics;
+  const providerWidth = scaleColumn(hasRows ? Math.max(70, longestProvider) : 70, fontScale);
+  const modelWidth = scaleColumn(
+    hasRows && longestModelChars > 0 ? Math.max(58, Math.ceil(longestModelChars * 7.4) + 22) : 58,
+    fontScale,
+  );
+  // 136px at 1x fits two-digit dates and times (e.g. "May 28, 12:58 AM") without ellipsis.
+  const startedWidth = scaleColumn(hasRows ? 136 : 70, fontScale);
+  const tokensWidth = scaleColumn(hasRows && !hasMeasuredTokens ? 62 : 80, fontScale);
+  const linkedWidth = scaleColumn(hasRows ? Math.max(128, longestLinkedWidth) : 92, fontScale);
   return [
     { label: 'Session', width: 224, flex: true },
-    { label: 'Provider', width: expanded ? 104 : 70 },
-    { label: 'Model', width: expanded ? 160 : 57 },
-    { label: 'Started', width: expanded ? 123 : 70 },
-    { label: 'Tokens', width: 82, right: true },
-    { label: 'Linked PRs', width: expanded ? 194 : 92 },
+    { label: 'Provider', width: providerWidth },
+    { label: 'Model', width: modelWidth },
+    { label: 'Started', width: startedWidth },
+    { label: 'Tokens', width: tokensWidth, right: true },
+    { label: 'Linked PRs', width: linkedWidth },
   ] as const satisfies readonly ReportColumn[];
 }
 
@@ -308,6 +342,8 @@ function SessionRow({
   session,
   columns,
   children = [],
+  expanded = false,
+  onToggle,
   parentOutside = false,
   parentUnknown = false,
   parentListed = false,
@@ -316,6 +352,8 @@ function SessionRow({
   session: Session;
   columns: TreeColumns;
   children?: Session[];
+  expanded?: boolean;
+  onToggle?(): void;
   parentOutside?: boolean;
   /** The parent is listed under Unknown relationship in this group. */
   parentUnknown?: boolean;
@@ -325,7 +363,6 @@ function SessionRow({
 }) {
   const colors = usePalette();
   const { bootstrap } = useDashboard();
-  const [expanded, setExpanded] = useState(false);
   const timezone = bootstrap.timezone;
   const phone = !columns;
   const details = [
@@ -351,7 +388,7 @@ function SessionRow({
         <ReportDisclosure
           label={`${expanded ? 'Hide' : 'Show'} ${count(children.length, 'child agent')} of ${sessionName(session)}, ${session.providerSessionRef}`}
           open={expanded}
-          onPress={() => setExpanded(!expanded)}
+          onPress={() => onToggle?.()}
           compact={phone}
         />
       ) : (
@@ -379,11 +416,11 @@ function SessionRow({
           columns={columns}
           cells={[
             identity,
-            <ReportText>{providerNames[session.provider]}</ReportText>,
-            <ReportText size={12} mono>
+            <ReportText singleLine>{providerNames[session.provider]}</ReportText>,
+            <ReportText size={12} mono singleLine>
               {session.model ?? '—'}
             </ReportText>,
-            <ReportText>{formatInstant(session.startedAt, timezone)}</ReportText>,
+            <ReportText singleLine>{formatInstant(session.startedAt, timezone)}</ReportText>,
             tokens,
             linked,
           ]}
@@ -436,14 +473,25 @@ function GroupRoots({
   groupKey,
   parameters,
   columns,
+  onMetrics,
 }: {
   groupKey: string;
   parameters: UsageFilters;
   columns: TreeColumns;
+  onMetrics(groupKey: string, metrics: UsageColumnMetrics | null): void;
 }) {
   const colors = usePalette();
   const { hostId, request } = useDashboard();
   const [showUnknown, setShowUnknown] = useState(false);
+  const [expandedRoots, setExpandedRoots] = useState<Set<number>>(() => new Set());
+  const toggleRoot = useCallback((rootId: number) => {
+    setExpandedRoots((previous) => {
+      const next = new Set(previous);
+      if (next.has(rootId)) next.delete(rootId);
+      else next.add(rootId);
+      return next;
+    });
+  }, []);
   const query = { ...parameters, groupKey, limit: ROOTS_PAGE_SIZE };
   const sessions = useInfiniteQuery({
     queryKey: [...hostQueryKey(hostId), 'usageRoots', query],
@@ -456,7 +504,47 @@ function GroupRoots({
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     retry: false,
   });
-  if (!sessions.data) {
+  const pages = sessions.data?.pages;
+  useEffect(() => {
+    if (!pages) {
+      onMetrics(groupKey, null);
+      return;
+    }
+    const listed: Session[] = [];
+    for (const page of pages) {
+      for (const root of page.roots ?? []) {
+        listed.push(root);
+        if (expandedRoots.has(root.id)) {
+          for (const child of root.children ?? []) listed.push(child);
+        }
+      }
+    }
+    for (const orphan of pages[0]?.orphans ?? []) listed.push(orphan);
+    if (showUnknown) {
+      for (const item of pages[0]?.unknownRelationship ?? []) listed.push(item);
+    }
+    let hasMeasuredTokens = false;
+    let longestProvider = 70;
+    let longestModelChars = 0;
+    let longestLinkedWidth = 128;
+    for (const item of listed) {
+      if (item.tokens !== null) hasMeasuredTokens = true;
+      longestProvider = Math.max(longestProvider, PROVIDER_COLUMN_WIDTH[item.provider]);
+      if (item.model) longestModelChars = Math.max(longestModelChars, item.model.length);
+      if (item.linkStatus === 'linked' && item.linkedPrs.some((pr) => pr.class === 'owner')) {
+        longestLinkedWidth = Math.max(longestLinkedWidth, 160);
+      }
+    }
+    onMetrics(groupKey, {
+      hasRows: listed.length > 0,
+      hasMeasuredTokens,
+      longestProvider,
+      longestModelChars,
+      longestLinkedWidth,
+    });
+  }, [expandedRoots, groupKey, onMetrics, pages, showUnknown]);
+  useEffect(() => () => onMetrics(groupKey, null), [groupKey, onMetrics]);
+  if (!pages) {
     return (
       <View style={{ padding: 10 }}>
         <ReportLoading
@@ -467,7 +555,6 @@ function GroupRoots({
       </View>
     );
   }
-  const { pages } = sessions.data;
   const unknown = pages[0]?.unknownRelationship ?? [];
   const orphans = pages[0]?.orphans ?? [];
   const unknownIds = new Set(unknown.map((session) => session.id));
@@ -501,7 +588,14 @@ function GroupRoots({
       {pages
         .flatMap((page) => page.roots ?? [])
         .map((root) => (
-          <SessionRow key={root.id} session={root} children={root.children} columns={columns} />
+          <SessionRow
+            key={root.id}
+            session={root}
+            children={root.children}
+            expanded={expandedRoots.has(root.id)}
+            onToggle={() => toggleRoot(root.id)}
+            columns={columns}
+          />
         ))}
       {sessions.isFetchNextPageError && (
         <ReportLoading
@@ -573,6 +667,7 @@ function Group({
   columns,
   expanded,
   toggle,
+  onMetrics,
   first,
 }: {
   group: UsageGroup;
@@ -583,6 +678,7 @@ function Group({
   columns: TreeColumns;
   expanded: boolean;
   toggle(): void;
+  onMetrics(groupKey: string, metrics: UsageColumnMetrics | null): void;
   first: boolean;
 }) {
   const colors = usePalette();
@@ -654,7 +750,14 @@ function Group({
           </View>
         </View>
       )}
-      {expanded && <GroupRoots groupKey={groupKey} parameters={parameters} columns={columns} />}
+      {expanded && (
+        <GroupRoots
+          groupKey={groupKey}
+          parameters={parameters}
+          columns={columns}
+          onMetrics={onMetrics}
+        />
+      )}
     </>
   );
 }
@@ -684,10 +787,33 @@ function UsageNotice({ text, warning }: { text: string; warning?: boolean }) {
 export function NativeUsage({ compact = true }: { compact?: boolean }) {
   const { filters, navigate } = useDashboard();
   const { width: viewportWidth } = useDashboardLayout();
+  const { fontScale = 1 } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
-  const phone = viewportWidth ? viewportWidth < 640 : compact;
-  const columns = phone ? undefined : usageColumns(expandedGroups.size > 0);
+  const [groupMetrics, setGroupMetrics] = useState<Record<string, UsageColumnMetrics>>({});
+  const updateMetrics = useCallback((groupKey: string, metrics: UsageColumnMetrics | null) => {
+    setGroupMetrics((previous) => {
+      const existing = previous[groupKey];
+      if (metrics === null) {
+        if (!existing) return previous;
+        const next = { ...previous };
+        delete next[groupKey];
+        return next;
+      }
+      if (
+        existing &&
+        existing.hasRows === metrics.hasRows &&
+        existing.hasMeasuredTokens === metrics.hasMeasuredTokens &&
+        existing.longestProvider === metrics.longestProvider &&
+        existing.longestModelChars === metrics.longestModelChars &&
+        existing.longestLinkedWidth === metrics.longestLinkedWidth
+      ) {
+        return previous;
+      }
+      return { ...previous, [groupKey]: metrics };
+    });
+  }, []);
+  const tableWidth = Math.max(0, width - 34);
   const scope = usageScope(filters);
   const { start, end, repos, provider } = useReportFilters();
   const parameters: UsageFilters = { start, end, provider, ...(repos ? { repos } : {}) };
@@ -700,6 +826,31 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
     (!data.antigravity || data.antigravity.coverage === 'none');
   const groups = useDashboardQuery('usageGroups', parameters, { enabled: !noRecords });
   const tokenProviders = tokenProvidersIn(provider, data?.antigravity !== undefined);
+  const groupsHaveMeasuredTokens = (groups.data?.groups ?? []).some((group) =>
+    tokenProviders.some(
+      (id) =>
+        (!data || measured(data[id]?.coverage)) &&
+        (group.tokens?.[id] !== undefined || (data !== undefined && id !== 'antigravity')),
+    ),
+  );
+  const combinedMetrics = Object.values(groupMetrics).reduce<UsageColumnMetrics>(
+    (acc, item) => ({
+      hasRows: acc.hasRows || item.hasRows,
+      hasMeasuredTokens: acc.hasMeasuredTokens || item.hasMeasuredTokens,
+      longestProvider: Math.max(acc.longestProvider, item.longestProvider),
+      longestModelChars: Math.max(acc.longestModelChars, item.longestModelChars),
+      longestLinkedWidth: Math.max(acc.longestLinkedWidth, item.longestLinkedWidth),
+    }),
+    {
+      hasRows: false,
+      hasMeasuredTokens: groupsHaveMeasuredTokens,
+      longestProvider: 70,
+      longestModelChars: 0,
+      longestLinkedWidth: 128,
+    },
+  );
+  const phone = viewportWidth ? viewportWidth < 640 : compact;
+  const columns = phone ? undefined : usageColumns(combinedMetrics, fontScale);
   const ledgerProviders = tokenProviders;
   const splitLedgers = viewportWidth >= 1024 && width > 16 && ledgerProviders.length > 1;
   const history = ledgerProviders.flatMap((id) => {
@@ -727,6 +878,7 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
             return next;
           });
         }}
+        onMetrics={updateMetrics}
         first={index === 0}
       />
     ) : (
@@ -803,7 +955,7 @@ export function NativeUsage({ compact = true }: { compact?: boolean }) {
             )}
             {rows.length > 0 &&
               (columns ? (
-                <ReportTable label="Usage by repository" width={width - 34} columns={columns}>
+                <ReportTable label="Usage by repository" width={tableWidth} columns={columns}>
                   {rows}
                 </ReportTable>
               ) : (

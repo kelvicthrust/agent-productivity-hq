@@ -25,3 +25,34 @@ export function loadDashboardFont() {
   );
   initialized = true;
 }
+
+const FOCUS_STYLE_ID = 'agent-hq-focus-ring';
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Matches the dashboard's keyboard focus ring (`globals.css`: 2px solid `--color-focus`, 2px offset)
+ * scoped to the plugin's own root so Paseo's host chrome is unaffected.
+ */
+export function syncFocusRing(focusColor: string) {
+  if (!HEX_COLOR.test(focusColor)) return;
+  const doc = (
+    globalThis as typeof globalThis & {
+      document?: {
+        head?: { appendChild(node: unknown): void };
+        getElementById?(id: string): { textContent: string | null } | null;
+        createElement?(tag: string): { id: string; textContent: string | null };
+      };
+    }
+  ).document;
+  if (!doc?.head || !doc.getElementById || !doc.createElement) return;
+  const css =
+    `[data-testid="agent-hq-app"] :focus,[data-testid="agent-hq-surface"] :focus{outline:none;}` +
+    `[data-testid="agent-hq-app"] :focus-visible,[data-testid="agent-hq-surface"] :focus-visible{outline:2px solid ${focusColor};outline-offset:2px;border-radius:6px !important;}`;
+  let style = doc.getElementById(FOCUS_STYLE_ID);
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = FOCUS_STYLE_ID;
+    doc.head.appendChild(style);
+  }
+  if (style.textContent !== css) style.textContent = css;
+}
