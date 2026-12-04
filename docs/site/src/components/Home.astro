@@ -1,0 +1,117 @@
+---
+import CheckIn from './CheckIn.astro';
+import CopyButton from './CopyButton.astro';
+import HqDrawing from './HqDrawing.astro';
+import InstallTabs from './InstallTabs.astro';
+import PaseoWindow from './PaseoWindow.astro';
+import WorkReview from './WorkReview.astro';
+import { installCommand, links } from '../data/links';
+import { pages } from '../data/paths';
+---
+
+<div class="showcase not-content home-showcase">
+  <section class="book hero-book site-width" aria-labelledby="_top">
+    <div class="book-page hero-pitch">
+      <p class="date-tag hero-date">Thursday · 3 December</p>
+      <div class="hero-title" aria-hidden="true">Know which agent <mark>needs you</mark>, and what shipped.</div>
+      <p class="hero-description">A private dashboard for Codex, Claude Code, and Antigravity. See who’s busy, what merged, and where your recorded tokens went.</p>
+      <div class="copy-chip hero-command">
+        <code id="hero-install-command">{installCommand}</code>
+        <CopyButton target="hero-install-command" label="Copy the install command" />
+      </div>
+      <div class="hero-actions">
+        <a href={links.paseoPlugin} class="site-button primary">Get it for Paseo</a>
+        <p>Apple Silicon Mac · runs locally · open source</p>
+      </div>
+    </div>
+
+    <figure class="book-page hero-picture">
+      <figcaption class="drawing-caption">Sample sessions</figcaption>
+      <HqDrawing illustratedMotion />
+      <ul class="drawing-legend" role="list" aria-label="Session statuses">
+        {['Needs you', 'Editing', 'Reading', 'Running a command', 'Thinking', 'Idle for 12 min'].map((status) => <li>{status}</li>)}
+      </ul>
+    </figure>
+  </section>
+
+  <CheckIn />
+
+  <section class="showcase-section site-width paseo-section" aria-labelledby="inside-paseo">
+    <div class="section-copy">
+      <h2 id="inside-paseo">Runs inside Paseo</h2>
+      <ul class="feature-list">
+        <li>Open <strong>Agent HQ</strong> from the Paseo sidebar.</li>
+        <li>See which workspaces <strong>Need your answer</strong>.</li>
+        <li>Choose <strong>Open full dashboard</strong> to open it in your browser over Tailscale.</li>
+      </ul>
+      <a class="text-link" href={pages.paseo}>See Agent HQ for Paseo <span aria-hidden="true">→</span></a>
+    </div>
+    <PaseoWindow />
+  </section>
+
+  <section class="showcase-section site-width review-section" aria-labelledby="work-review">
+    <div class="section-copy">
+      <h2 id="work-review">Work Review</h2>
+      <p>Turn a week of sessions and merged pull requests into a team update. Open the evidence on each bullet to see where it came from.</p>
+      <p class="disclosure-note">Generating an update is opt-in. Connect a ChatGPT sign-in in <strong>Sources &amp; repos</strong> to send selected session excerpts and PR metadata to OpenAI. If the Mac’s Codex writes the review, OpenAI also receives your global Codex instructions and the path of an empty working folder.</p>
+    </div>
+    <WorkReview />
+  </section>
+
+  <section class="showcase-section site-width privacy-section" aria-labelledby="privacy">
+    <h2 id="privacy">What stays on your Mac</h2>
+    <div class="privacy-columns">
+      <div>
+        <h3>Always local</h3>
+        <ul class="feature-list">
+          <li>HQ stores recorded usage metrics and session metadata on the Mac that runs it.</li>
+          <li>HQ reads conversation text in memory and keeps it out of stored records.</li>
+          <li>The dashboard serves on loopback only. In Paseo, clients allowed to manage that Mac’s Paseo daemon can also read and manage its HQ data.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Only if you turn it on</h3>
+        <ul class="feature-list">
+          <li><strong>GitHub</strong> reads merged PRs for the repositories you track.</li>
+          <li><strong>ChatGPT and Claude plan checks</strong> read limits using existing sign-ins.</li>
+          <li><strong>Antigravity weekly plan limits</strong> come from Paseo when an Antigravity quota source is enabled there.</li>
+          <li><strong>Claude Code hooks</strong> have an owner switch that shows exactly what changes and lets you undo it.</li>
+          <li><strong>Work Review</strong> sends selected session excerpts and PR metadata to OpenAI when you generate an update, or at most every six hours while <strong>Keep this week up to date</strong> is on. Reviews stay on your Mac.</li>
+        </ul>
+      </div>
+    </div>
+    <a class="text-link" href={links.dataSources}>Read about data and sources <span aria-hidden="true">→</span></a>
+  </section>
+
+  <section class="showcase-section site-width install-section" aria-labelledby="install">
+    <div class="install-options">
+      <h2 id="install">Install</h2>
+      <InstallTabs />
+    </div>
+    <div class="first-launch">
+      <h3>First launch</h3>
+      <ol>
+        <li>Review the activity sources HQ found.</li>
+        <li>Optionally connect GitHub and pick your repositories.</li>
+        <li>Choose <strong>Finish setup</strong>.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="showcase-section site-width questions-section" aria-labelledby="common-questions">
+    <h2 id="common-questions">Common questions</h2>
+    <div class="questions">
+      <details><summary>Does HQ store my prompts?</summary><p>HQ reads transcript text in memory and stores metrics and identifying metadata. Conversation text stays out of stored records.</p></details>
+      <details><summary>Does it combine tokens across providers?</summary><p>Totals for Codex, Claude Code, and Antigravity stay separate. You can see recorded tokens by provider, model and session.</p></details>
+      <details>
+        <summary>Does HQ support Antigravity?</summary>
+        <p>Yes. HQ counts input and output tokens from the Antigravity CLI conversations saved on your Mac, with cache reads shown separately. Thinking and cache-write counts aren't recorded, and app or IDE sessions aren't counted.</p>
+        <p>Antigravity sessions appear under Unknown repo and aren't linked to PRs or used in Work Review. In Paseo, live Antigravity agents show up as rabbits with their model, and weekly limits appear when a Paseo Antigravity quota source is on. <a href={links.antigravitySupport}>Read the Antigravity support details</a></p>
+      </details>
+      <details><summary>Do I need Paseo?</summary><p>Terminal works on its own. Paseo adds the sidebar view, live agent relationships and workspace badges.</p></details>
+      <details><summary>Which Macs does HQ run on?</summary><p>Run it on the Apple Silicon Mac that holds your agent activity.</p></details>
+      <details><summary>What is a linked PR?</summary><p>A Codex or Claude Code session that names a pull request or commit supplies evidence. Activity in the same repo within 48 hours before a merge may appear as a suggestion you can confirm or undo. Each PR counts once, and tokens stay with their sessions.</p></details>
+      <details><summary>How do I update or remove it in Paseo?</summary><p>Use the <a href={links.paseoPlugin}>Agent HQ listing in Paseo</a>. Disabling or removing the plugin stops HQ; your history and sign-ins stay on the Mac. The setup guide covers <a href={`${links.setup}#upgrade-a-launcher-or-recover`}>installing a specific version and rolling back</a>.</p></details>
+    </div>
+  </section>
+</div>

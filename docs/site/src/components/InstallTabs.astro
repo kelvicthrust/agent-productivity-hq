@@ -1,0 +1,86 @@
+---
+import CopyButton from './CopyButton.astro';
+import { agentPrompt, installCommand, links } from '../data/links';
+
+const methods = [
+  { id: 'terminal', label: 'Terminal' },
+  { id: 'paseo', label: 'Paseo' },
+  { id: 'agent', label: 'Ask an agent' },
+];
+---
+
+<hq-install>
+  <div class="install-tablist" hidden>
+    {methods.map(({ id, label }) => <button type="button" id={`install-tab-${id}`} data-panel={`install-${id}`}>{label}</button>)}
+  </div>
+  <section class="install-panel" id="install-terminal">
+    <h3 class="install-method">Terminal</h3>
+    <p>On the Apple Silicon Mac that runs your agents, use Node.js 22.16+ (22.x) or stable Node.js 24+.</p>
+    <div class="copy-chip">
+      <code id="install-command">{installCommand}</code>
+      <CopyButton target="install-command" label="Copy the Terminal install command" />
+    </div>
+  </section>
+  <section class="install-panel" id="install-paseo">
+    <h3 class="install-method">Paseo</h3>
+    <p>In Paseo 0.16.1 or later, install <a href={links.paseoPlugin}>Agent HQ from the plugin directory</a>. Select the Mac that runs your agents, then click <strong>Agent HQ</strong> in the sidebar. Paseo offers a private Node runtime download if needed.</p>
+  </section>
+  <section class="install-panel" id="install-agent">
+    <h3 class="install-method">Ask an agent</h3>
+    <p>Send this prompt to an agent on the Mac that holds your agent activity.</p>
+    <div class="copy-chip prompt-chip">
+      <p id="agent-prompt">{agentPrompt}</p>
+      <CopyButton target="agent-prompt" label="Copy the agent prompt" />
+    </div>
+  </section>
+</hq-install>
+
+<script>
+  class HqInstall extends HTMLElement {
+    connectedCallback() {
+      const list = this.querySelector<HTMLElement>('.install-tablist');
+      const tabs = [...this.querySelectorAll<HTMLButtonElement>('button[data-panel]')];
+      const panels = tabs.map((tab) => document.getElementById(tab.dataset.panel ?? ''));
+      if (!list || tabs.length === 0 || panels.some((panel) => !panel)) return;
+
+      const select = (selected: number, focus = false) => {
+        tabs.forEach((tab, index) => {
+          const active = index === selected;
+          tab.setAttribute('aria-selected', String(active));
+          tab.tabIndex = active ? 0 : -1;
+          panels[index]!.hidden = !active;
+        });
+        if (focus) tabs[selected].focus();
+      };
+
+      list.setAttribute('role', 'tablist');
+      list.setAttribute('aria-label', 'Install method');
+      tabs.forEach((tab, index) => {
+        const panel = panels[index]!;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', panel.id);
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+        panel.tabIndex = 0;
+        tab.addEventListener('click', () => select(index));
+        tab.addEventListener('keydown', (event) => {
+          const destinations: Record<string, number> = {
+            ArrowLeft: (index + tabs.length - 1) % tabs.length,
+            ArrowRight: (index + 1) % tabs.length,
+            Home: 0,
+            End: tabs.length - 1,
+          };
+          if (!(event.key in destinations)) return;
+          event.preventDefault();
+          select(destinations[event.key], true);
+        });
+      });
+
+      select(0);
+      this.querySelectorAll<HTMLElement>('.install-method').forEach((heading) => { heading.hidden = true; });
+      list.hidden = false;
+    }
+  }
+
+  customElements.define('hq-install', HqInstall);
+</script>

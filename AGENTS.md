@@ -21,6 +21,10 @@ and assessment limits. This file is a task map; detailed decisions stay in their
   [candidate evidence map](docs/archive/implementation/candidate-handoff.md). Preserve sanitized milestone history. Private original reports and workflow receipts are excluded from public snapshots.
   Historical reports and document status labels are bound to their original revisions; they do not
   replace a current candidate assessment.
+- Public showcase site (GitHub Pages): [docs/site/README.md](docs/site/README.md), with its
+  [scope](docs/site/PRODUCT.md) and [home page direction](docs/site/home-page.md). A change that alters
+  what a reader sees or does updates the affected site page in the same PR; run
+  `python3 scripts/docs_impact.py` before opening one. What's new on the site is generated from `docs/releases/`.
 - For releases, draft [What's new](docs/delivery/publishing.md#draft-whats-new) from the changes since
   the last published tag. Commit `docs/releases/vX.Y.Z.md` in the same PR as the version bump.
 
@@ -75,6 +79,9 @@ For Work Review sign-in or generation changes, exercise the existing Sources con
 through to a saved, cited review that survives a reload. When automatic refresh changes,
 verify the resulting report as well as the saved preference. Identify simulated providers
 in verification reports.
+
+Site changes need `pnpm test` and `pnpm run build` from `docs/site` and
+`python3 scripts/docs_impact.py --check-map` from the root.
 
 For documentation changes, check links, script names, environment-variable descriptions and the
 install/build/start order against the repository. The README and local setup guide checks are in

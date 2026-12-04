@@ -1,0 +1,20 @@
+---
+import HqDrawing from './HqDrawing.astro';
+import { assets } from '../data/paths';
+---
+
+<figure class="paseo-mock">
+  <div class="window-chrome">
+    <div class="window-buttons" aria-hidden="true"><span></span><span></span><span></span></div>
+    <span>Paseo</span>
+  </div>
+  <div class="paseo-mock-body">
+    <div class="mock-sidebar">
+      <div class="mock-selected"><img src={assets.logo} width="20" height="20" alt="" loading="lazy" /> <strong>Agent HQ</strong></div>
+      <div class="mock-workspace"><span>agent-toolkit</span><strong>Needs your answer</strong></div>
+      <div class="mock-workspace"><span>agent-productivity</span></div>
+    </div>
+    <div class="mock-main"><HqDrawing /></div>
+  </div>
+  <figcaption>Sample sessions</figcaption>
+</figure>

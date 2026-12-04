@@ -1,0 +1,27 @@
+---
+import { version } from '../../../../package.json';
+import { links } from '../data/links';
+import { assets, pages } from '../data/paths';
+
+const { id } = Astro.locals.starlightRoute.entry;
+---
+
+{id === '404' && <div class="error-action"><a class="site-button primary" href={pages.home}>Back to the home page</a></div>}
+<footer class="site-footer site-width">
+  <div class="footer-brand">
+    <a class="site-brand" href={pages.home}>
+      <img src={assets.logo} alt="" width="28" height="28" />
+      <span>Agent Productivity HQ</span>
+    </a>
+    <a class="version" href={pages.whatsNew}>v{version}</a>
+  </div>
+  <nav aria-label="Footer">
+    <a href={pages.whatsNew}>What’s new</a>
+    <a href={pages.paseo}>Paseo</a>
+    <a href={links.repo}>GitHub</a>
+    <a href={links.npm}>npm</a>
+    <a href={links.readme}>README</a>
+    <a href={links.setup}>Setup guide</a>
+    <a href={links.license}>MIT licence</a>
+  </nav>
+</footer>

@@ -1,0 +1,16 @@
+{
+  "title": "Agent Productivity HQ",
+  "base": "/agent-productivity-hq",
+  "repositoryVisibility": "public",
+  "indexing": "listed",
+  "siteUrl": "https://kelvicthrust.github.io",
+  "privateText": [],
+  "pages": ["index.html", "404.html", "paseo/index.html", "whats-new/index.html"],
+  "publicFiles": [
+    "favicon.svg",
+    "favicon.png",
+    "og.png",
+    "images/paseo-hq.png",
+    "images/paseo-hq-mobile.png"
+  ]
+}

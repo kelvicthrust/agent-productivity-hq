@@ -1,0 +1,10 @@
+# The showcase site is its own pnpm project, separate from the dashboard's dependencies.
+
+# Install scripts stay blocked unless listed here with a reason.
+allowBuilds:
+  # Allowed: esbuild and sharp install their platform binaries for the Astro build.
+  esbuild: true
+  sharp: true
+
+# Same supply-chain age gate as the dashboard.
+minimumReleaseAgeStrict: true

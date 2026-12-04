@@ -2,7 +2,7 @@
 
 ## Release with GitHub Actions
 
-The [Release workflow](../../.github/workflows/release.yml) builds both packages on a GitHub-hosted Apple Silicon runner. It runs `pnpm verify` and both package smoke tests. The build also downloads the pinned Apple Silicon Paseo app, verifies its SHA-256, and compiles the client and server from the exact Paseo tarball before uploading the release assets. A compiler failure stops publication. Use **Actions → Release → Run workflow** to exercise these checks and download the assets without publishing.
+The [Release workflow](../../.github/workflows/release.yml) builds both packages on a GitHub-hosted Apple Silicon runner. It runs `pnpm verify` and both package smoke tests. The build also downloads the pinned Apple Silicon Paseo app, verifies its SHA-256, and compiles the client and server from the exact Paseo tarball before uploading the release assets. A compiler failure stops publication. Use **Actions → Release → Run workflow** to exercise these checks and download the assets without publishing a package. When the `DOCS_SITE` variable is `true`, the same run also republishes the showcase site from the latest published release; see [Publish the site](#publish-the-site).
 
 On Apple Silicon, run `bash scripts/test-paseo-compiler.sh <paseo-tarball>` to run the same compiler check locally. When changing the Paseo pin, update the version and official ZIP checksum in the script and verify its bundled compiler entry point.
 
@@ -27,6 +27,17 @@ If a higher-labeled change merges ahead of a stale release PR, **Release** block
 3. Follow the workflow run. It publishes both packages under `next`, verifies the downloaded bytes from npm, promotes both to `latest`, and tags the tested commit. GitHub uses the reviewed Markdown as the release body and attaches it alongside both tarballs and `SHA256SUMS`. A new npm package version can take several minutes to become downloadable after acceptance.
 
 If publishing fails after one package reaches npm, rerun failed jobs to reuse the original artifacts. The workflow reuses a published version only when its integrity matches the original archive. If the artifacts expire or the bytes differ, use a new version. For a GitHub release that already exists, verify its tag and assets before completing it manually.
+
+### Publish the site
+
+After the GitHub release succeeds, the same run builds the [showcase site](../site/README.md) from the
+release tag, checks it and deploys it to GitHub Pages. This happens only when the repository variable
+`DOCS_SITE` is exactly `true`. To turn it on once, set **Settings → Pages → Source** to **GitHub Actions**,
+then set `DOCS_SITE` to `true`. While it is on, **Run workflow** on `main` also republishes the site from the
+latest published GitHub release without publishing packages. A release made before the site existed publishes
+nothing, so the site first appears with the first release that includes `docs/site`. The deploy job compares every live file with the checked
+build, and publishes only while its release is the latest published release, so a delayed run cannot replace a
+newer site.
 
 ### Draft What's new
 

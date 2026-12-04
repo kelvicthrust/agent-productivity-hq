@@ -33,3 +33,6 @@ docs/implementation/evidence/m*/*.png
 /diagnose.txt
 /claude-ccusage.json
 /codex-ccusage.json
+
+# Impeccable design working files (comps, captures, briefs)
+.impeccable/
