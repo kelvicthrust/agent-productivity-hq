@@ -111,11 +111,12 @@ Accepted context is carried forward and not re-asked. Proposals need the owner's
 
 ## Problem and scope
 
-**Problem.** Answering "what merged, where did agent usage go, and which sessions link to it" currently means reconciling Codex and Claude Code logs, Paseo's multi-agent context and GitHub merge history by hand (PRODUCT.md › Audience, problem, and evidence; a hypothesis, not an observed workflow). The dashboard joins these sources locally while keeping their scopes, units and unknowns honest.
+**Problem.** Answering "what merged, where did agent usage go, and which sessions link to it" means reconciling local usage logs, Paseo's multi-agent context and GitHub merge history by hand (PRODUCT.md › Audience, problem, and evidence; a hypothesis, not an observed workflow). The dashboard joins these sources locally while keeping their scopes, units and unknowns honest.
 
 **In scope** (PRODUCT.md › MVP scope, P-01–P-44):
 - Automatic discovery on the installation host.
 - Codex and Claude Code usage import with dedupe.
+- Retained Antigravity CLI usage in a [separate reporting projection](docs/tech/data-and-sources.md#antigravity-integration-boundary).
 - Paseo enrichment.
 - Tracked-repo merged PRs.
 - PR-to-session evidence, suggestions and owner decisions.
@@ -189,7 +190,7 @@ Versions are the current lines found in research (2026-11-06). Exact versions ar
 | `src/shared/contracts` | One definition of every API shape | zod schemas and inferred types for filters, payloads and errors | zod | import server or client code |
 | `src/shared/domain` | Pure product rules, testable without I/O | Period and bucket math in the report timezone, coverage classification, provider totals, link classification, scope labels | contracts | touch DB, network or files |
 | `src/server/db` | The only SQLite access | Open DB (WAL, busy timeout), migrations, typed query functions, transactions | `node:sqlite`, domain | leak SQL outside this module |
-| `src/server/collectors` | Read external sources into normalized records | `runner` (orchestration, per-source locks, refresh_run), `codex`, `claude`, `paseo` (the 15-minute batch collector, and the on-demand live feed behind HQ), `live` (HQ's on-demand Claude Code and Codex transcript feeds: in-memory tails of the files being written, a whitelist projection and a pure state machine), `github`, `chatgpt`, `evidence` (in-memory ref extraction), `repoResolve` | db, domain, Node fs/zlib/child_process, Paseo SDK, fetch | write files outside the app data dir, write provider config, persist text bodies |
+| `src/server/collectors` | Read external sources into normalized records | `runner` (orchestration, per-source locks, refresh_run), `codex`, `claude`, `antigravity` (retained CLI counters), `paseo` (the 15-minute batch collector, and the on-demand live feed behind HQ), `live` (HQ's on-demand Claude Code and Codex transcript feeds: in-memory tails of the files being written, a whitelist projection and a pure state machine), `github`, `chatgpt`, `evidence` (in-memory ref extraction), `repoResolve` | db, domain, Node fs/zlib/child_process, Paseo SDK, fetch | write files outside the app data dir, write provider config, persist text bodies |
 | `src/server/integrations/claudeHooks` | The owner's opt-in switch for Claude Code hooks (HQ) | Previews and installs or removes HQ's five hook entries in the user-level `settings.json` of each existing Claude Code folder (a guarded merge written by local edits to the file's own text, never printed from a parsed copy and with no whole-file fallback, all or nothing across files: everything staged first, a proven backup that is a file of its own (never the settings file, a link or hard link to it or to an HQ file, or inside HQ's folder), every staged file sealed (same file, one name, owner-only, exactly the computed bytes) and given the whole permission word, THEN a compare-and-swap of the destination's bytes, inode, mode, owner and folder as the last step before each rename (nothing but the comparison between the observation and the rename), hard links each a target and a file with a name HQ was not given refused, a result that HQ's own reader would read back (size in bytes, depth), roll-back with verification from a sealed copy or the original bytes in memory, every undo conditional on the artifact still being what the change wrote, symlink written through, one change at a time, in a fixed order that a crash after any step leaves honest; every file-system step through one module, `fsguard.ts`; a write needs the fingerprint of the plan for the action the owner confirmed: turn on, repair or turn off each have their own, an exact plan covering the observed condition of HQ's own files, derived again before the first write); builds and recognises the command in one module and refuses a path it cannot quote (`unsupported_path`); decides "deliverable" in one place (`deliver.ts`) by the hook script's own trust and reading rules, imported from the script; copies the hook script into the data folder and writes and removes the owner-only registry (pid, port, token) only through one guard (real folder directly inside the data folder, regular files, HQ's own by content); ships `assets/claude-hook.mjs` | shared contracts, Node fs, `claudeCapture` file helpers, `collectors/discovery` (config folders) | change any provider setting but HQ's own entries; print a settings file from a parsed object; delete a file it did not write; read a hook's message, tool input or prompt; write a project's settings |
 | `src/server/integrations/claudeCapture` | Prepares and verifies the manual Claude Code settings edit | Read-only preview and verification of the user-level `statusLine` key; ships the hook script; reads its snapshot and computes capture health | shared contracts, Node fs | edit provider settings; read Claude credentials; prepare without a matching digest; remove a referenced hook |
 | `src/server/services` | Answer product questions | `metrics` (series, KPIs, coverage), `delivery` (PR lists, year grid), `links` (effective classes, decisions), `usage` (ledgers, tree), `repos`, `accounts`, `setup`, `retention`, `hq` (the live roster behind `GET /api/hq`: in-memory, nothing persisted, polled; `gate` starts the feeds on demand and stops them when idle, `roster` is pure and merges Paseo's agents with the transcript sessions, `service` builds the response field by field from the contract) | db, domain, collectors (to trigger runs) | parse source formats |
@@ -217,7 +218,7 @@ kelvin-usage-pilot/
 │  ├─ server/http/{app,guards,errors,static}.ts + routes/*.ts
 │  ├─ server/db/{open,migrate}.ts + migrations/001_init.sql + queries/*.ts
 │  ├─ server/collectors/runner.ts
-│  ├─ server/collectors/{codex,claude,paseo,github,chatgpt,claudeAccount,evidence,repoResolve}/…
+│  ├─ server/collectors/{codex,claude,antigravity,paseo,github,chatgpt,claudeAccount,evidence,repoResolve}/…
 │  ├─ server/integrations/claudeCapture/{plan,apply,revert,snapshot,health}.ts + assets/claude-statusline.mjs   # owner-exception module (P3 = a)
 │  ├─ server/services/{metrics,delivery,links,usage,repos,accounts,setup,retention}.ts
 │  └─ client/{main.tsx,app/,features/{overview,trends,delivery,usage,sources,setup,records-drawer}/,components/,lib/,theme/}
@@ -261,7 +262,7 @@ Format: user action → screen/component → state owner → domain logic → in
 event: POST /api/refresh | scheduler tick | setup complete
 guard: no run in state 'running'  (else 409 refresh_running → client attaches to the running id)
 run.state: running
-  stage 1 (parallel): codex, claude        → each: queued → running → succeeded | partial | failed
+  stage 1 (parallel): codex, claude, antigravity → each: queued → running → succeeded | partial | failed
   stage 2: paseo enrichment                → succeeded | failed | skipped(notrunning)
   stage 3: github sync (per active repo)   → succeeded | partial(rate_limited/inaccessible) | failed | skipped(not connected)
   stage 4: chatgpt_account reads           → succeeded | partial | failed | skipped(not connected/unavailable)
@@ -302,7 +303,7 @@ A refresh recomputes `pr_session_link` but never touches `owner_link_decision` (
 
 - **HTTP API:** complete OpenAPI 3.1 contract, error codes, idempotency and security headers in [docs/tech/local-api.md](docs/tech/local-api.md).
 - **Persistence:** SQLite DDL, field semantics, missingness and retention in [data-and-sources.md › Persistence](docs/tech/data-and-sources.md#persistence-sqlite).
-- **Source formats and normalization:** [data-and-sources.md › Codex](docs/tech/data-and-sources.md#codex-local-rollouts), [Claude](docs/tech/data-and-sources.md#claude-code-transcripts), [Paseo](docs/tech/data-and-sources.md#paseo-enrichment), [GitHub](docs/tech/data-and-sources.md#github-delivery), [ChatGPT](docs/tech/data-and-sources.md#chatgpt-account-report).
+- **Source formats and normalization:** [data-and-sources.md › Codex](docs/tech/data-and-sources.md#codex-local-rollouts), [Claude](docs/tech/data-and-sources.md#claude-code-transcripts), [Antigravity](docs/tech/data-and-sources.md#antigravity-integration-boundary), [Paseo](docs/tech/data-and-sources.md#paseo-enrichment), [GitHub](docs/tech/data-and-sources.md#github-delivery), [ChatGPT](docs/tech/data-and-sources.md#chatgpt-account-report).
 - **Component contracts:** [design-to-code.md › Component map](docs/tech/design-to-code.md#component-map).
 
 Core internal TypeScript contracts (declared types, proposed, not compiled):
@@ -317,7 +318,7 @@ export const providerTotal = {
   claude: (t: ClaudeTokens) => t.inputUncached + t.cacheWrite + t.cacheRead + t.output,
 };
 
-// src/server/collectors/types.ts — every local adapter implements this
+// Original Codex and Claude Code local import proposal
 export interface SourceAdapter {
   id: 'codex' | 'claude';
   discover(env: NodeJS.ProcessEnv, home: string): Promise<DiscoveryResult>;        // no import; never prompts

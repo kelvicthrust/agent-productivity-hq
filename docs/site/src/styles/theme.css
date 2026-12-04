@@ -13,7 +13,7 @@
   --action: #5a3fd6;
   --action-hover: #4a2fc2;
   --on-action: #fff;
-  --selected: #efebff;
+  --selection-surface: #efebff;
   --sunshine: #f5b83d;
   --warning: #8a5a00;
   --warning-paper: #fff4d6;
@@ -49,7 +49,7 @@
   --action: #baaaff;
   --action-hover: #d0c4ff;
   --on-action: #201634;
-  --selected: #382d51;
+  --selection-surface: #382d51;
   --warning: #f0c572;
   --warning-paper: #3c2e1b;
   --warning-line: #6c5330;
@@ -72,6 +72,7 @@
 }
 
 :root {
+  --selected: var(--selection-surface);
   --body: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --display: 'Nunito', ui-rounded, 'SF Pro Rounded', var(--body);
   --hand: 'Patrick Hand', 'Bradley Hand', 'Segoe Print', cursive;

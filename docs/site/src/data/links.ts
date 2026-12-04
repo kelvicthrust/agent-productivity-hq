@@ -7,6 +7,7 @@ export const links = {
   paseoSetup: `${REPO}/blob/main/docs/delivery/setup.md#open-agent-hq-from-paseo-desktop`,
   agentSetup: `${REPO}/blob/main/docs/delivery/agent-setup.md`,
   dataSources: `${REPO}/blob/main/docs/tech/data-and-sources.md`,
+  antigravitySupport: `${REPO}/blob/main/docs/product/antigravity-support.md`,
   releases: `${REPO}/releases`,
   license: `${REPO}/blob/main/LICENSE`,
   npm: 'https://www.npmjs.com/package/@kelvicthrust/agent-productivity-hq',

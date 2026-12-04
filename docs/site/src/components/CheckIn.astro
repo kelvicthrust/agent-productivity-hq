@@ -4,12 +4,12 @@ import './check-in.css';
 
 const sessions = [
   {
-    title: 'Sync shared instructions', provider: 'Codex', kind: 'codex', repo: 'demo/agent-toolkit',
+    title: 'Sync shared instructions', provider: 'Codex', kind: 'codex', detail: 'demo/agent-toolkit',
     status: 'Needs you: permission', waiting: true,
     helpers: [{ title: 'Compare the two copies', kind: 'codex', status: 'Reading' }],
   },
   {
-    title: 'Build the HQ page', provider: 'Claude Code', kind: 'claude', repo: 'demo/agent-productivity',
+    title: 'Build the HQ page', provider: 'Claude Code', kind: 'claude', detail: 'demo/agent-productivity',
     status: 'Editing',
     helpers: [
       { title: 'Review the API contract', kind: 'codex', status: 'Reading' },
@@ -17,12 +17,17 @@ const sessions = [
       { title: 'Plan the roster states', kind: 'claude', status: 'Thinking' },
     ],
   },
+  {
+    title: 'Check CLI output', provider: 'Antigravity', kind: 'antigravity', detail: 'Gemini 4 Neon',
+    status: 'Reading', helpers: [],
+  },
   { title: 'Release notes', kind: 'codex', status: 'Idle for 12 min', idle: true, helpers: [] },
 ] as const;
 
 const tokenTotals = [
   { name: 'Codex', kind: 'codex', total: '10.4M', split: '62%', models: 'GPT-5.4 62%, GPT-5.3-Codex 38%' },
   { name: 'Claude Code', kind: 'claude', total: '23M', split: '55%', models: 'Claude Opus 4.6 55%, Claude Sonnet 4.6 45%' },
+  { name: 'Antigravity', kind: 'antigravity', total: '1.8M', models: 'Gemini 4 Neon', cacheReads: '460K' },
 ] as const;
 ---
 
@@ -36,7 +41,7 @@ const tokenTotals = [
     <div class="check-in-question roster-question">
       <h3>Who’s waiting<br class="wide-break" /> on me?</h3>
       <figure class="taped-panel roster-panel" data-settle>
-        <p class="panel-label">HQ today · 5 working · 1 needs you</p>
+        <p class="panel-label">HQ today · 6 working · 1 needs you</p>
         <ul class="sample-roster" role="list">
           {sessions.map((session) => (
             <li class:list={['roster-card', { 'roster-waiting': 'waiting' in session, 'roster-idle': 'idle' in session }]}>
@@ -44,7 +49,7 @@ const tokenTotals = [
                 <Buddy kind={session.kind} sleep={'idle' in session} size={26} />
                 <div class="roster-name">
                   <strong>{session.title}</strong>
-                  {'repo' in session && <span>{session.provider} · {session.repo}</span>}
+                  {'detail' in session && <span>{session.provider} · {session.detail}</span>}
                 </div>
                 <span class:list={['roster-status', { 'needs-badge': 'waiting' in session }]}>{session.status}</span>
               </div>
@@ -92,16 +97,24 @@ const tokenTotals = [
     <div class="check-in-question tokens-question">
       <h3>Where<br class="wide-break" /> did the<br class="wide-break" /> tokens go?</h3>
       <figure class="taped-panel tokens-panel" data-settle>
-        {tokenTotals.map(({ name, kind, total, split, models }) => (
-          <div class={`token-card ${kind}`}>
-            <p><Buddy kind={kind} size={26} /><strong>{name}</strong></p>
-            <span class="token-total">{total}</span>
-            <div class="model-bar" style={`--model-share: ${split}`} role="img" aria-label={models} title={models}><span></span></div>
+        {tokenTotals.map((card) => (
+          <div class={`token-card ${card.kind}`}>
+            <p><Buddy kind={card.kind} size={26} /><strong>{card.name}</strong></p>
+            <span class="token-total">{card.total}</span>
+            {'cacheReads' in card ? (
+              <>
+                <p class="token-detail">{card.models} · input + output</p>
+                <div class="model-bar antigravity-bar" aria-hidden="true"></div>
+                <p class="token-detail">{card.cacheReads} cache reads, shown separately</p>
+              </>
+            ) : (
+              <div class="model-bar" style={`--model-share: ${card.split}`} role="img" aria-label={card.models} title={card.models}><span></span></div>
+            )}
           </div>
         ))}
         <p class="provider-note">By model. Provider totals aren’t combined.</p>
         <div class="plan-card">
-          <strong>41% of weekly limit</strong>
+          <strong>Codex · 41% of weekly limit</strong>
           <p>Resets Nov 6</p>
           <div class="limit-bar" aria-hidden="true"><span></span></div>
         </div>

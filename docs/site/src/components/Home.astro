@@ -14,7 +14,7 @@ import { pages } from '../data/paths';
     <div class="book-page hero-pitch">
       <p class="date-tag hero-date">Thursday · 3 December</p>
       <div class="hero-title" aria-hidden="true">Know which agent <mark>needs you</mark>, and what shipped.</div>
-      <p class="hero-description">A private dashboard for your Codex and Claude Code work. See who is busy, answer the conversations waiting on you, review merged pull requests and track token use over time.</p>
+      <p class="hero-description">A private dashboard for Codex, Claude Code, and Antigravity. See who’s busy, what merged, and where your recorded tokens went.</p>
       <div class="copy-chip hero-command">
         <code id="hero-install-command">{installCommand}</code>
         <CopyButton target="hero-install-command" label="Copy the install command" />
@@ -74,6 +74,7 @@ import { pages } from '../data/paths';
         <ul class="feature-list">
           <li><strong>GitHub</strong> reads merged PRs for the repositories you track.</li>
           <li><strong>ChatGPT and Claude plan checks</strong> read limits using existing sign-ins.</li>
+          <li><strong>Antigravity weekly plan limits</strong> come from Paseo when an Antigravity quota source is enabled there.</li>
           <li><strong>Claude Code hooks</strong> have an owner switch that shows exactly what changes and lets you undo it.</li>
           <li><strong>Work Review</strong> sends selected session excerpts and PR metadata to OpenAI when you generate an update, or at most every six hours while <strong>Keep this week up to date</strong> is on. Reviews stay on your Mac.</li>
         </ul>
@@ -101,10 +102,15 @@ import { pages } from '../data/paths';
     <h2 id="common-questions">Common questions</h2>
     <div class="questions">
       <details><summary>Does HQ store my prompts?</summary><p>HQ reads transcript text in memory and stores metrics and identifying metadata. Conversation text stays out of stored records.</p></details>
-      <details><summary>Does it combine Codex and Claude Code tokens?</summary><p>Provider totals stay separate. You can see recorded tokens by provider, model and session.</p></details>
+      <details><summary>Does it combine tokens across providers?</summary><p>Totals for Codex, Claude Code, and Antigravity stay separate. You can see recorded tokens by provider, model and session.</p></details>
+      <details>
+        <summary>Does HQ support Antigravity?</summary>
+        <p>Yes. HQ counts input and output tokens from the Antigravity CLI conversations saved on your Mac, with cache reads shown separately. Thinking and cache-write counts aren't recorded, and app or IDE sessions aren't counted.</p>
+        <p>Antigravity sessions appear under Unknown repo and aren't linked to PRs or used in Work Review. In Paseo, live Antigravity agents show up as rabbits with their model, and weekly limits appear when a Paseo Antigravity quota source is on. <a href={links.antigravitySupport}>Read the Antigravity support details</a></p>
+      </details>
       <details><summary>Do I need Paseo?</summary><p>Terminal works on its own. Paseo adds the sidebar view, live agent relationships and workspace badges.</p></details>
       <details><summary>Which Macs does HQ run on?</summary><p>Run it on the Apple Silicon Mac that holds your agent activity.</p></details>
-      <details><summary>What is a linked PR?</summary><p>A session that names a pull request or commit supplies evidence. Activity in the same repo within 48 hours before a merge may appear as a suggestion you can confirm or undo. Each PR counts once, and tokens stay with their sessions.</p></details>
+      <details><summary>What is a linked PR?</summary><p>A Codex or Claude Code session that names a pull request or commit supplies evidence. Activity in the same repo within 48 hours before a merge may appear as a suggestion you can confirm or undo. Each PR counts once, and tokens stay with their sessions.</p></details>
       <details><summary>How do I update or remove it in Paseo?</summary><p>Use the <a href={links.paseoPlugin}>Agent HQ listing in Paseo</a>. Disabling or removing the plugin stops HQ; your history and sign-ins stay on the Mac. The setup guide covers <a href={`${links.setup}#upgrade-a-launcher-or-recover`}>installing a specific version and rolling back</a>.</p></details>
     </div>
   </section>

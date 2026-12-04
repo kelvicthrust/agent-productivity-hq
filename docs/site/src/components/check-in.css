@@ -243,10 +243,19 @@
   --provider-paper: var(--claude-paper);
   --other-model: var(--claude-secondary);
 }
+.token-card.antigravity {
+  --provider-label: var(--action);
+  --provider-paper: var(--selection-surface);
+}
 .token-card p {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+.token-card .token-detail {
+  display: block;
+  margin-top: 5px;
+  font-size: 0.75rem;
 }
 .token-total {
   display: block;
@@ -265,6 +274,13 @@
   width: var(--model-share);
   background: var(--provider);
   border-inline-end: 2px solid var(--provider-paper);
+}
+.antigravity-bar {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--action) 0 5px,
+    var(--selection-surface) 5px 7px
+  );
 }
 .provider-note {
   margin: 0 2px 10px;

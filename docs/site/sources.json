@@ -3,6 +3,7 @@
     "src/content/docs/index.mdx": [
       "README.md",
       "PRODUCT.md",
+      "docs/product/antigravity-support.md",
       "docs/tech/data-and-sources.md",
       "plugins/paseo-agent-productivity/OVERVIEW.md",
       "design-system/DESIGN.md",
@@ -12,6 +13,7 @@
     ],
     "src/content/docs/paseo.mdx": [
       "README.md",
+      "docs/product/antigravity-support.md",
       "plugins/paseo-agent-productivity/OVERVIEW.md",
       "docs/delivery/setup.md",
       "plugins/paseo-agent-productivity/assets/"
@@ -26,7 +28,8 @@
     "public/images/paseo-hq-mobile.png": ["plugins/paseo-agent-productivity/assets/hq-mobile.png"],
     "public/og.png": [
       "docs/site/src/components/Home.astro",
-      "docs/site/src/components/HqDrawing.astro"
+      "docs/site/src/components/HqDrawing.astro",
+      "docs/site/src/styles/theme.css"
     ],
     "public/favicon.png": ["plugins/paseo-agent-productivity/assets/logbook.png"]
   },

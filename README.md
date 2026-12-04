@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@kelvicthrust/paseo-agent-productivity-hq?logo=npm)](https://www.npmjs.com/package/@kelvicthrust/paseo-agent-productivity-hq)
 
-Agent Productivity HQ is a private dashboard for your AI coding work. See which agents are busy, find the conversations that need your attention, and review what made it into your GitHub projects. Track recorded usage from Codex, Claude Code, and the Antigravity CLI and see which sessions were involved in a change when HQ can make the connection.
+Agent Productivity HQ is a private dashboard for your AI coding work. See which agents are busy, find the conversations that need your attention, and review what made it into your GitHub projects. Track recorded usage from Codex, Claude Code, and the Antigravity CLI. See which Codex and Claude Code sessions were involved in a change when HQ can make the connection.
 
 ![Agent Productivity HQ Overview showing weekly merged pull requests, Codex and Claude Code usage, and weekly plan limits](docs/images/overview.jpg)
 
@@ -103,8 +103,8 @@ To refresh the current week automatically, turn on **Keep this week up to date**
   imported metrics for up to 366 days. It stores metrics and identifying metadata without storing
   conversation text.
 - **Antigravity totals** use the input and output counts in retained CLI transcripts. Setup and
-  **Sources & repos** check for those files. Cache reads appear separately. Thinking and
-  cache-write counts are unavailable.
+  **Sources & repos** check for those files. Cache reads appear separately when all steps in scope
+  record them. Thinking and cache-write counts are unavailable. Sessions appear under **Unknown repo**.
   [Antigravity support](docs/product/antigravity-support.md)
 - **Account-reported usage** shows the share of each provider’s weekly plan limit used and when
   it resets. Claude’s five-hour window appears below its weekly reading. Repository and date
@@ -112,7 +112,7 @@ To refresh the current week automatically, turn on **Keep this week up to date**
 - **Paseo**, when available, adds recorded agent names and relationships. It contributes no tokens.
   See the [source contracts and limitations](docs/tech/data-and-sources.md#paseo-enrichment).
 
-**Session links.** A session that names a pull request or commit supplies evidence. A session active in the same repository in the 48 hours before a merge may appear as a suggestion. You can confirm or correct the match and use **Undo** to reverse it.
+**Session links.** A Codex or Claude Code session that names a pull request or commit supplies evidence. A session active in the same repository in the 48 hours before a merge may appear as a suggestion. You can confirm or correct the match and use **Undo** to reverse it.
 
 **Optional account reports.** In Paseo, HQ shows the weekly limits that Paseo reports for Codex, Claude Code and Antigravity. When Paseo has no current Codex or Claude Code reading, HQ shows its last saved reading, and **Check Codex directly** or **Check Claude Code directly** reads a fresh one using the provider’s existing sign-in. Antigravity limits appear only when a Paseo Antigravity quota source is on.
 In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Claude plan limits**

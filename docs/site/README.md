@@ -33,8 +33,8 @@ To check the production output, run `pnpm run build` and then `pnpm run preview`
 | Paseo screenshots      | `public/images/`, copied from `plugins/paseo-agent-productivity/assets/`                           |
 | What's new             | Generated. Edit `docs/releases/vX.Y.Z.md`, never `src/content/docs/whats-new.md`                   |
 
-Copy must match the README and the Paseo plugin overview. Label every sample session or number as sample
-data, and keep invented metrics, customers and testimonials off the site.
+Copy must match the README, the Paseo plugin overview, and the [Antigravity support scope](../product/antigravity-support.md).
+Label every sample session or number as sample data, and keep invented metrics, customers and testimonials off the site.
 
 `scripts/generate.mjs` builds What's new from every `docs/releases/v*.md`, newest first. It stops the build
 when a note is malformed, links to a relative path, or the root `package.json` version has no note.

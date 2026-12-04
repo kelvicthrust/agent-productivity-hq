@@ -8,8 +8,9 @@ Persuade surface. The owner chose this direction on 2026-12-03 and accepted plan
 THESIS: The page is the dashboard's own logbook, opened. It refuses the split hero of copy beside a
 screenshot; the product drawing is a page of the book.
 OWN-WORLD: The dashboard's Cozy Logbook tokens: warm canvas, white ruled pages with a grape margin and a
-gutter shadow, ink-line drawing with light washes, owl (Codex, teal) and fox (Claude Code, orange) buddies,
-Nunito display. Sunshine means needs you, pink means delivery, grape means your action.
+gutter shadow, ink-line drawing with light washes, owl (Codex, teal), fox (Claude Code, orange), and
+rabbit (Antigravity, violet) buddies, Nunito display. Sunshine means needs you, pink means delivery,
+grape means your action.
 STORY: The visitor sees agents at work in HQ, reads the three questions HQ answers, sees it inside Paseo,
 learns what stays on their Mac, and installs.
 FIRST VIEWPORT: Thin nav above one open two-page spread. Left page: date kicker, headline "Know which agent
