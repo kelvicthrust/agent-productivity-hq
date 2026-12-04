@@ -47,16 +47,15 @@ export function SessionIdentity({
 }) {
   const noteId = useId();
   const relationship = relationshipOf(session);
-  const lead = session.named && session.nameLead !== '' ? session.nameLead : relationship;
+  const named = session.named && session.nameLead !== '';
+  const lead = named ? session.nameLead : relationship;
   // "Paseo" is named once: a Paseo child agent's relationship label already says it.
-  const sub = session.named
-    ? dotJoin([
-        relationship,
-        session.paseo && session.kind !== 'child' && SESSION_COPY.paseo,
-        session.paseo?.workspace,
-        ...details,
-      ])
-    : dotJoin([SESSION_COPY.noNameRecorded, ...details]);
+  const sub = dotJoin([
+    named ? relationship : SESSION_COPY.noNameRecorded,
+    session.paseo && relationship !== RELATIONSHIP_LABELS.paseoChild && SESSION_COPY.paseo,
+    session.paseo?.workspace,
+    ...details,
+  ]);
   const firstEvent = session.startedBasis === 'first_event';
 
   return (

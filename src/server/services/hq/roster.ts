@@ -724,7 +724,8 @@ export function buildRoster(input: RosterInput): Roster {
       });
     else if (entity.paseo !== null && entity.paseo.sessionId !== null) {
       const provider = normaliseProvider(entity.paseo.provider);
-      if (provider !== 'other') sessionKeys.push({ provider, sessionId: entity.paseo.sessionId });
+      if (provider === 'codex' || provider === 'claude')
+        sessionKeys.push({ provider, sessionId: entity.paseo.sessionId });
     } else if (entity.hook !== null)
       sessionKeys.push({ provider: 'claude', sessionId: entity.hook.sessionId });
   }
