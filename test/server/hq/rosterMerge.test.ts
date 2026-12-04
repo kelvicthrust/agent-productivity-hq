@@ -35,6 +35,7 @@ const build = (input: {
   paseo?: Parameters<typeof liveAgent>[0][];
   transcripts?: TranscriptAgent[];
   claudeParents?: Parameters<typeof buildRoster>[0]['claudeParents'];
+  antigravityParents?: Parameters<typeof buildRoster>[0]['antigravityParents'];
   hooks?: Parameters<typeof buildRoster>[0]['hooks'];
   memo?: KeyMemo;
   labelsOf?: Parameters<typeof buildRoster>[0]['labelsOf'];
@@ -44,6 +45,7 @@ const build = (input: {
     agents: (input.paseo ?? []).map(liveAgent),
     transcripts: input.transcripts ?? [],
     claudeParents: input.claudeParents,
+    antigravityParents: input.antigravityParents,
     hooks: input.hooks,
     now: input.now ?? NOW,
     memo: input.memo,
@@ -785,5 +787,113 @@ describe('order and cap', () => {
 
   it('is not truncated by the transcripts below the cap', () => {
     expect(build({ transcripts: [transcript({ sessionId: 's' })] }).truncated).toBe(false);
+  });
+});
+
+describe('Antigravity transcript deduplication and subagent nesting', () => {
+  const P = '3db10800-5fb8-463e-9d6f-dd4f7f2893d6';
+  const C = 'fded7be4-d600-4423-b4b6-3c3205df1c71';
+
+  it('dedupes a Paseo Antigravity agent with its transcript and nests a live Antigravity subagent underneath', () => {
+    const roster = build({
+      paseo: [
+        {
+          id: 'paseo-agy-1',
+          provider: 'antigravity',
+          model: 'gemini-4-neon',
+          thinking: 'high',
+          title: 'Investigate live feed',
+          workspaceName: 'anxious-squid',
+          sessionId: P,
+          status: 'running',
+          updatedAt: NOW - 3_000,
+        },
+      ],
+      transcripts: [
+        transcript({
+          provider: 'antigravity',
+          sessionId: P,
+          cwd: null,
+          activity: 'delegating',
+          lastActivityAt: NOW - 2_000,
+        }),
+        transcript({
+          provider: 'antigravity',
+          sessionId: C,
+          parentSessionId: P,
+          cwd: null,
+          activity: 'reading',
+          lastActivityAt: NOW - 1_000,
+        }),
+      ],
+    });
+    expect(roster.agents).toHaveLength(2);
+    const parent = roster.agents.find((agent) => agent.kind === 'root');
+    const child = roster.agents.find((agent) => agent.kind === 'child');
+    expect(parent).toMatchObject({
+      id: keyId(`antigravity:${P}`),
+      provider: 'antigravity',
+      model: 'gemini-4-neon',
+      thinking: 'high',
+      title: 'anxious-squid',
+      state: 'working',
+      activity: 'delegating',
+      confidence: 'reported',
+      seenBy: { paseo: true, transcript: true },
+    });
+    expect(child).toMatchObject({
+      id: keyId(`antigravity:${C}`),
+      provider: 'antigravity',
+      parentId: parent?.id,
+      parentBasis: 'native',
+      parentAway: false,
+      state: 'working',
+      activity: 'reading',
+      confidence: 'inferred',
+      seenBy: { paseo: false, transcript: true },
+    });
+  });
+
+  it('keeps an aged-out Antigravity parent as idle context while its subagent is working and looks up stored Antigravity labels', () => {
+    const oldAt = NOW - 25 * MIN;
+    const roster = build({
+      transcripts: [
+        transcript({
+          provider: 'antigravity',
+          sessionId: C,
+          parentSessionId: P,
+          cwd: null,
+          activity: 'editing',
+          lastActivityAt: NOW - 1_000,
+        }),
+      ],
+      antigravityParents: [{ sessionId: P, cwd: null, lastActivityAt: oldAt, claims: [C] }],
+      labelsOf: (keys) => {
+        expect(keys).toContainEqual({ provider: 'antigravity', sessionId: P });
+        return new Map([
+          [
+            liveSessionKey('antigravity', P),
+            { title: 'Parent session', repo: 'owner/hq', workspace: 'hq-worktree' },
+          ],
+        ]);
+      },
+    });
+    expect(roster.agents).toHaveLength(2);
+    const parent = roster.agents.find((agent) => agent.kind === 'root');
+    const child = roster.agents.find((agent) => agent.kind === 'child');
+    expect(parent).toMatchObject({
+      id: keyId(`antigravity:${P}`),
+      provider: 'antigravity',
+      title: 'Parent session',
+      repo: 'owner/hq',
+      workspace: 'hq-worktree',
+      state: 'idle',
+    });
+    expect(child).toMatchObject({
+      id: keyId(`antigravity:${C}`),
+      parentId: parent?.id,
+      parentBasis: 'native',
+      parentAway: false,
+    });
   });
 });

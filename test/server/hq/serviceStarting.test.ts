@@ -113,6 +113,7 @@ describe('a snapshot during the first transcript read', () => {
       { id: 'paseo', status: 'unavailable' },
       { id: 'claude', status: 'starting' },
       { id: 'codex', status: 'unavailable' },
+      { id: 'antigravity', status: 'unavailable' },
     ]);
     expect(during.agents).toEqual([]);
     expect(during.truncated).toBe(false);

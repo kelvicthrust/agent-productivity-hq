@@ -17,6 +17,7 @@ describe('GET /api/hq', () => {
         { id: 'paseo', status: 'unavailable' },
         { id: 'claude', status: 'unavailable' },
         { id: 'codex', status: 'unavailable' },
+        { id: 'antigravity', status: 'unavailable' },
       ],
       agents: [],
       truncated: false,

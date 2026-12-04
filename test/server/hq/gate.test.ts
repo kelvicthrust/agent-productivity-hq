@@ -208,6 +208,7 @@ describe('the roster service', () => {
       { id: 'paseo', status: 'setup_incomplete' },
       { id: 'claude', status: 'unavailable' },
       { id: 'codex', status: 'unavailable' },
+      { id: 'antigravity', status: 'unavailable' },
     ]);
     expect(during.agents).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
@@ -249,7 +250,7 @@ describe('the roster service', () => {
     await service.close();
   });
 
-  it('reports the claude and codex feeds as unavailable', async () => {
+  it('reports the claude, codex and antigravity feeds as unavailable', async () => {
     const { feed, become } = scriptedFeed();
     const { service } = serviceOver(feed);
     const pending = service.snapshot();
@@ -259,6 +260,7 @@ describe('the roster service', () => {
       { id: 'paseo', status: 'live' },
       { id: 'claude', status: 'unavailable' },
       { id: 'codex', status: 'unavailable' },
+      { id: 'antigravity', status: 'unavailable' },
     ]);
     await service.close();
   });

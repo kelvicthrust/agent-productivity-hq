@@ -41,6 +41,40 @@ test('the generated native roster labels Antigravity and a recorded Neon selecti
   assert.equal(agentMeta(neon), 'Antigravity · Gemini 4 Neon (high) · owner/hq');
 });
 
+test('the native scene nests an Antigravity subagent rabbit beside its captain rabbit', () => {
+  const lead = agent('a-agy-parent', {
+    provider: 'antigravity',
+    model: 'gemini-4-neon',
+    thinking: 'high',
+    title: 'Investigate subagents',
+    activity: 'delegating',
+  });
+  const helper = agent('a-agy-child', {
+    provider: 'antigravity',
+    kind: 'child',
+    parentId: lead.id,
+    title: null,
+    repo: null,
+    activity: 'reading',
+    confidence: 'inferred',
+    seenBy: { paseo: false },
+  });
+  const nowMs = Date.parse(lead.since);
+  const { focus } = groupSessions([lead, helper]);
+  assert.equal(focus.length, 1);
+  assert.equal(focus[0]?.root.children.length, 1);
+  const scene = layoutScene(null, focus, { columns: 2, nowMs });
+  assert.equal(scene.rooms.length, 1);
+  assert.equal(scene.rooms[0]?.detail, 'captain + 1');
+  assert.deepEqual(
+    scene.rooms[0]?.characters.map((c) => [c.provider, c.captain, c.pose, c.caption]),
+    [
+      ['antigravity', true, 'working', 'delegating'],
+      ['antigravity', false, 'reading', 'reading'],
+    ],
+  );
+});
+
 test('the native scene retains room slots when the sessions reorder and a helper stays with its parent', () => {
   const lead = agent('a');
   const helper = agent('helper', { provider: 'codex', kind: 'child', parentId: lead.id });

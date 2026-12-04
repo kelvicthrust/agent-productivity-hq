@@ -108,7 +108,7 @@ export interface NativeRoster {
   generatedAt?: string;
   agents: RosterAgent[];
   feeds: Array<{
-    id: 'paseo' | 'claude' | 'codex';
+    id: 'paseo' | 'claude' | 'codex' | 'antigravity';
     status:
       | 'unavailable'
       | 'setup_incomplete'

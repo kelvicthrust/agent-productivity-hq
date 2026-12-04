@@ -46,7 +46,12 @@ const providers = {
   antigravity: 'Antigravity',
   other: 'Other agent',
 } as const;
-const feedName = { codex: 'Codex', claude: 'Claude Code', paseo: 'Paseo' } as const;
+const feedName = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+  paseo: 'Paseo',
+} as const;
 const feedStatus: Record<NativeRoster['feeds'][number]['status'], string> = {
   unavailable: 'Unavailable',
   setup_incomplete: 'Setup incomplete',
