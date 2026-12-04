@@ -14,7 +14,8 @@ grape means your action.
 STORY: The visitor sees agents at work in HQ, reads the three questions HQ answers, sees it inside Paseo,
 learns what stays on their Mac, and installs.
 FIRST VIEWPORT: Thin nav above one open two-page spread. Left page: date kicker, headline "Know which agent
-needs you, and what shipped.", subcopy, install command with Copy, grape **Get it for Paseo**. Right page:
+needs you, and what shipped.", subcopy, **Run it on your Mac** above the install command with Copy, then
+"or" and the grape **Get it for Paseo** button. Right page:
 the "HQ, today" building with sample sessions. The next section's heading shows below the book.
 FORM: Open logbook, first of three dealt structures, with the three-questions breakdown as the logbook's
 second spread (owner's combination). seed:1196d0bcb61330cd

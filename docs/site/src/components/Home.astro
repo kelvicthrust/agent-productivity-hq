@@ -15,14 +15,16 @@ import { pages } from '../data/paths';
       <p class="date-tag hero-date">Thursday · 3 December</p>
       <div class="hero-title" aria-hidden="true">Know which agent <mark>needs you</mark>, and what shipped.</div>
       <p class="hero-description">A private dashboard for Codex, Claude Code, and Antigravity. See who’s busy, what merged, and where your recorded tokens went.</p>
+      <h2 class="hero-install-label">Run it on your Mac</h2>
       <div class="copy-chip hero-command">
         <code id="hero-install-command">{installCommand}</code>
         <CopyButton target="hero-install-command" label="Copy the install command" />
       </div>
       <div class="hero-actions">
+        <span class="hero-alternative">or</span>
         <a href={links.paseoPlugin} class="site-button primary">Get it for Paseo</a>
-        <p>Apple Silicon Mac · runs locally · open source</p>
       </div>
+      <p class="hero-platform">Apple Silicon Mac · runs locally · open source</p>
     </div>
 
     <figure class="book-page hero-picture">
