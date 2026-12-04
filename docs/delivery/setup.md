@@ -90,8 +90,8 @@ review appears on the same page with its evidence links. You can read it again f
 if a later generation fails.
 
 Under **Keep this week up to date**, enable automatic refresh to authorize future
-reviews of the current week for My PRs across all repositories and both agent
-sources. HQ checks as soon as the connection and preference are ready. While HQ
+reviews of the current week for My PRs across all repositories, with Codex and Claude Code
+session evidence. HQ checks as soon as the connection and preference are ready. While HQ
 runs, it can regenerate when evidence changes, at most once every six hours. You
 can turn it off in the same section. Both the native Paseo plugin and its browser
 dashboard offer these actions.
@@ -110,9 +110,12 @@ HQ data and manage reports, PR links, and source connections through Paseo RPC. 
 Code hook integration is available, the managed loopback listener accepts only hook events
 authenticated by the hook's token.
 
-**Check Codex directly** and **Check Claude Code directly** read weekly limits using the provider's
-existing sign-in on the selected Mac. The result stays available in the managed session. Antigravity
-plan limits are unavailable. Quota percentages and recorded local token counts describe different things.
+The **Weekly subscription quota** card uses Paseo's reports when available. **Check Codex directly**
+and **Check Claude Code directly** use the provider's existing sign-in on the selected Mac. The
+result stays available in the managed session. For Antigravity, the card shows the current weekly
+model-group windows from the host's configured Paseo quota source. If Paseo has no current
+reading, the card shows **Plan limits unavailable** for Antigravity. Quota percentages and
+recorded local token counts describe different things.
 
 Choose **Open full dashboard** to open HQ in your default browser with the same report and
 management actions as in Paseo. In Paseo web, choose **Open in browser** once it is ready.
@@ -275,9 +278,10 @@ Set `AGENT_PRODUCTIVITY_DATA_DIR` to select a different directory. The app creat
 running instance details in `agent-productivity.lock`. Work Review also keeps `work-review-codex/`, a content-free Codex startup cache that is safe to delete (see the [Work Review contract](../tech/data-and-sources.md#work-review)). Keep using the same directory to resume your
 existing setup. Select an empty directory for a fresh start.
 
-After Setup, normal startup reads the installation host's Codex and Claude Code history and starts
-the configured integrations. GitHub can reuse an existing `gh` sign-in, and ChatGPT can reuse Codex
-sign-in. In **Sources & repos**, open **Add repository** to search by repository name or owner.
+After Setup, normal startup reads the installation host's Codex, Claude Code, and Antigravity CLI
+history and starts the configured integrations. GitHub can reuse an existing `gh` sign-in, and
+ChatGPT can reuse Codex sign-in. In **Sources & repos**, open **Add repository** to search by
+repository name or owner.
 Choose **Track** on a result, or paste a GitHub URL. Repository search is also available during
 Setup. The GitHub App can suggest repos available to that installation.
 

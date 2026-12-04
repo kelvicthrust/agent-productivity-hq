@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@kelvicthrust/paseo-agent-productivity-hq?logo=npm)](https://www.npmjs.com/package/@kelvicthrust/paseo-agent-productivity-hq)
 
-Agent Productivity HQ is a private dashboard for your AI coding work. See which agents are busy, find the conversations that need your attention, and review what made it into your GitHub projects. Track how much Codex and Claude Code you use over time and see which sessions were involved in a change when HQ can make the connection.
+Agent Productivity HQ is a private dashboard for your AI coding work. See which agents are busy, find the conversations that need your attention, and review what made it into your GitHub projects. Track recorded usage from Codex, Claude Code, and the Antigravity CLI and see which sessions were involved in a change when HQ can make the connection.
 
 ![Agent Productivity HQ Overview showing weekly merged pull requests, Codex and Claude Code usage, and weekly plan limits](docs/images/overview.jpg)
 
@@ -10,7 +10,7 @@ _Overview with synthetic data._
 
 ## What it supports
 
-- **Codex and Claude Code** show current activity and recorded usage from the Mac running HQ. See which models and sessions used the most tokens, the units AI tools use to measure text they process or generate.
+- **Codex, Claude Code, and Antigravity** show recorded usage from the Mac running HQ. See which models and sessions used the most tokens, the units AI tools use to measure text they process or generate. For live Antigravity sessions, Paseo supplies status and model names when available.
 - **GitHub** shows merged changes from the projects you choose to track. Open a change to see the agent sessions HQ can link to it and the evidence behind each link.
 - **ChatGPT and Claude subscriptions** can show how much of your plan limit you’ve used and when it resets, where your provider reports it.
 - **Paseo** opens the illustrated HQ, setup, and reports inside Paseo. It supplies live agent
@@ -91,16 +91,21 @@ In **Overview**, choose your date range and select the **Work Review** card to g
 
 Choose **Generate with ChatGPT** and review what will be sent. When HQ uses the Mac’s signed-in Codex, OpenAI receives selected session excerpts and PR metadata along with your global Codex instructions and the path of an empty working folder. Check the evidence on a bullet, or use **Copy update** for a team update. Opening saved reviews uses no model allowance. Choose **Regenerate with ChatGPT** to write a new version for the same period. Previous versions remain available in **Delivery → Work Review**.
 
-To refresh the current week automatically, turn on **Keep this week up to date** in **Delivery → Work Review**. This stays on across weeks until you turn it off or disconnect Work Review. While HQ runs, it can send changed evidence to OpenAI using your ChatGPT allowance at most once every six hours. This covers **My PRs**, all repositories, and both agent providers.
+To refresh the current week automatically, turn on **Keep this week up to date** in **Delivery → Work Review**. This stays on across weeks until you turn it off or disconnect Work Review. While HQ runs, it can send changed evidence to OpenAI using your ChatGPT allowance at most once every six hours. This covers **My PRs**, all repositories, and Codex and Claude Code session evidence.
 
 ## Data and compatibility
 
 ### What the numbers cover
 
 - **Merged PRs** count once per merge. A linked session’s tokens belong to that session.
-- **Recorded local tokens** come from readable Codex and Claude Code history on the installation
-  host. The dashboard distinguishes unavailable history from a measured zero and retains imported metrics
-  for up to 366 days. It stores metrics and identifying metadata without storing conversation text.
+- **Recorded local tokens** come from readable Codex, Claude Code, and Antigravity CLI history on the
+  installation host. The dashboard distinguishes unavailable history from a measured zero and retains
+  imported metrics for up to 366 days. It stores metrics and identifying metadata without storing
+  conversation text.
+- **Antigravity totals** use the input and output counts in retained CLI transcripts. Setup and
+  **Sources & repos** check for those files. Cache reads appear separately. Thinking and
+  cache-write counts are unavailable.
+  [Antigravity support](docs/product/antigravity-support.md)
 - **Account-reported usage** shows the share of each provider’s weekly plan limit used and when
   it resets. Claude’s five-hour window appears below its weekly reading. Repository and date
   filters leave these provider windows unchanged.
@@ -113,8 +118,6 @@ To refresh the current week automatically, turn on **Keep this week up to date**
 In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Claude plan limits**
 to use your existing Claude Code sign-in, which HQ reads with Apple's `security` tool as Claude Code and Paseo do, so macOS does not ask for Keychain access. After the first successful Claude check, **Refresh** and
 **Refresh all** also update those limits. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
-
-**Antigravity.** Setup and Sources check for Antigravity transcript files. HQ identifies Antigravity agents and their recorded models from the Paseo roster. HQ reads recorded input, output and cache-read counts from the CLI transcripts, with cache reads shown apart from the total. Thinking tokens and cache writes are not recorded, and plan limits appear only when Paseo reports them. [Antigravity support](docs/product/antigravity-support.md)
 
 ### Node compatibility
 

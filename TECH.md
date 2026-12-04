@@ -38,13 +38,14 @@ The remaining verification gaps stay open until revision-specific evidence resol
 
 ## Technical overview
 
-**Outcome.** Kelvin opens a local web page and sees, for a day, week or month up to a year back, **what merged in his tracked repos, where his Codex and Claude Code usage went on this machine, and which agent sessions are linked to those merges**. Unknowns stay visible: unavailable history, unknown parentage, unlinked PRs and stale sources.
+**Outcome.** Kelvin opens a local web page and sees, for a day, week or month up to a year back, **what merged in his tracked repos, where his Codex, Claude Code, and Antigravity CLI usage went on this machine, and which agent sessions are linked to those merges**. Unknowns stay visible: unavailable history, unknown parentage, unlinked PRs and stale sources.
 
 **How it works.**
 
 1. **One local server process** runs on Kelvin's Mac, bound to `127.0.0.1`.
-2. It **discovers** Codex and Claude Code log folders and the Paseo daemon automatically, with no picker.
-3. It **imports** usage records incrementally into a local SQLite database, deduplicating every provider request.
+2. It **discovers** local Codex, Claude Code, and Antigravity transcript locations and the Paseo daemon automatically, with no picker.
+3. It **imports** Codex and Claude Code usage incrementally into local SQLite, deduplicating their
+   requests. It stores verified Antigravity CLI counters separately. [Source taxonomy](docs/tech/data-and-sources.md#source-taxonomy)
 4. It **syncs** merged PRs for the repos Kelvin tracks. It uses his GitHub CLI sign-in, or a one-time in-dashboard sign-in through his own GitHub App.
 5. It **reads** the ChatGPT account usage report through Codex's own sign-in.
 6. It **links** PRs to sessions using evidence found in the logs (PR URLs and commit SHAs), plus labelled suggestions and Kelvin's own confirmations.
@@ -61,7 +62,8 @@ Dashboard data stays in local SQLite. The optional [Paseo plugin](docs/delivery/
  │   TanStack Query cache, URL filters         ├─ collectors/ (refresh runner, per-source lock)│
  │                                             │    codex ──reads──▶ ~/.codex/{sessions,archived_sessions}/*.jsonl(.zst)
  │                                             │    claude ─reads──▶ ~/.claude/projects/**, ~/.config/claude/projects/**
- │                                             │    paseo ──ws────▶ Paseo daemon ws://127.0.0.1:6767/ws  (enrichment only)
+ │                                             │    antigravity ──reads──▶ retained Antigravity CLI transcript counters
+ │                                             │    paseo ──ws────▶ Paseo daemon ws://127.0.0.1:6767/ws  (agent enrichment)
  │                                             │    chatgpt ─stdio─▶ `codex app-server` child ──▶ (OpenAI, Codex's own sign-in)
  │                                             │    github ──https─▶ api.github.com  (token: `gh auth token`, else GitHub App user token from macOS Keychain)
  │                                             │    claude_account ──https─▶ Anthropic subscription usage (explicit check only)
