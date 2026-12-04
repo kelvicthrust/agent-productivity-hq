@@ -7,6 +7,7 @@ import { addDays, todayIn, utcBounds } from '../../../shared/domain/periods.ts';
 import {
   activitySnapshots,
   clearActivitySnapshot,
+  linkAntigravitySubagents,
   markActivitySnapshotsStale,
   replaceActivitySnapshot,
   summarizeActivity,
@@ -14,7 +15,12 @@ import {
 import { classifyFsError } from '../ingest/errors.ts';
 import type { SourceAdapter } from '../types.ts';
 import { MAX_DIRECTORY_ENTRIES, transcriptPath } from './discovery.ts';
-import { readCounters, readSnapshot, type CliCounterRecord } from './transcript.ts';
+import {
+  readCounters,
+  readSnapshot,
+  readSubagentClaims,
+  type CliCounterRecord,
+} from './transcript.ts';
 
 const HISTORY_RETAINED =
   'Some Antigravity CLI activity could not be verified. Earlier activity was kept.';
@@ -62,6 +68,7 @@ export function createAntigravityAdapter(home: string, timezone: string): Source
       let verified = 0;
       let unreadable = 0;
       const stale: number[] = [];
+      const claims = new Map<string, string[]>();
       if (paths.length > 0) progress({ done: 0, total: paths.length });
       for (const [index, id] of paths.entries()) {
         await setImmediate();
@@ -70,11 +77,14 @@ export function createAntigravityAdapter(home: string, timezone: string): Source
         previous.delete(id);
         let events: CliCounterRecord[] | undefined;
         try {
-          const records = readCounters(readSnapshot(path), { requireRecognizedEmpty: true });
+          const bytes = readSnapshot(path);
+          const records = readCounters(bytes, { requireRecognizedEmpty: true });
           if (new Set(records.map(({ step }) => step)).size !== records.length) {
             throw new Error('Ambiguous Antigravity activity steps.');
           }
           events = records;
+          const children = readSubagentClaims(bytes);
+          if (children.length > 0) claims.set(id, children);
         } catch (error) {
           if (existing !== undefined || classifyFsError(error).kind !== 'notfound') unreadable++;
         }
@@ -95,6 +105,7 @@ export function createAntigravityAdapter(home: string, timezone: string): Source
         }
         progress({ done: index + 1, total: paths.length });
       }
+      linkAntigravitySubagents(db, claims);
       markActivitySnapshotsStale(db, [...stale, ...previous.values()]);
       unreadable += previous.size + Number(incomplete);
       if (verified === 0 && unreadable === 0) {
