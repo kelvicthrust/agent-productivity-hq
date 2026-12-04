@@ -25,3 +25,9 @@ coverage/
 
 # Written by scripts/capture-fidelity.ts, not by hand
 docs/implementation/evidence/
+
+# Showcase site build output and generated pages
+docs/site/dist/
+docs/site/.astro/
+docs/site/src/content/docs/whats-new.md
+docs/site/pnpm-lock.yaml

@@ -1,0 +1,45 @@
+{
+  "pages": {
+    "src/content/docs/index.mdx": [
+      "README.md",
+      "PRODUCT.md",
+      "docs/tech/data-and-sources.md",
+      "plugins/paseo-agent-productivity/OVERVIEW.md",
+      "design-system/DESIGN.md",
+      "src/client/features/hq/",
+      "src/client/components/Buddy.tsx",
+      "docs/delivery/setup.md"
+    ],
+    "src/content/docs/paseo.mdx": [
+      "README.md",
+      "plugins/paseo-agent-productivity/OVERVIEW.md",
+      "docs/delivery/setup.md",
+      "plugins/paseo-agent-productivity/assets/"
+    ],
+    "src/content/docs/404.md": ["README.md"]
+  },
+  "generated": {
+    "whats-new": ["docs/releases/", "package.json"]
+  },
+  "pictures": {
+    "public/images/paseo-hq.png": ["plugins/paseo-agent-productivity/assets/hq.png"],
+    "public/images/paseo-hq-mobile.png": ["plugins/paseo-agent-productivity/assets/hq-mobile.png"],
+    "public/og.png": [
+      "docs/site/src/components/Home.astro",
+      "docs/site/src/components/HqDrawing.astro"
+    ],
+    "public/favicon.png": ["plugins/paseo-agent-productivity/assets/logbook.png"]
+  },
+  "diagrams": {},
+  "covered": [
+    "README.md",
+    "PRODUCT.md",
+    "docs/delivery/",
+    "docs/tech/",
+    "plugins/paseo-agent-productivity/",
+    "src/client/",
+    "design-system/",
+    "packages/cli/"
+  ],
+  "ignored": ["docs/site/", "docs/archive/", "docs/implementation/"]
+}

@@ -1,0 +1,125 @@
+---
+import Buddy from './Buddy.astro';
+import './check-in.css';
+
+const sessions = [
+  {
+    title: 'Sync shared instructions', provider: 'Codex', kind: 'codex', repo: 'demo/agent-toolkit',
+    status: 'Needs you: permission', waiting: true,
+    helpers: [{ title: 'Compare the two copies', kind: 'codex', status: 'Reading' }],
+  },
+  {
+    title: 'Build the HQ page', provider: 'Claude Code', kind: 'claude', repo: 'demo/agent-productivity',
+    status: 'Editing',
+    helpers: [
+      { title: 'Review the API contract', kind: 'codex', status: 'Reading' },
+      { title: 'Run the checks', kind: 'claude', status: 'Running a command' },
+      { title: 'Plan the roster states', kind: 'claude', status: 'Thinking' },
+    ],
+  },
+  { title: 'Release notes', kind: 'codex', status: 'Idle for 12 min', idle: true, helpers: [] },
+] as const;
+
+const tokenTotals = [
+  { name: 'Codex', kind: 'codex', total: '10.4M', split: '62%', models: 'GPT-5.4 62%, GPT-5.3-Codex 38%' },
+  { name: 'Claude Code', kind: 'claude', total: '23M', split: '55%', models: 'Claude Opus 4.6 55%, Claude Sonnet 4.6 45%' },
+] as const;
+---
+
+<section class="book check-in site-width" aria-labelledby="check-in-heading">
+  <div class="book-page check-in-left">
+    <div class="check-in-intro">
+      <h2 class="date-tag" id="check-in-heading">Friday · check-in</h2>
+      <p>Three questions every agent-heavy week ends with. HQ brings the answers into one view.</p>
+    </div>
+
+    <div class="check-in-question roster-question">
+      <h3>Who’s waiting<br class="wide-break" /> on me?</h3>
+      <figure class="taped-panel roster-panel" data-settle>
+        <p class="panel-label">HQ today · 5 working · 1 needs you</p>
+        <ul class="sample-roster" role="list">
+          {sessions.map((session) => (
+            <li class:list={['roster-card', { 'roster-waiting': 'waiting' in session, 'roster-idle': 'idle' in session }]}>
+              <div class="roster-row">
+                <Buddy kind={session.kind} sleep={'idle' in session} size={26} />
+                <div class="roster-name">
+                  <strong>{session.title}</strong>
+                  {'repo' in session && <span>{session.provider} · {session.repo}</span>}
+                </div>
+                <span class:list={['roster-status', { 'needs-badge': 'waiting' in session }]}>{session.status}</span>
+              </div>
+              {session.helpers.length > 0 && (
+                <ul class="helper-list" role="list">
+                  {session.helpers.map(({ title, kind, status }) => (
+                    <li class="roster-row">
+                      <Buddy kind={kind} size={22} />
+                      <span class="roster-name">{title}</span>
+                      <span class="roster-status">{status}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+        <figcaption>Sample data</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <div class="book-page check-in-right">
+    <div class="check-in-question merged-question">
+      <h3>What<br class="wide-break" /> actually<br class="wide-break" /> merged?</h3>
+      <figure class="taped-panel merged-panel" data-settle>
+        <div class="merge-total">
+          <span>8</span>
+          <div><strong>Merged PRs</strong><p>Last week 7</p></div>
+        </div>
+        <svg class="merge-trend" width="210" height="44" viewBox="0 0 210 44" fill="none" aria-hidden="true">
+          <path d="M4 35L36 26L68 34L102 19L136 24L169 13L205 5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="205" cy="5" r="4" fill="currentColor" />
+        </svg>
+        <p class="panel-label">Linked PRs 5 of 8</p>
+        <div class="link-segments" aria-hidden="true">{Array.from({ length: 8 }, () => <span></span>)}</div>
+        <div class="linked-pr">
+          <div><strong>Add roster states to the HQ page</strong><p>demo/agent-productivity</p></div>
+          <div class="linked-crew"><Buddy kind="codex" /><Buddy kind="claude" /><span>2 linked sessions</span></div>
+        </div>
+        <figcaption>Sample data</figcaption>
+      </figure>
+    </div>
+
+    <div class="check-in-question tokens-question">
+      <h3>Where<br class="wide-break" /> did the<br class="wide-break" /> tokens go?</h3>
+      <figure class="taped-panel tokens-panel" data-settle>
+        {tokenTotals.map(({ name, kind, total, split, models }) => (
+          <div class={`token-card ${kind}`}>
+            <p><Buddy kind={kind} size={26} /><strong>{name}</strong></p>
+            <span class="token-total">{total}</span>
+            <div class="model-bar" style={`--model-share: ${split}`} role="img" aria-label={models} title={models}><span></span></div>
+          </div>
+        ))}
+        <p class="provider-note">By model. Provider totals aren’t combined.</p>
+        <div class="plan-card">
+          <strong>41% of weekly limit</strong>
+          <p>Resets Nov 6</p>
+          <div class="limit-bar" aria-hidden="true"><span></span></div>
+        </div>
+        <figcaption>Sample data</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<script>
+  if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        target.classList.add('settle-in');
+        observer.unobserve(target);
+      }
+    }, { threshold: 0.22 });
+    document.querySelectorAll('[data-settle]').forEach((panel) => observer.observe(panel));
+  }
+</script>

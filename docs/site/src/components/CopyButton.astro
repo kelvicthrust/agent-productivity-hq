@@ -1,0 +1,50 @@
+---
+interface Props {
+  target: string;
+  label: string;
+}
+
+const { target, label } = Astro.props;
+---
+
+<hq-copy>
+  <button class="copy-button" type="button" data-copy-target={target} aria-label={label} hidden>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+      <rect x="5" y="5" width="9" height="9" rx="2" />
+      <path d="M11 3H4a1 1 0 0 0-1 1v7" stroke-linecap="round" />
+    </svg>
+    <span>Copy</span>
+  </button>
+  <span class="visually-hidden" role="status"></span>
+</hq-copy>
+
+<script>
+  class HqCopy extends HTMLElement {
+    connectedCallback() {
+      const button = this.querySelector<HTMLButtonElement>('button');
+      const text = button && document.getElementById(button.dataset.copyTarget ?? '');
+      const label = button?.querySelector('span');
+      const status = this.querySelector('[role="status"]');
+      if (!button || !text || !label || !status || !navigator.clipboard) return;
+
+      let reset: ReturnType<typeof setTimeout>;
+      button.hidden = false;
+      button.addEventListener('click', async () => {
+        clearTimeout(reset);
+        try {
+          await navigator.clipboard.writeText(text.textContent ?? '');
+          label.textContent = 'Copied';
+          status.textContent = 'Copied to clipboard.';
+        } catch {
+          const selection = window.getSelection();
+          selection?.selectAllChildren(text);
+          label.textContent = 'Selected';
+          status.textContent = 'Could not copy automatically. Copy the selected text.';
+        }
+        reset = setTimeout(() => { label.textContent = 'Copy'; status.textContent = ''; }, 2400);
+      });
+    }
+  }
+
+  customElements.define('hq-copy', HqCopy);
+</script>

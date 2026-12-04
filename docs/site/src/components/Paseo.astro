@@ -1,0 +1,67 @@
+---
+import { links } from '../data/links';
+import { assets } from '../data/paths';
+---
+
+<div class="showcase not-content paseo-showcase">
+  <section class="site-width paseo-hero" aria-labelledby="_top">
+    <div class="paseo-pitch">
+      <div class="paseo-title" aria-hidden="true">Agent HQ<br /> for Paseo</div>
+      <p>Open the illustrated HQ from your Paseo sidebar. See which coding agents are busy, who is helping them, and which workspaces need your answer.</p>
+      <a href={links.paseoPlugin} class="site-button primary">Get it for Paseo</a>
+    </div>
+
+    <figure class="paseo-screenshot">
+      <div class="window-chrome">
+        <div class="window-buttons" aria-hidden="true"><span></span><span></span><span></span></div>
+        <span>Paseo</span>
+      </div>
+      <img src={assets.paseo} width="1536" height="1200" alt="Agent HQ open in the Paseo desktop sidebar, with illustrated agent rooms above a live roster." fetchpriority="high" />
+      <figcaption>Invented sessions</figcaption>
+    </figure>
+  </section>
+
+  <section class="showcase-section site-width paseo-features" aria-labelledby="plugin-adds">
+    <div class="section-copy">
+      <h2 id="plugin-adds">What the plugin adds</h2>
+      <ul class="feature-list">
+        <li><strong>Agent HQ in the sidebar.</strong> Open HQ, setup, and reports without leaving Paseo.</li>
+        <li><strong>Illustrated HQ.</strong> See live agents and their helper relationships, including supported sessions started outside Paseo.</li>
+        <li><strong>Needs your answer.</strong> On supported Paseo clients, a workspace badge marks a pending question or approval.</li>
+        <li><strong>Account limits.</strong> See weekly quota reports from Paseo when available.</li>
+      </ul>
+    </div>
+    <figure class="paseo-phone">
+      <img src={assets.paseoMobile} width="390" height="940" alt="Agent HQ on a phone in Paseo, showing illustrated agent rooms stacked on the logbook page." loading="lazy" decoding="async" />
+      <figcaption>Invented sessions</figcaption>
+    </figure>
+  </section>
+
+  <section class="showcase-section site-width paseo-install" aria-labelledby="install-plugin">
+    <div>
+      <h2 id="install-plugin">Install Agent HQ</h2>
+      <ol class="setup-steps">
+        <li>Use Paseo 0.16.1 or later and install <a href={links.paseoPlugin}>Agent HQ from the plugin directory</a> on the Apple Silicon Mac that runs your agents.</li>
+        <li>Select that Mac in Paseo, then click <strong>Agent HQ</strong> in the sidebar.</li>
+        <li>Review the sources HQ found in Setup, optionally connect GitHub and select repositories, then choose <strong>Finish setup</strong>.</li>
+      </ol>
+      <a class="text-link" href={links.paseoSetup}>Read the Paseo setup guide <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="runtime-note">
+      <h3>If you need Node.js</h3>
+      <p>If Paseo can’t find a compatible Node.js runtime, choose <strong>Install runtime</strong>. That action downloads the official Node.js ARM64 archive from nodejs.org, verifies it against a pinned SHA-256, and installs a private copy.</p>
+    </div>
+  </section>
+
+  <section class="showcase-section site-width paseo-access" aria-labelledby="dashboard-access">
+    <div>
+      <h2 id="dashboard-access">Open the full dashboard</h2>
+      <p>Choose <strong>Open full dashboard</strong> beside Refresh to open HQ in your browser using your existing Paseo permissions and the host owner’s Tailscale identity.</p>
+    </div>
+    <div>
+      <h3>Owner settings</h3>
+      <p>To reset HQ or change Claude Code settings, choose <strong>Sources &amp; repos → Open owner settings</strong> and enter the Mac owner’s unlock code.</p>
+      <p class="disclosure-note">Clients with Paseo daemon management permission can read and manage HQ data on that Mac.</p>
+    </div>
+  </section>
+</div>

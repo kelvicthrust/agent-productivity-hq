@@ -1,0 +1,20 @@
+---
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import { links } from '../data/links';
+import { assets, pages } from '../data/paths';
+
+const { id } = Astro.locals.starlightRoute.entry;
+---
+
+<div class="site-nav site-width">
+  <a class="site-brand" href={pages.home} aria-current={id === '' ? 'page' : undefined}>
+    <img src={assets.logo} alt="" width="28" height="28" />
+    <span>Agent Productivity HQ</span>
+  </a>
+  <nav aria-label="Site">
+    <a href={pages.paseo} aria-current={id === 'paseo' ? 'page' : undefined}>Paseo</a>
+    <a href={pages.whatsNew} aria-current={id === 'whats-new' ? 'page' : undefined}>What’s new</a>
+    <a href={links.repo}>GitHub</a>
+  </nav>
+  <ThemeSelect />
+</div>

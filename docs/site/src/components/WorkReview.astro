@@ -1,0 +1,43 @@
+---
+import CopyButton from './CopyButton.astro';
+
+const update = [
+  {
+    summary: 'Agent Productivity HQ added roster states for agents that need an answer.',
+    session: 'Build the HQ page · Claude Code',
+    pr: 'demo/agent-productivity #18 · Add roster states to the HQ page',
+  },
+  {
+    summary: 'Agent Toolkit clarified its shared instructions for handoffs.',
+    session: 'Sync shared instructions · Codex',
+    pr: 'demo/agent-toolkit #12 · Clarify handoff instructions',
+  },
+  {
+    summary: 'Agent Productivity HQ documented the release steps.',
+    session: 'Release notes · Codex',
+    pr: 'demo/agent-productivity #19 · Document release steps',
+  },
+];
+---
+
+<figure class="review-card">
+  <div class="review-top">
+    <div><h3>Team update</h3><p>This week · 2 repositories</p></div>
+    <div class="review-copy"><CopyButton target="sample-update" label="Copy the sample update" /></div>
+  </div>
+  <ul class="review-bullets">
+    {update.map(({ summary, session, pr }) => (
+      <li>
+        <details>
+          <summary>{summary}</summary>
+          <dl class="review-evidence">
+            <div><dt>Session</dt><dd>{session}</dd></div>
+            <div><dt>PR</dt><dd>{pr}</dd></div>
+          </dl>
+        </details>
+      </li>
+    ))}
+  </ul>
+  <pre id="sample-update" class="visually-hidden" aria-hidden="true">{['Team update, this week', ...update.map(({ summary }) => `- ${summary}`)].join('\n')}</pre>
+  <figcaption>Sample data</figcaption>
+</figure>
