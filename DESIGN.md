@@ -54,6 +54,10 @@ This is the experience brief and artifact index for the MVP defined in [PRODUCT.
 - **Account-reported usage** places the repo-scope badge beside the heading. Show weekly utilization,
   reset times and freshness for each provider, with Claude’s five-hour window always in view.
   Offer a Sources link when the account needs connection.
+- **Weekly subscription quota** in the Paseo plugin and its browser dashboard shows
+  **N% used this week** for the headline reading. Round displayed Antigravity percentages up to
+  a whole percent in the headline and model-group windows. Show the headline's model-group label,
+  when present, beneath the percentage.
 - **Source status** distinguishes availability, the last attempt, the last success and retained
   records. Use **Needs a password** and **Not running** for Paseo. Reserve **Access denied** for
   unreadable local history. A refresh banner describes an actual failed attempt and mentions

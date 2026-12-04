@@ -1,17 +1,33 @@
 # Antigravity support in Agent HQ
 
-The first target is Antigravity CLI usage on the HQ host and read-only enrichment from Paseo. **Antigravity** identifies the harness. **Gemini 4 Neon** identifies a model, and HQ uses the model recorded for the relevant activity. The [ACP-only boundary](../tech/data-and-sources.md#antigravity-integration-boundary) applies across the accepted rollout. Each capability must satisfy the checks in the [implementation plan](../implementation/antigravity-plan.md).
+HQ reports retained Antigravity CLI usage from the installation host and reads agent snapshots
+and plan limits from Paseo. **Antigravity** is the harness. **Gemini 4 Neon** is one model, and HQ
+reports the model recorded for each activity. The
+[ACP-only boundary](../tech/data-and-sources.md#antigravity-integration-boundary) governs any runtime
+invocation.
 
 ## What the user can see
 
-| Surface | Rollout behavior |
+| Surface | Current behavior |
 | --- | --- |
-| Setup and Sources & repos | Discover the CLI and candidate local records without starting Antigravity or requesting sign-in. Show each checked surface, the last check and any incomplete scans. History, token totals and plan limits are unavailable until their checks pass. Once the CLI history is imported, Sources names the recorded categories (input, output and cache reads) and says that thinking tokens, cache writes and plan limits are unavailable; the Usage ledger shows their figures. |
-| Live HQ | Show Antigravity with a distinct label and matching scene art in the dashboard and Paseo. The passive phase reports existing snapshots and leaves Antigravity chat opening to Paseo. Join local activity on verified conversation identity once available. Mark local status as inferred and show reported approvals only where Paseo supplies them. |
-| Overview, Trends, and Usage | Add Antigravity to filters, per-harness metrics, charts and accessible equivalents, repo and session drill-downs, model breakdowns, and coverage. Show verified activity with its recorded token totals. **Antigravity total** is recorded input plus output from the retained CLI records, and **cache reads** appear beside it, are never added to it, and read unavailable when a step does not record them. Thinking tokens and cache writes are not recorded and have no figure. Any scope with a step that lacks a stored counter shows token totals as unavailable, never zero. Antigravity's totals sit beside the Codex and Claude Code totals and are never combined with them. ACP counters from individual prompts do not establish backfill or account coverage, and the totals cover only the records the CLI still holds. |
-| Delivery and Work Review evidence | Include verified Antigravity evidence in PR links and in reviews generated through eligible providers under the applicable consent. Reuse the current rules for suggested links, owner decisions, citations, and retention. Count a merged PR once and keep its session tokens separate. |
-| Subscription limits | In Paseo, show the weekly limits Paseo reports from an installed Antigravity quota source, with its window labels, reset times and freshness. Otherwise show plan limits as unavailable. HQ itself never queries Antigravity quota. [Boundary](../tech/data-and-sources.md#antigravity-integration-boundary) |
-| Generate with Neon | Keep unavailable until a task with a confirmed Neon model meets Work Review execution, evidence, account, and disclosure requirements. An eligible action uses the existing app session and Google-owned sign-in. It requires no Agent Memory or other tool access. |
+| Setup and Sources & repos | Discover transcript files on the host without starting Antigravity or requesting sign-in. Show checked locations, check time, and incomplete scans. App and IDE records are discovery-only. Sources names the CLI token categories and their coverage. |
+| Live HQ | Show a rabbit in the browser and Paseo for agents Paseo identifies as Antigravity, with the recorded model and thinking option when available. Use status and approvals supplied by the snapshot. Open a conversation from Paseo itself. |
+| Overview, Trends, and Usage | Filter by Antigravity and inspect charts, tables, models, and session records. The Antigravity total is recorded input plus output. Cache reads appear separately when every step in scope records them. Thinking and cache-write counts are unavailable. If a step lacks recorded input or output, the total for its scope is unavailable. Coverage is limited to retained CLI records. Totals are separate by provider, and Antigravity sessions appear under Unknown repo. |
+| Subscription limits | In the Paseo plugin and its browser dashboard, show current weekly limits from the host's configured Antigravity quota source, with model-group labels, reset times, and freshness. Without a current Paseo reading, show plan limits as unavailable. |
+
+## Capabilities that still require verification
+
+- **Session attribution and Work Review evidence.** Imported CLI records are used for reporting.
+  Joining live activity to local history requires verified conversation identity. Adding Antigravity
+  to PR links or Work Review session evidence requires verified evidence and the applicable consent,
+  with the existing rules for suggestions, owner decisions, citations, and retention. Count each
+  merged PR once and keep its session tokens separate.
+- **Generate with Neon.** An eligible action must verify the selected Neon model and meet Work Review
+  execution, evidence, account, and disclosure requirements. It uses the existing app session and
+  Google-owned sign-in and requires no Agent Memory or other tool access.
+
+The [implementation plan](../implementation/antigravity-plan.md) records the checks for each
+capability.
 
 ## Scope of ACP-only support
 

@@ -1,6 +1,6 @@
 # Agent Productivity HQ
 
-Private, local dashboard for merged GitHub PRs and Codex/Claude Code usage. Read the
+Private, local dashboard for merged GitHub PRs, agent activity, and recorded usage. Read the
 [README](README.md) for first launch, the [local setup guide](docs/delivery/setup.md) for
 configuration and recovery, the [publishing runbook](docs/delivery/publishing.md) for release steps, and the [Delivery handoff](docs/archive/delivery/handoff.md) for the candidate
 and assessment limits. This file is a task map; detailed decisions stay in their owning documents.
@@ -44,7 +44,8 @@ Every in-app action must be available and manageable from the surface where it
 is offered, using the app's existing authorized session. Never create a separate
 unlock screen, unlock code, or owner-browser detour for an in-app action. Show
 required consent in context and use the provider's own sign-in when required.
-See the [in-app action requirement](PRODUCT.md#in-app-actions).
+See the [in-app action requirement](PRODUCT.md#in-app-actions) and the
+[documented Paseo exception for Claude Code settings](docs/tech/design-to-code.md#browser-and-paseo-visual-verification).
 
 Keep local usage and account reports separate. Paseo adds enrichment, never tokens. Count a PR once
 regardless of its linked sessions, and never allocate session tokens to PRs. Read transcript content in memory only. Retain permitted metadata and evidence identifiers. The [Work Review](docs/tech/data-and-sources.md#work-review) contract defines what the selected provider receives and which derived notes and reports HQ can retain. Preserve loopback-only
