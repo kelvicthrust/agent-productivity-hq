@@ -21,6 +21,7 @@ import {
   resolveUsageScope,
 } from '../../../src/server/services/usage.ts';
 import { tempDir } from '../../server/helpers.ts';
+import { addEvent, addSession } from '../../server/usage/helpers.ts';
 import { everythingStored, FORBIDDEN, startMachine, T0, TZ } from './helpers.ts';
 
 const id = '12345678-1234-1234-1234-123456789abc';
@@ -180,6 +181,10 @@ it('reports recorded input and output with cache reads apart, per scope, and no 
   const ctx = { nowMs: T0, timezone: TZ };
   const filters = { start: '2026-11-05', end: '2026-11-05', provider: 'antigravity' };
   try {
+    const absent = buildOverview(db, filters, ctx);
+    expect(absent.kpis.rootSessions).toEqual({ value: null });
+    expect(absent.kpis.childAgents).toEqual({ value: null });
+
     writeFileSync(file, line(5, old) + line(6, T0, { model: undefined }));
     await machine.refresh();
     const scope = resolveUsageScope(db, filters, ctx);
@@ -199,10 +204,30 @@ it('reports recorded input and output with cache reads apart, per scope, and no 
         localTokens: {
           antigravity: { coverage: 'partial', value: 30, coveredFrom: '2026-11-05' },
         },
-        rootSessions: { value: null, unknownRelationship: 1 },
+        rootSessions: {
+          value: 0,
+          unknownRelationship: 1,
+          crew: [],
+          note: 'From retained Antigravity CLI records',
+        },
+        childAgents: {
+          value: 0,
+          paseo: 0,
+          native: 0,
+          crew: [],
+          note: 'From retained Antigravity CLI records',
+        },
       },
       repoRows: [expect.objectContaining({ group: 'unknown', tokens: { antigravity: 30 } })],
     });
+    // Dates before retained CLI coverage stay unavailable (null), never counted as zero.
+    const beforeHistory = buildOverview(
+      db,
+      { start: '2026-11-01', end: '2026-11-01', provider: 'antigravity' },
+      ctx,
+    );
+    expect(beforeHistory.kpis.rootSessions).toEqual({ value: null });
+    expect(beforeHistory.kpis.childAgents).toEqual({ value: null });
     expect(buildSeries(db, filters, ctx)).toMatchObject({
       antigravity: activity,
       buckets: [
@@ -482,14 +507,114 @@ it('records a subagent the CLI says it created as a native child without moving 
       },
     ]);
     expect(Object.values(everythingStored(machine.db)).join('\n')).not.toMatch(FORBIDDEN);
-    // Overview's session KPIs need covered Codex or Claude Code history, so this view includes them with no sessions.
+    // Antigravity-only Overview counts retained CLI sessions and includes rabbit crew icons without Codex/Claude coverage.
+    const antigravityOverview = buildOverview(machine.db, filters, ctx);
+    expect(antigravityOverview.kpis.rootSessions).toEqual({
+      value: 0,
+      unknownRelationship: 1,
+      crew: [],
+      note: 'From retained Antigravity CLI records',
+    });
+    expect(antigravityOverview.kpis.childAgents).toEqual({
+      value: 1,
+      native: 1,
+      paseo: 0,
+      crew: ['antigravity'],
+      note: 'From retained Antigravity CLI records',
+    });
+    expect(antigravityOverview.kpis.localTokens?.antigravity?.value).toBe(15 + 107);
+
+    const allFilters = { ...filters, provider: 'all' };
+    const partialAll = buildOverview(machine.db, allFilters, ctx);
+    expect(partialAll.kpis.rootSessions).toEqual(antigravityOverview.kpis.rootSessions);
+    expect(partialAll.kpis.childAgents).toEqual(antigravityOverview.kpis.childAgents);
+
+    // When a retained conversation fails refresh (truncated JSON), the counts qualify from the last verified read.
+    writeFileSync(parentFile, invoke(5, T0) + created(6, T0, child) + '{');
+    machine.tick(500);
+    await machine.refresh();
+    const staleOverview = buildOverview(machine.db, filters, ctx);
+    expect(staleOverview.kpis.rootSessions).toEqual({
+      value: 0,
+      unknownRelationship: 1,
+      crew: [],
+      note: 'From the last verified read',
+    });
+    expect(staleOverview.kpis.childAgents).toEqual({
+      value: 1,
+      native: 1,
+      paseo: 0,
+      crew: ['antigravity'],
+      note: 'From the last verified read',
+    });
+
+    const staleAll = buildOverview(machine.db, allFilters, ctx);
+    expect(staleAll.kpis.rootSessions).toEqual(staleOverview.kpis.rootSessions);
+    expect(staleAll.kpis.childAgents).toEqual(staleOverview.kpis.childAgents);
+    const future = buildOverview(
+      machine.db,
+      { ...allFilters, start: '2026-11-06', end: '2026-11-06' },
+      ctx,
+    );
+    expect(future.kpis.rootSessions).toEqual({ value: null });
+    expect(future.kpis.childAgents).toEqual({ value: null });
+
+    const codexRoot = addSession(machine.db, { id: 100, startedAt: T0 - 1_000 });
+    const codexChild = addSession(machine.db, {
+      id: 101,
+      kind: 'child',
+      parent: codexRoot,
+      basis: 'paseo',
+      startedAt: T0,
+    });
+    addEvent(machine.db, { session: codexRoot, at: T0, input: 1 });
+    addEvent(machine.db, { session: codexChild, at: T0, input: 2 });
+    // A first import can commit files before its coverage is published. The qualified counts still describe only Antigravity.
+    const importing = buildOverview(machine.db, allFilters, ctx);
+    expect([importing.kpis.rootSessions, importing.kpis.childAgents]).toEqual([
+      staleOverview.kpis.rootSessions,
+      staleOverview.kpis.childAgents,
+    ]);
+
+    // When Codex/Claude also cover the period, All-providers Overview omits the Antigravity-only note and keeps rabbit crew icons.
     machine.db.exec(`
       UPDATE source_state SET status = 'ok', oldest_event_at = ${T0 - 30 * 86_400_000},
         last_success_at = ${T0}, last_attempt_result = 'succeeded'
         WHERE source_id IN ('codex', 'claude');
     `);
-    const overview = buildOverview(machine.db, { ...filters, provider: 'all' }, ctx);
-    expect(overview.kpis.childAgents).toMatchObject({ value: 1, native: 1, paseo: 0 });
+    const overview = buildOverview(machine.db, allFilters, ctx);
+    expect(overview.kpis.rootSessions).toEqual({
+      value: 1,
+      unknownRelationship: 1,
+      crew: ['codex'],
+    });
+    expect(overview.kpis.childAgents).toEqual({
+      value: 2,
+      native: 1,
+      paseo: 1,
+      crew: ['codex', 'antigravity'],
+    });
+    // Even with >10 newer Codex/Claude children, crew (capped at 10) still keeps an Antigravity entry visible.
+    for (let i = 0; i < 11; i += 1) {
+      const idNum = 200 + i;
+      const extraChild = addSession(machine.db, {
+        id: idNum,
+        provider: i % 2 === 0 ? 'codex' : 'claude',
+        kind: 'child',
+        parent: codexRoot,
+        basis: 'paseo',
+        startedAt: T0 + (i + 1) * 1_000,
+      });
+      addEvent(machine.db, {
+        session: extraChild,
+        at: T0 + (i + 1) * 1_000,
+        input: 1,
+      });
+    }
+    const crowded = buildOverview(machine.db, allFilters, ctx);
+    expect(crowded.kpis.childAgents?.value).toBe(13);
+    expect(crowded.kpis.childAgents?.crew).toHaveLength(10);
+    expect(crowded.kpis.childAgents?.crew).toContain('antigravity');
     expect(overview.kpis.localTokens?.antigravity?.value).toBe(15 + 107);
     expect(buildRecords(machine.db, filters, { limit: 30 }, ctx).sessions).toEqual([
       expect.objectContaining({
@@ -696,7 +821,8 @@ it('lists a native subagent and its Paseo-linked parent as orphans of the same g
     // The parent is now a Paseo child whose own parent is not a root, so the subagent and its parent are both orphans of the
     // same group. The browser and Paseo label for that case is covered in test/client/usageTree.test.ts and the plugin tests.
     const filters = { start: '2026-11-05', end: '2026-11-05', provider: 'antigravity' };
-    const scope = resolveUsageScope(db, filters, { nowMs: T0, timezone: TZ });
+    const ctx = { nowMs: T0, timezone: TZ };
+    const scope = resolveUsageScope(db, filters, ctx);
     const { orphans = [] } = buildRoots(db, scope, { groupKey: '__unknown', limit: 15 });
     const subagent = orphans.find(
       ({ relationshipLabel }) => relationshipLabel === 'Native subagent',
@@ -705,6 +831,13 @@ it('lists a native subagent and its Paseo-linked parent as orphans of the same g
     expect(orphans).toContainEqual(
       expect.objectContaining({ id: subagent?.parentId, kind: 'child' }),
     );
+    expect(buildOverview(db, filters, ctx).kpis.childAgents).toEqual({
+      value: 2,
+      paseo: 1,
+      native: 1,
+      crew: ['antigravity', 'antigravity'],
+      note: 'From retained Antigravity CLI records',
+    });
   } finally {
     machine.close();
   }

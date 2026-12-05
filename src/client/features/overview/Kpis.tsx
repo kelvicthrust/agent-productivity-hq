@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { ActivityProvider, Provider } from '../../../shared/contracts/common';
+import type { ActivityProvider } from '../../../shared/contracts/common';
 import { formatDayLong } from '../../../shared/domain/periods';
 import { PROVIDER_NAMES, deliveryScopeLabel, usageScopeLabel } from '../../../shared/domain/scope';
 import { Buddy } from '../../components/Buddy';
@@ -252,9 +252,32 @@ function LocalTokens({ data, trend }: { data: Overview; trend: Trend }) {
 
 // ---- Root sessions and child agents -----------------------------------------------------------------------------------------
 
+/** Keeps recency order while making sure every distinct provider present in `crew` gets a visible slot. */
+function selectCrew(providers: readonly ActivityProvider[], max: number): ActivityProvider[] {
+  if (providers.length <= max) return [...providers];
+  const shown = providers.slice(0, max);
+  const seen = new Set(shown);
+  for (const provider of providers.slice(max)) {
+    if (seen.has(provider)) continue;
+    const counts = new Map<ActivityProvider, number>();
+    for (const item of shown) counts.set(item, (counts.get(item) ?? 0) + 1);
+    let replaceAt = -1;
+    for (let i = shown.length - 1; i >= 0; i -= 1) {
+      if ((counts.get(shown[i]!) ?? 0) > 1) {
+        replaceAt = i;
+        break;
+      }
+    }
+    if (replaceAt === -1) break;
+    shown[replaceAt] = provider;
+    seen.add(provider);
+  }
+  return shown;
+}
+
 /** One buddy per session (the API sends up to ten), the first few as a small cluster, then "+N" for the rest. Decorative: the count is the figure. */
-function CrewRow({ providers, total }: { providers: readonly Provider[]; total: number }) {
-  const shown = providers.slice(0, COPY.crewMax);
+function CrewRow({ providers, total }: { providers: readonly ActivityProvider[]; total: number }) {
+  const shown = selectCrew(providers, COPY.crewMax);
   const more = total - shown.length;
   if (shown.length === 0) return null;
   return (
@@ -263,6 +286,24 @@ function CrewRow({ providers, total }: { providers: readonly Provider[]; total: 
         <Buddy key={index} kind={provider} size={16} />
       ))}
       {more > 0 && <span className="text-caption text-ink-muted">+{more}</span>}
+    </span>
+  );
+}
+
+function sessionNoteFor(
+  note: 'From retained Antigravity CLI records' | 'From the last verified read' | undefined,
+): string | undefined {
+  if (note === 'From retained Antigravity CLI records') return COPY.sessionNote.retainedCli;
+  if (note === 'From the last verified read') return COPY.sessionNote.lastVerifiedRead;
+  return undefined;
+}
+
+function sessionMeta(primary: string, note: string | undefined): ReactNode {
+  if (!note) return primary;
+  return (
+    <span className="flex flex-col gap-0.5">
+      <span>{primary}</span>
+      <span>{note}</span>
     </span>
   );
 }
@@ -277,7 +318,7 @@ function RootSessions({ data }: { data: Overview }) {
       scope={copy.scope}
       meta={
         roots?.value != null || roots?.unknownRelationship
-          ? copy.unknown(roots.unknownRelationship ?? 0)
+          ? sessionMeta(copy.unknown(roots.unknownRelationship ?? 0), sessionNoteFor(roots.note))
           : undefined
       }
       className={PLACEMENT.roots}
@@ -308,7 +349,14 @@ function ChildAgents({ data }: { data: Overview }) {
     <KpiCard
       label={copy.label}
       scope={copy.scope}
-      meta={agents?.value == null ? undefined : copy.split(agents.paseo ?? 0, agents.native ?? 0)}
+      meta={
+        agents?.value == null
+          ? undefined
+          : sessionMeta(
+              copy.split(agents.paseo ?? 0, agents.native ?? 0),
+              sessionNoteFor(agents.note),
+            )
+      }
       className={PLACEMENT.children}
     >
       {agents?.value == null ? (

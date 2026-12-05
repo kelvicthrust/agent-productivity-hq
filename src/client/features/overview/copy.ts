@@ -61,6 +61,10 @@ export const OVERVIEW_COPY = {
       scope: 'Known parent, active in period',
       split: (paseo: number, native: number) => `Paseo ${int(paseo)} · native ${int(native)}`,
     },
+    sessionNote: {
+      retainedCli: 'From retained Antigravity CLI records',
+      lastVerifiedRead: 'From the last verified read',
+    },
     /** Buddies are drawn up to here, as a small cluster; the rest are counted ("+12"). */
     crewMax: 3,
   },

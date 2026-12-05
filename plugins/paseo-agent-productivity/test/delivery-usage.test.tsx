@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { NativeRequest } from '../client/native-api.ts';
 import { NativeDelivery } from '../client/native-delivery.tsx';
+import { NativeOverview } from '../client/native-overview.tsx';
 import {
   ReportingFilters,
   ReportingProvider,
@@ -25,7 +26,10 @@ import type { PullRequest, Session } from '../shared/report-contracts.ts';
 
 const { openExternalUrl } = vi.hoisted(() => ({ openExternalUrl: vi.fn() }));
 vi.mock('@getpaseo/plugin/client', () => ({ openExternalUrl, useRpc: vi.fn() }));
-vi.mock('@getpaseo/plugin/client/ui', () => ({ Icon: () => null }));
+vi.mock('@getpaseo/plugin/client/ui', () => ({
+  Icon: ({ icon }: { icon?: { svg?: string } }) =>
+    icon?.svg ? <span data-buddy-svg={icon.svg} /> : null,
+}));
 vi.mock('react-native', () => {
   const Container = ({
     children,
@@ -586,4 +590,96 @@ it('labels each orphan row by the location of its immediate parent', async () =>
   expect(screen.getAllByText(/parent under Unknown relationship/)).toHaveLength(1);
   expect(screen.getAllByText(/parent outside current filters/)).toHaveLength(1);
   expect(screen.getAllByText(/parent listed in this group/)).toHaveLength(1);
+});
+
+it('shows Antigravity Overview session counts, rabbit crew icons, and partial/stale qualifiers', async () => {
+  const overviewFor = (
+    note: 'From retained Antigravity CLI records' | 'From the last verified read',
+  ) => ({
+    scope: {
+      start: '2026-11-02',
+      end: '2026-11-08',
+      gran: 'day',
+      repos: [],
+      provider: 'antigravity',
+      author: 'mine',
+      timezone: 'America/Los_Angeles',
+    },
+    linkHealth: { state: 'fresh', lastSuccessfulAt: mergedAt },
+    kpis: {
+      mergedPrs: { value: 0, delivery: 'ok' },
+      linkedPrs: { value: 0, of: 0, suggestedOnly: 0 },
+      localTokens: {
+        antigravity: {
+          coverage: note === 'From the last verified read' ? 'stale' : 'partial',
+          value: 122,
+          ...(note === 'From the last verified read' ? { note } : {}),
+        },
+      },
+      rootSessions: { value: 0, unknownRelationship: 2, crew: [], note },
+      childAgents: {
+        value: 4,
+        paseo: 1,
+        native: 3,
+        crew: ['antigravity', 'antigravity', 'antigravity', 'antigravity'],
+        note,
+      },
+    },
+    coverage: { sources: [], github: { tracked: 0, inaccessible: 0 }, accounts: [] },
+    accounts: [],
+    repoRows: [],
+    recentPrs: [],
+    periodMergedCount: 0,
+    trueZero: false,
+  });
+
+  let current = overviewFor('From retained Antigravity CLI records');
+  const request = vi.fn(async (operation) => {
+    if (operation === 'overview') return current;
+    if (operation === 'series') return { buckets: [] };
+    if (operation === 'paseoQuota') return { available: false, reports: [] };
+    return null;
+  });
+
+  reporting(<NativeOverview workReview={null} />, request);
+  await screen.findByText('2 with unknown relationship');
+  expect(screen.getByText('Paseo 1 · native 3')).toBeTruthy();
+  expect(screen.getAllByText('From retained Antigravity CLI records')).toHaveLength(2);
+  expect(screen.getByText('+1')).toBeTruthy();
+  // 3 rabbit buddies in Child agents CrewRow + 1 rabbit buddy in Recorded local tokens ledger.
+  const svgs = [...document.querySelectorAll('[data-buddy-svg]')];
+  expect(svgs.length).toBeGreaterThanOrEqual(4);
+
+  cleanup();
+  current = overviewFor('From the last verified read');
+  reporting(<NativeOverview workReview={null} />, request);
+  await screen.findByText('2 with unknown relationship');
+  expect(screen.getAllByText('From the last verified read')).toHaveLength(2);
+
+  cleanup();
+  current = {
+    ...overviewFor('From retained Antigravity CLI records'),
+    scope: { ...overviewFor('From retained Antigravity CLI records').scope, provider: 'all' },
+    kpis: {
+      ...overviewFor('From retained Antigravity CLI records').kpis,
+      localTokens: {
+        codex: { coverage: 'ok', value: 100 },
+        claude: { coverage: 'ok', value: 200 },
+      },
+      childAgents: {
+        value: 4,
+        paseo: 2,
+        native: 2,
+        crew: ['codex', 'claude', 'codex', 'antigravity'],
+      },
+    },
+  };
+  reporting(<NativeOverview workReview={null} />, request);
+  await screen.findByText('Paseo 2 · native 2');
+  expect(screen.getByText('+1')).toBeTruthy();
+  // The Antigravity rabbit SVG uses its distinct ear/head silhouette path (M5.4 10.7...).
+  const mixedSvgs = [...document.querySelectorAll('[data-buddy-svg]')].map(
+    (el) => el.getAttribute('data-buddy-svg') ?? '',
+  );
+  expect(mixedSvgs.some((svg) => svg.includes('M5.4 10.7'))).toBe(true);
 });

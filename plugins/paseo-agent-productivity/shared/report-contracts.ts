@@ -354,7 +354,9 @@ export interface OverviewResponse {
       | {
           value?: number | null | undefined;
           unknownRelationship?: number | undefined;
-          crew?: Provider[] | undefined;
+          crew?: ActivityProvider[] | undefined;
+          note?:
+            'From retained Antigravity CLI records' | 'From the last verified read' | undefined;
         }
       | undefined;
     childAgents?:
@@ -362,7 +364,9 @@ export interface OverviewResponse {
           value?: number | null | undefined;
           paseo?: number | undefined;
           native?: number | undefined;
-          crew?: Provider[] | undefined;
+          crew?: ActivityProvider[] | undefined;
+          note?:
+            'From retained Antigravity CLI records' | 'From the last verified read' | undefined;
         }
       | undefined;
   };
