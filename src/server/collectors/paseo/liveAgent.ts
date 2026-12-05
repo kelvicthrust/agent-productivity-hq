@@ -67,7 +67,7 @@ function text(value: unknown): string | null {
 }
 
 export function liveProvider(provider: string): HqProvider {
-  return provider === 'antigravity' ? provider : normaliseProvider(provider);
+  return normaliseProvider(provider);
 }
 
 const MODEL_ID = /^[a-z0-9][a-z0-9._/-]{0,79}$/i;
@@ -97,7 +97,8 @@ export function readLiveAgent(entry: unknown, now: number): LiveAgent | null {
   const sessionId = fits(text(runtimeSessionId), MAX_LIVE_ID_CHARS);
   const provider = clipped(text(agent.provider), MAX_LIVE_TITLE_CHARS) ?? '';
   const antigravity = provider === 'antigravity';
-  const runtimeMatches = runtime?.provider === undefined || runtime.provider === provider;
+  const runtimeMatches =
+    runtime?.provider === undefined || runtime.provider === null || runtime.provider === provider;
   const model = antigravity
     ? (text(runtimeMatches ? runtime?.model : null) ?? text(agent.model))
     : null;
