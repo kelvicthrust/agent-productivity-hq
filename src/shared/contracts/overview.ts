@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import {
+  ActivityProvider,
   AntigravityActivity,
   DeliveryCoverage,
   Instant,
   Int,
-  Provider,
   Scope,
   TokenCount,
 } from './common.ts';
@@ -13,6 +13,11 @@ import { LinkHealth } from './link-health.ts';
 import { PullRequest } from './prs.ts';
 import { AccountStatus, SourceStatus } from './sources.ts';
 import { ProviderKpi } from './usage.ts';
+
+const SessionCountNote = z.enum([
+  'From retained Antigravity CLI records',
+  'From the last verified read',
+]);
 
 export const OverviewResponse = z.object({
   scope: Scope,
@@ -50,7 +55,8 @@ export const OverviewResponse = z.object({
       .object({
         value: Int.nullable().optional(),
         unknownRelationship: Int.optional(),
-        crew: z.array(Provider).max(10).optional(),
+        crew: z.array(ActivityProvider).max(10).optional(),
+        note: SessionCountNote.optional(),
       })
       .optional(),
     childAgents: z
@@ -58,7 +64,8 @@ export const OverviewResponse = z.object({
         value: Int.nullable().optional(),
         paseo: Int.optional(),
         native: Int.optional(),
-        crew: z.array(Provider).max(10).optional(),
+        crew: z.array(ActivityProvider).max(10).optional(),
+        note: SessionCountNote.optional(),
       })
       .optional(),
   }),

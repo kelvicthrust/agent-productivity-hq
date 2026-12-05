@@ -1,5 +1,10 @@
 import type { z } from 'zod';
-import type { Provider, Scope, UsageCoverage } from '../../shared/contracts/common.ts';
+import type {
+  ActivityProvider,
+  Provider,
+  Scope,
+  UsageCoverage,
+} from '../../shared/contracts/common.ts';
 import type { OverviewResponse } from '../../shared/contracts/overview.ts';
 import type { PullRequest, RecordsResponse as RecordsSchema } from '../../shared/contracts/prs.ts';
 import type { SeriesResponse } from '../../shared/contracts/series.ts';
@@ -500,14 +505,16 @@ export function buildOverview(
       frame.sources[provider],
     );
   }
-  if (frame.antigravity) {
-    const recorded = antigravityCoverage(elapsed, frame.antigravity, today);
+  const antigravityRecorded = frame.antigravity
+    ? antigravityCoverage(elapsed, frame.antigravity, today)
+    : undefined;
+  if (frame.antigravity && antigravityRecorded) {
     const mine = facts.filter((fact) => fact.provider === 'antigravity');
     // A step without a counter makes the total unmeasured: the tile says so instead of printing a partial sum.
     const antigravityKpi: ProviderKpi = mine.some((fact) => fact.tokens === null)
-      ? { coverage: recorded, value: null, note: null, coveredFrom: null }
+      ? { coverage: antigravityRecorded, value: null, note: null, coveredFrom: null }
       : providerKpi(
-          recorded,
+          antigravityRecorded,
           mine.reduce((sum, fact) => sum + (fact.tokens ?? 0), 0),
           {
             found: frame.antigravity.coveredFrom !== null,
@@ -516,18 +523,61 @@ export function buildOverview(
         );
     // A stale Antigravity source means some retained conversation failed its last read, not that recent days are missing.
     localTokens.antigravity =
-      recorded === 'stale' && antigravityKpi.value != null
+      antigravityRecorded === 'stale' && antigravityKpi.value != null
         ? { ...antigravityKpi, note: 'From the last verified read' }
         : antigravityKpi;
   }
   // "No local records": no in-scope provider has covered dates, so a count of 0 would be a claim nobody can make.
-  const hasLocal = providers.some(
+  const hasStandardLocal = providers.some(
     (p) => coverage[p] !== 'none' && coverage[p] !== 'unavailable' && coverage[p] !== 'future',
   );
-  const roots = sumBy(facts, (f) => f.relationship === 'root');
-  const paseo = sumBy(facts, (f) => f.relationship === 'paseo');
-  const native = sumBy(facts, (f) => f.relationship === 'native');
-  const unknownRelationship = sumBy(facts, (f) => f.relationship === 'unknown');
+  const hasAntigravityLocal = antigravityRecorded === 'partial' || antigravityRecorded === 'stale';
+  const hasLocal = hasStandardLocal || hasAntigravityLocal;
+  const antigravityOnly = hasAntigravityLocal && !hasStandardLocal;
+  const sessionCountNote = antigravityOnly
+    ? antigravityRecorded === 'stale'
+      ? ('From the last verified read' as const)
+      : ('From retained Antigravity CLI records' as const)
+    : undefined;
+  // When only Antigravity has published coverage, scope session counts and crews to retained Antigravity records so
+  // mid-import Codex or Claude rows cannot leak into qualified Antigravity-only counts.
+  const sessionFacts = antigravityOnly
+    ? facts.filter((fact) => fact.provider === 'antigravity')
+    : facts;
+  const crewUsage = antigravityOnly ? { ...usage, providers: [], includeAntigravity: true } : usage;
+  const roots = sumBy(sessionFacts, (f) => f.relationship === 'root');
+  const paseo = sumBy(sessionFacts, (f) => f.relationship === 'paseo');
+  const native = sumBy(sessionFacts, (f) => f.relationship === 'native');
+  const unknownRelationship = sumBy(sessionFacts, (f) => f.relationship === 'unknown');
+
+  const crewFor = (relationship: 'root' | 'child'): ActivityProvider[] => {
+    const crew = readCrewProviders(db, crewUsage, relationship, CREW_LIMIT);
+    const present = new Set<ActivityProvider>();
+    for (const fact of sessionFacts) {
+      const matches =
+        relationship === 'root'
+          ? fact.relationship === 'root'
+          : fact.relationship === 'paseo' || fact.relationship === 'native';
+      if (matches && fact.sessions > 0) present.add(fact.provider);
+    }
+    const seen = new Set(crew);
+    for (const provider of present) {
+      if (seen.has(provider)) continue;
+      const counts = new Map<ActivityProvider, number>();
+      for (const item of crew) counts.set(item, (counts.get(item) ?? 0) + 1);
+      let replaceAt = -1;
+      for (let i = crew.length - 1; i >= 0; i -= 1) {
+        if ((counts.get(crew[i]!) ?? 0) > 1) {
+          replaceAt = i;
+          break;
+        }
+      }
+      if (replaceAt === -1) break;
+      crew[replaceAt] = provider;
+      seen.add(provider);
+    }
+    return crew;
+  };
 
   const kpis: OverviewResponse['kpis'] = {
     mergedPrs,
@@ -538,8 +588,9 @@ export function buildOverview(
     rootSessions: hasLocal
       ? {
           value: roots,
-          unknownRelationship: sumBy(facts, (f) => f.relationship === 'unknown'),
-          crew: readCrewProviders(db, usage, 'root', CREW_LIMIT),
+          unknownRelationship,
+          crew: crewFor('root'),
+          ...(sessionCountNote && { note: sessionCountNote }),
         }
       : { value: null, ...(unknownRelationship > 0 && { unknownRelationship }) },
     childAgents: hasLocal
@@ -547,7 +598,8 @@ export function buildOverview(
           value: paseo + native,
           paseo,
           native,
-          crew: readCrewProviders(db, usage, 'child', CREW_LIMIT),
+          crew: crewFor('child'),
+          ...(sessionCountNote && { note: sessionCountNote }),
         }
       : { value: null },
   };
@@ -586,7 +638,7 @@ export function buildOverview(
     repoRows: repoRows(db, frame, {
       usage,
       coverage,
-      antigravity: frame.antigravity && antigravityCoverage(elapsed, frame.antigravity, today),
+      antigravity: antigravityRecorded,
       prs,
       links,
     }),

@@ -199,4 +199,71 @@ describe('the crew cluster', () => {
     expect(tile('Root sessions').textContent).not.toContain('+');
     expect(tile('Child agents').querySelectorAll('svg')).toHaveLength(2);
   });
+
+  it('shows Antigravity session counts, rabbit crew icons, and partial/stale qualifiers', () => {
+    const antigravity = (
+      note: 'From retained Antigravity CLI records' | 'From the last verified read',
+    ) =>
+      ({
+        ...overview(['codex', 'claude'], 0),
+        scope: { ...filters, timezone: 'America/Los_Angeles', provider: 'antigravity' },
+        kpis: {
+          ...overview().kpis,
+          localTokens: {
+            antigravity: {
+              value: 122,
+              coverage: note === 'From the last verified read' ? 'stale' : 'partial',
+            },
+          },
+          rootSessions: { value: 0, unknownRelationship: 2, crew: [], note },
+          childAgents: {
+            value: 4,
+            paseo: 1,
+            native: 3,
+            crew: ['antigravity', 'antigravity', 'antigravity', 'antigravity'],
+            note,
+          },
+        },
+      }) as unknown as Overview;
+
+    show(antigravity('From retained Antigravity CLI records'));
+    const roots = tile('Root sessions');
+    expect(roots.textContent).toContain('0');
+    expect(roots.textContent).toContain('2 with unknown relationship');
+    expect(within(roots).getByText('From retained Antigravity CLI records')).toBeTruthy();
+    const children = tile('Child agents');
+    expect(children.textContent).toContain('4');
+    expect(children.textContent).toContain('Paseo 1 · native 3');
+    expect(within(children).getByText('From retained Antigravity CLI records')).toBeTruthy();
+    expect(children.querySelectorAll('svg')).toHaveLength(3);
+    expect(children.querySelector('[aria-hidden="true"]')?.textContent).toBe('+1');
+
+    cleanup();
+    show(antigravity('From the last verified read'));
+    expect(tile('Root sessions').textContent).toContain('From the last verified read');
+    expect(tile('Child agents').textContent).toContain('From the last verified read');
+  });
+
+  it('keeps an Antigravity rabbit visible when three newer Codex or Claude children come first', () => {
+    const mixed = {
+      ...overview(['codex', 'claude'], 2),
+      kpis: {
+        ...overview(['codex', 'claude'], 2).kpis,
+        childAgents: {
+          value: 4,
+          paseo: 2,
+          native: 2,
+          crew: ['codex', 'claude', 'codex', 'antigravity'],
+        },
+      },
+    } as unknown as Overview;
+
+    show(mixed);
+    const children = tile('Child agents');
+    const svgs = [...children.querySelectorAll('svg')];
+    expect(svgs).toHaveLength(3);
+    // The Antigravity rabbit uses the `fill-action` body class distinct from Codex and Claude.
+    expect(svgs.some((svg) => svg.innerHTML.includes('fill-action'))).toBe(true);
+    expect(children.querySelector('[aria-hidden="true"]')?.textContent).toBe('+1');
+  });
 });

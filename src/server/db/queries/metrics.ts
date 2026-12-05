@@ -163,18 +163,38 @@ export function readCrewProviders(
   filter: UsageFilter,
   relationship: 'root' | 'child',
   limit: number,
-): UsageProvider[] {
+): ActivityProvider[] {
+  const allowed: ActivityProvider[] = [
+    ...filter.providers,
+    ...(filter.includeAntigravity ? (['antigravity'] as const) : []),
+  ];
+  if (allowed.length === 0) return [];
+  const params: Param[] = [];
+  const activityChecks: string[] = [];
+  if (filter.providers.length > 0) {
+    activityChecks.push(
+      `EXISTS (SELECT 1 FROM usage_event ue WHERE ue.session_id = s.id AND ue.occurred_at >= ? AND ue.occurred_at < ?)`,
+    );
+    params.push(filter.fromMs, filter.toMs);
+  }
+  if (filter.includeAntigravity) {
+    activityChecks.push(
+      `EXISTS (SELECT 1 FROM antigravity_activity aa WHERE aa.session_id = s.id AND aa.occurred_at >= ? AND aa.occurred_at < ?)`,
+    );
+    params.push(filter.fromMs, filter.toMs);
+  }
   const conditions = [
     relationship === 'root'
       ? "s.kind = 'root'"
       : "s.kind = 'child' AND s.parent_session_id IS NOT NULL",
-    `EXISTS (SELECT 1 FROM usage_event ue WHERE ue.session_id = s.id AND ue.occurred_at >= ? AND ue.occurred_at < ?)`,
+    activityChecks.length === 1 ? activityChecks[0]! : `(${activityChecks.join(' OR ')})`,
   ];
-  const params: Param[] = [filter.fromMs, filter.toMs];
-  if (filter.providers.length === 0) return [];
-  if (filter.providers.length === 1) {
+  if (allowed.length === 1) {
     conditions.push('s.provider = ?');
-    params.push(filter.providers[0]!);
+    params.push(allowed[0]!);
+  } else if (allowed.length < 3) {
+    conditions.push(`s.provider IN (${allowed.map(() => '?').join(', ')})`);
+    params.push(...allowed);
   }
   if (filter.repos.length > 0) {
     conditions.push('s.repo_id IN (SELECT value FROM json_each(?))');
@@ -185,7 +205,7 @@ export function readCrewProviders(
       `SELECT s.provider AS provider FROM session s WHERE ${conditions.join(' AND ')}
         ORDER BY s.started_at DESC, s.id DESC LIMIT ?`,
     )
-    .all(...params, limit) as unknown as { provider: UsageProvider }[];
+    .all(...params, limit) as unknown as { provider: ActivityProvider }[];
   return rows.map((row) => row.provider);
 }
 

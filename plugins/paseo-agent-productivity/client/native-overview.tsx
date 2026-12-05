@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import type { Bucket, OverviewResponse, Provider } from '../shared/report-contracts.ts';
+import type { ActivityProvider, Bucket, OverviewResponse } from '../shared/report-contracts.ts';
 import { compactCount as compact } from '../shared/reporting-chart-utils.ts';
 import { formatRange } from '../shared/reporting-dates.ts';
 import { addDays, periodOf, weekEnd, weekStart } from '../shared/reporting-filters.ts';
@@ -295,9 +295,37 @@ function Unavailable({ children }: { children: ReactNode }) {
   );
 }
 
-function CrewRow({ crew = [], count }: { crew?: readonly Provider[] | undefined; count: number }) {
+function selectCrew(providers: readonly ActivityProvider[], max = 3): ActivityProvider[] {
+  if (providers.length <= max) return [...providers];
+  const shown = providers.slice(0, max);
+  const seen = new Set(shown);
+  for (const provider of providers.slice(max)) {
+    if (seen.has(provider)) continue;
+    const counts = new Map<ActivityProvider, number>();
+    for (const item of shown) counts.set(item, (counts.get(item) ?? 0) + 1);
+    let replaceAt = -1;
+    for (let i = shown.length - 1; i >= 0; i -= 1) {
+      if ((counts.get(shown[i]!) ?? 0) > 1) {
+        replaceAt = i;
+        break;
+      }
+    }
+    if (replaceAt === -1) break;
+    shown[replaceAt] = provider;
+    seen.add(provider);
+  }
+  return shown;
+}
+
+function CrewRow({
+  crew = [],
+  count,
+}: {
+  crew?: readonly ActivityProvider[] | undefined;
+  count: number;
+}) {
   const { reportCaption } = useReportStyles();
-  const shown = crew.slice(0, 3);
+  const shown = selectCrew(crew, 3);
   return (
     shown.length > 0 && (
       <View
@@ -312,6 +340,15 @@ function CrewRow({ crew = [], count }: { crew?: readonly Provider[] | undefined;
       </View>
     )
   );
+}
+
+function sessionNoteFor(
+  note: 'From retained Antigravity CLI records' | 'From the last verified read' | undefined,
+) {
+  if (note === 'From retained Antigravity CLI records')
+    return 'From retained Antigravity CLI records';
+  if (note === 'From the last verified read') return 'From the last verified read';
+  return undefined;
 }
 
 function ReportTextLink({
@@ -376,6 +413,15 @@ function Kpis({
     kpis.localTokens?.antigravity !== undefined,
   );
   const noSessions = merged?.delivery === 'future' ? periodNotHappened : 'No local records';
+  const sessionDetail = (primary: string, note: string | undefined): ReactNode =>
+    note ? (
+      <View style={{ gap: 2 }}>
+        <Text style={reportCaption}>{primary}</Text>
+        <Text style={reportCaption}>{note}</Text>
+      </View>
+    ) : (
+      primary
+    );
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
       <Tile
@@ -523,7 +569,10 @@ function Kpis({
         width={standard}
         detail={
           kpis.rootSessions?.value != null || kpis.rootSessions?.unknownRelationship
-            ? `${int(kpis.rootSessions.unknownRelationship ?? 0)} with unknown relationship`
+            ? sessionDetail(
+                `${int(kpis.rootSessions.unknownRelationship ?? 0)} with unknown relationship`,
+                sessionNoteFor(kpis.rootSessions.note),
+              )
             : undefined
         }
       >
@@ -545,7 +594,10 @@ function Kpis({
         detail={
           kpis.childAgents?.value == null
             ? undefined
-            : `Paseo ${int(kpis.childAgents.paseo ?? 0)} · native ${int(kpis.childAgents.native ?? 0)}`
+            : sessionDetail(
+                `Paseo ${int(kpis.childAgents.paseo ?? 0)} · native ${int(kpis.childAgents.native ?? 0)}`,
+                sessionNoteFor(kpis.childAgents.note),
+              )
         }
       >
         {kpis.childAgents?.value == null ? (

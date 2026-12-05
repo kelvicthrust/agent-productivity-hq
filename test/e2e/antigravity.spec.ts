@@ -57,11 +57,22 @@ for (const width of [1280, 390]) {
     ).toBeVisible();
 
     await page.goto(`${ORIGIN}/${scope}`);
-    const tokens = page.getByRole('region', { name: 'Summary metrics' });
-    await expect(tokens.getByText('Antigravity', { exact: true })).toBeVisible();
-    await expect(tokens.getByText('7', { exact: true })).toBeVisible();
-    await expect(tokens.getByText('From Nov 4, 2026 only')).toBeVisible();
-    await expect(page.getByText('Relationship unavailable', { exact: true })).toBeVisible();
+    const metrics = page.getByRole('region', { name: 'Summary metrics' });
+    await expect(metrics.getByText('Antigravity', { exact: true })).toBeVisible();
+    await expect(metrics.getByText('7', { exact: true })).toBeVisible();
+    await expect(metrics.getByText('From Nov 4, 2026 only')).toBeVisible();
+    const roots = metrics.getByRole('group', { name: 'Root sessions' });
+    await expect(roots.getByText('0', { exact: true })).toBeVisible();
+    await expect(roots.getByText('1 with unknown relationship', { exact: true })).toBeVisible();
+    await expect(
+      roots.getByText('From retained Antigravity CLI records', { exact: true }),
+    ).toBeVisible();
+    const children = metrics.getByRole('group', { name: 'Child agents' });
+    await expect(children.getByText('0', { exact: true })).toBeVisible();
+    await expect(children.getByText('Paseo 0 · native 0', { exact: true })).toBeVisible();
+    await expect(
+      children.getByText('From retained Antigravity CLI records', { exact: true }),
+    ).toBeVisible();
     expect(runtimeErrors).toEqual([]);
   });
 }
