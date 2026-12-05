@@ -88,6 +88,34 @@ const CODEX_TOOLS: ReadonlyMap<string, ToolInfo> = new Map([
   ['request_user_input_async', info('tool', false, 'question')],
 ]);
 
+const ANTIGRAVITY_TOOLS: ReadonlyMap<string, ToolInfo> = new Map([
+  ['read_file', READ],
+  ['grep_search', READ],
+  ['find_by_name', READ],
+  ['list_dir', READ],
+  ['view_file', READ],
+  ['view_file_outline', READ],
+  ['view_code_item', READ],
+  ['list_resources', READ],
+  ['read_resource', READ],
+  ['edit_file', EDIT],
+  ['write_file', EDIT],
+  ['replace_file_content', EDIT],
+  ['multi_replace_file_content', EDIT],
+  ['write_to_file', EDIT],
+  ['run_command', COMMAND],
+  ['manage_task', COMMAND],
+  ['schedule', COMMAND],
+  ['invoke_subagent', DELEGATE],
+  ['send_message', DELEGATE],
+  ['manage_subagents', DELEGATE],
+  ['define_subagent', DELEGATE],
+  ['run_workflow', DELEGATE],
+  ['swarm', DELEGATE],
+  ['update_steps', PLAN],
+  ['ask_question', info('tool', false, 'question')],
+]);
+
 /** The category of a Claude Code tool call. An unknown name, or one that is not text, is `tool`. */
 export function claudeToolInfo(name: unknown): ToolInfo {
   return (typeof name === 'string' ? CLAUDE_TOOLS.get(name) : undefined) ?? OTHER;
@@ -96,4 +124,9 @@ export function claudeToolInfo(name: unknown): ToolInfo {
 /** The category of a Codex tool call (a `function_call`, `custom_tool_call` or `local_shell_call`). */
 export function codexToolInfo(name: unknown): ToolInfo {
   return (typeof name === 'string' ? CODEX_TOOLS.get(name) : undefined) ?? OTHER;
+}
+
+/** The category of an Antigravity CLI tool call. An unknown name, or one that is not text, is `tool`. */
+export function antigravityToolInfo(name: unknown): ToolInfo {
+  return (typeof name === 'string' ? ANTIGRAVITY_TOOLS.get(name) : undefined) ?? OTHER;
 }

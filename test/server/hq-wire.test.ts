@@ -105,6 +105,7 @@ describe('HQ through boot', () => {
       { id: 'paseo', status: 'live' },
       { id: 'claude', status: 'unavailable' },
       { id: 'codex', status: 'unavailable' },
+      { id: 'antigravity', status: 'unavailable' },
     ]);
     // Waiting first; the two working agents were updated at the same moment, so they follow in id order.
     expect(body.agents.map((agent) => [agent.title, agent.state])).toEqual([
@@ -184,7 +185,12 @@ describe('HQ through boot', () => {
     down.script(connectErrors.refused());
     const first = await start({ live: down });
     expect(await hq(first.server)).toMatchObject({
-      feeds: [{ id: 'paseo', status: 'notrunning' }, expect.anything(), expect.anything()],
+      feeds: [
+        { id: 'paseo', status: 'notrunning' },
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      ],
       agents: [],
     });
 
@@ -198,6 +204,7 @@ describe('HQ through boot', () => {
     const { server, live } = await start({ paseo: false });
     const body = await hq(server);
     expect(body.feeds.map((feed) => feed.status)).toEqual([
+      'unavailable',
       'unavailable',
       'unavailable',
       'unavailable',

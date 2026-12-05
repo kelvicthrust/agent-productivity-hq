@@ -73,7 +73,7 @@ export const HqAgent = z.object({
 export type HqAgent = z.infer<typeof HqAgent>;
 
 export const HqFeed = z.object({
-  id: z.enum(['paseo', 'claude', 'codex']),
+  id: z.enum(['paseo', 'claude', 'codex', 'antigravity']),
   status: z.enum([
     'unavailable',
     'setup_incomplete',

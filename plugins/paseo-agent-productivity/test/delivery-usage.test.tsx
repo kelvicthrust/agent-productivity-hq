@@ -17,14 +17,20 @@ import { NativeOverview } from '../client/native-overview.tsx';
 import {
   ReportingFilters,
   ReportingProvider,
+  useRefreshDashboardData,
   useReportFilters,
 } from '../client/native-reporting.tsx';
 import { NativeRepos } from '../client/native-repos.tsx';
-import { NativePage } from '../client/native-ui.tsx';
-import { NativeUsage } from '../client/native-usage.tsx';
+import { NativeButton, NativePage } from '../client/native-ui.tsx';
+import { NativeUsage, usageColumns } from '../client/native-usage.tsx';
+import { syncFocusRing } from '../client/web.ts';
 import type { PullRequest, Session } from '../shared/report-contracts.ts';
+import { darkPalette, lightPalette, type Palette } from '../shared/reporting-palette.ts';
 
-const { openExternalUrl } = vi.hoisted(() => ({ openExternalUrl: vi.fn() }));
+const { openExternalUrl, windowDimensions } = vi.hoisted(() => ({
+  openExternalUrl: vi.fn(),
+  windowDimensions: { width: 1024, height: 720, scale: 1, fontScale: 1 },
+}));
 vi.mock('@getpaseo/plugin/client', () => ({ openExternalUrl, useRpc: vi.fn() }));
 vi.mock('@getpaseo/plugin/client/ui', () => ({
   Icon: ({ icon }: { icon?: { svg?: string } }) =>
@@ -32,14 +38,18 @@ vi.mock('@getpaseo/plugin/client/ui', () => ({
 }));
 vi.mock('react-native', () => {
   const Container = ({
+    accessibilityLabel,
     children,
+    focusable,
     onKeyDown,
     ref,
     role,
     style,
     testID,
   }: {
+    accessibilityLabel?: string;
     children: ReactNode;
+    focusable?: boolean;
     onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
     ref?: Ref<{ measureInWindow(callback: (...bounds: number[]) => void): void; scrollTo(): void }>;
     role?: string;
@@ -52,10 +62,12 @@ vi.mock('react-native', () => {
     }));
     return (
       <div
+        aria-label={accessibilityLabel}
         data-testid={testID}
         onKeyDown={onKeyDown}
         role={role}
         style={Array.isArray(style) ? undefined : style}
+        tabIndex={focusable ? 0 : undefined}
       >
         {children}
       </div>
@@ -90,7 +102,7 @@ vi.mock('react-native', () => {
     KeyboardAvoidingView: Container,
     StyleSheet: { absoluteFill: {} },
     Platform: { OS: 'web' },
-    useWindowDimensions: () => ({ width: 1024, height: 720 }),
+    useWindowDimensions: () => windowDimensions,
     Modal,
     Text: ({ children }: { children: ReactNode }) => <span>{children}</span>,
     Pressable: ({
@@ -105,6 +117,7 @@ vi.mock('react-native', () => {
       onKeyDown,
       onPress,
       ref,
+      style,
       tabIndex,
     }: {
       accessibilityLabel?: string;
@@ -113,28 +126,39 @@ vi.mock('react-native', () => {
       'aria-checked'?: boolean;
       'aria-expanded'?: boolean;
       'aria-selected'?: boolean;
-      children: ReactNode;
+      children: ReactNode | ((state: { pressed: boolean }) => ReactNode);
       disabled?: boolean;
       onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
       onPress(): void;
       ref?: Ref<HTMLButtonElement>;
+      style?:
+        | CSSProperties
+        | CSSProperties[]
+        | ((state: { pressed: boolean }) => CSSProperties | CSSProperties[]);
       tabIndex?: number;
-    }) => (
-      <button
-        ref={ref}
-        aria-label={accessibilityLabel}
-        aria-checked={ariaChecked ?? accessibilityState?.checked}
-        aria-expanded={ariaExpanded}
-        aria-selected={ariaSelected ?? accessibilityState?.selected}
-        disabled={disabled}
-        onClick={onPress}
-        onKeyDown={onKeyDown}
-        role={accessibilityRole}
-        tabIndex={tabIndex}
-      >
-        {children}
-      </button>
-    ),
+    }) => {
+      const resolved = typeof style === 'function' ? style({ pressed: false }) : style;
+      const flatStyle = Array.isArray(resolved)
+        ? Object.assign({}, ...resolved.filter(Boolean))
+        : resolved;
+      return (
+        <button
+          ref={ref}
+          aria-label={accessibilityLabel}
+          aria-checked={ariaChecked ?? accessibilityState?.checked}
+          aria-expanded={ariaExpanded}
+          aria-selected={ariaSelected ?? accessibilityState?.selected}
+          disabled={disabled}
+          onClick={onPress}
+          onKeyDown={onKeyDown}
+          role={accessibilityRole}
+          style={flatStyle}
+          tabIndex={tabIndex}
+        >
+          {typeof children === 'function' ? children({ pressed: false }) : children}
+        </button>
+      );
+    },
     TextInput: ({
       accessibilityLabel,
       onChangeText,
@@ -158,7 +182,9 @@ vi.mock('react-native', () => {
 
 afterEach(() => {
   cleanup();
+  document.getElementById('agent-hq-focus-ring')?.remove();
   openExternalUrl.mockReset();
+  windowDimensions.fontScale = 1;
 });
 
 const mergedAt = '2026-11-05T01:00:00Z';
@@ -193,7 +219,11 @@ const session: Session = {
   linkedPrs: [{ prId: pr.id, repo: pr.repo, number: pr.number, mergedAt, class: 'suggested' }],
 };
 
-function reporting(children: ReactNode, request: ReturnType<typeof vi.fn>) {
+function reporting(
+  children: ReactNode,
+  request: ReturnType<typeof vi.fn>,
+  options: { compact?: boolean } = {},
+) {
   const navigate = vi.fn();
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
   render(
@@ -212,7 +242,7 @@ function reporting(children: ReactNode, request: ReturnType<typeof vi.fn>) {
       >
         <NativePage
           theme={{ colors: {} } as PluginScreenProps['theme']}
-          layout={{ compact: true, platform: 'web' }}
+          layout={{ compact: options.compact ?? true, platform: 'web' }}
         >
           {children}
         </NativePage>
@@ -445,6 +475,7 @@ it('opens the Sources repository picker in a bounded overlay and keeps setup inl
   expect(page.contains(dropdown)).toBe(false);
   expect(results.style.maxHeight).toBe('320px');
   const search = within(dropdown).getByRole('textbox', { name: 'Find a repository' });
+  expect(within(dropdown).getByTestId('agent-hq-surface').contains(search)).toBe(true);
   expect(document.activeElement).toBe(search);
   await within(results).findByRole('button', { name: 'Track kelvin/repo-1' });
   fireEvent.change(search, { target: { value: 'repo-19' } });
@@ -682,4 +713,360 @@ it('shows Antigravity Overview session counts, rabbit crew icons, and partial/st
     (el) => el.getAttribute('data-buddy-svg') ?? '',
   );
   expect(mixedSvgs.some((svg) => svg.includes('M5.4 10.7'))).toBe(true);
+});
+
+it('allocates model column space only while a child session is visible', async () => {
+  const child = {
+    ...session,
+    id: 2,
+    kind: 'child',
+    nameLead: 'Child agent task',
+    model: 'gpt-5.3-codex-spark',
+  } satisfies Session;
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') return {};
+    if (operation === 'usageGroups') {
+      return { groups: [{ key: pr.repo, roots: 1, sessions: 2, tokens: {} }] };
+    }
+    if (operation === 'usageRoots') {
+      return { roots: [{ ...session, model: 'gpt-5', children: [child] }], remaining: 0 };
+    }
+    return null;
+  });
+  reporting(<NativeUsage compact={false} />, request, { compact: false });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand kelvin/app' }));
+  const showChild = await screen.findByRole('button', { name: /^Show 1 child agent/ });
+  const modelColumn = screen.getByRole('columnheader', { name: 'Model' });
+  const collapsedWidth = parseFloat(modelColumn.style.width);
+  expect(screen.queryByText(child.model)).toBeNull();
+
+  fireEvent.click(showChild);
+  const hideChild = await screen.findByRole('button', { name: /^Hide 1 child agent/ });
+  expect(screen.getByText(child.model)).toBeTruthy();
+  expect(parseFloat(modelColumn.style.width)).toBeGreaterThan(collapsedWidth);
+
+  fireEvent.click(hideChild);
+  expect(screen.queryByText(child.model)).toBeNull();
+  expect(parseFloat(modelColumn.style.width)).toBe(collapsedWidth);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse kelvin/app' }));
+  expect(parseFloat(modelColumn.style.width)).toBe(58);
+  expect(
+    screen.getByRole('region', { name: 'Usage by repository, scrolls sideways' }),
+  ).toBeTruthy();
+});
+
+it('shrinks the model column when refreshed sessions no longer need the extra space', async () => {
+  function RefreshUsage() {
+    const refresh = useRefreshDashboardData();
+    return (
+      <button type="button" onClick={() => void refresh()}>
+        Refresh usage
+      </button>
+    );
+  }
+
+  const originalModel = 'claude-sonnet-5-5';
+  const refreshedModel = 'gpt-5';
+  let currentModel = originalModel;
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') return {};
+    if (operation === 'usageGroups') {
+      return { groups: [{ key: pr.repo, roots: 1, sessions: 1, tokens: {} }] };
+    }
+    if (operation === 'usageRoots') {
+      return { roots: [{ ...session, model: currentModel }], remaining: 0 };
+    }
+    return null;
+  });
+  reporting(
+    <>
+      <RefreshUsage />
+      <NativeUsage compact={false} />
+    </>,
+    request,
+    { compact: false },
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand kelvin/app' }));
+  await screen.findByText(originalModel);
+  const modelColumn = screen.getByRole('columnheader', { name: 'Model' });
+  const originalWidth = parseFloat(modelColumn.style.width);
+
+  currentModel = refreshedModel;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+
+  await screen.findByText(refreshedModel);
+  expect(screen.queryByText(originalModel)).toBeNull();
+  expect(parseFloat(modelColumn.style.width)).toBeLessThan(originalWidth);
+});
+
+it('expands disclosure toggle touch targets to 44x44 below 720px and keeps 24x24 on desktop', async () => {
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') return {};
+    if (operation === 'usageGroups') {
+      return { groups: [{ key: pr.repo, roots: 1, sessions: 1, tokens: {} }] };
+    }
+    return null;
+  });
+
+  reporting(<NativeUsage compact />, request, { compact: true });
+  const phoneToggle = await screen.findByRole('button', { name: 'Expand kelvin/app' });
+  expect(phoneToggle.style.width).toBe('44px');
+  expect(phoneToggle.style.height).toBe('44px');
+  expect(phoneToggle.style.marginLeft).toBe('-14px');
+  expect(phoneToggle.style.marginRight).toBe('-6px');
+  expect(phoneToggle.style.marginTop).toBe('-10px');
+  expect(phoneToggle.style.marginBottom).toBe('-10px');
+  expect(phoneToggle.style.borderRadius).toBe('');
+  const visualCircle = phoneToggle.firstElementChild as HTMLElement | null;
+  expect(visualCircle?.style.width).toBe('24px');
+  expect(visualCircle?.style.height).toBe('24px');
+  expect(visualCircle?.style.borderRadius).toBe('12px');
+
+  cleanup();
+  reporting(<NativeUsage compact={false} />, request, { compact: false });
+  const desktopToggle = await screen.findByRole('button', { name: 'Expand kelvin/app' });
+  expect(desktopToggle.style.width).toBe('24px');
+  expect(desktopToggle.style.height).toBe('24px');
+  expect(desktopToggle.style.marginLeft).toBe('0px');
+  expect(desktopToggle.style.marginRight).toBe('0px');
+  expect(desktopToggle.style.borderRadius).toBe('');
+});
+
+it('installs and updates the scoped keyboard focus-visible ring on web and rejects invalid colors', () => {
+  const page = (palette: Palette, platform: 'web' | 'ios' = 'web') => (
+    <NativePage
+      theme={{ colors: {} } as PluginScreenProps['theme']}
+      layout={{ compact: false, platform }}
+      palette={palette}
+    >
+      <NativeButton label="Apply" onPress={vi.fn()} />
+    </NativePage>
+  );
+  const { rerender, unmount } = render(page(lightPalette));
+  const style = document.getElementById('agent-hq-focus-ring');
+  expect(style?.textContent).toContain('[data-testid="agent-hq-app"] :focus-visible');
+  expect(style?.textContent).toContain('[data-testid="agent-hq-surface"] :focus-visible');
+  expect(style?.textContent).toContain(`outline:2px solid ${lightPalette.focus}`);
+  expect(style?.textContent).toContain('outline-offset:2px');
+
+  rerender(page(darkPalette));
+  expect(document.getElementById('agent-hq-focus-ring')).toBe(style);
+  expect(style?.textContent).toContain(`outline:2px solid ${darkPalette.focus}`);
+
+  syncFocusRing('red; background:url(javascript:alert(1))');
+  expect(style?.textContent).toContain(`outline:2px solid ${darkPalette.focus}`);
+  expect(style?.textContent).not.toContain('javascript:');
+
+  const button = screen.getByRole('button', { name: 'Apply' });
+  button.focus();
+  expect(button.matches(':focus-visible')).toBe(true);
+  expect.soft(getComputedStyle(button).borderRadius).toBe('6px');
+
+  unmount();
+  document.getElementById('agent-hq-focus-ring')?.remove();
+  render(page(lightPalette, 'ios'));
+  expect(document.getElementById('agent-hq-focus-ring')).toBeNull();
+});
+
+it('sizes Usage table columns proportionally for collapsed, Antigravity, and Claude rows', () => {
+  const totalWidth = (columns: ReturnType<typeof usageColumns>) =>
+    columns.reduce((sum, column) => sum + column.width, 0);
+
+  const collapsed = usageColumns({
+    hasRows: false,
+    hasMeasuredTokens: false,
+    longestProvider: 70,
+    longestModelChars: 0,
+    longestLinkedWidth: 128,
+  });
+  expect(collapsed[0]).toEqual({ label: 'Session', width: 224, flex: true });
+  expect(totalWidth(collapsed)).toBeLessThanOrEqual(678);
+
+  const antigravity = usageColumns({
+    hasRows: true,
+    hasMeasuredTokens: false,
+    longestProvider: 88,
+    longestModelChars: 0,
+    longestLinkedWidth: 128,
+  });
+  expect(antigravity.find((c) => c.label === 'Model')?.width).toBe(58);
+  expect(antigravity.find((c) => c.label === 'Started')?.width).toBe(136);
+  expect(antigravity.find((c) => c.label === 'Tokens')?.width).toBe(62);
+  expect(antigravity.find((c) => c.label === 'Linked PRs')?.width).toBe(128);
+
+  const claudeWide = usageColumns({
+    hasRows: true,
+    hasMeasuredTokens: true,
+    longestProvider: 98,
+    longestModelChars: 'claude-sonnet-5-5'.length,
+    longestLinkedWidth: 160,
+  });
+  expect(claudeWide.find((c) => c.label === 'Provider')?.width).toBe(98);
+  expect(claudeWide.find((c) => c.label === 'Model')?.width).toBeGreaterThanOrEqual(146);
+  expect(claudeWide.find((c) => c.label === 'Started')?.width).toBe(136);
+  expect(claudeWide.find((c) => c.label === 'Tokens')?.width).toBe(80);
+  expect(claudeWide.find((c) => c.label === 'Linked PRs')?.width).toBe(160);
+  expect(totalWidth(claudeWide)).toBeLessThan(918);
+
+  const scaled = usageColumns(
+    {
+      hasRows: true,
+      hasMeasuredTokens: true,
+      longestProvider: 88,
+      longestModelChars: 0,
+      longestLinkedWidth: 128,
+    },
+    1.25,
+  );
+  expect(scaled.find((c) => c.label === 'Provider')?.width).toBe(105);
+  expect(scaled.find((c) => c.label === 'Model')?.width).toBe(68);
+  expect(scaled.find((c) => c.label === 'Started')?.width).toBe(165);
+  expect(scaled.find((c) => c.label === 'Tokens')?.width).toBe(95);
+  expect(scaled.find((c) => c.label === 'Linked PRs')?.width).toBe(155);
+});
+
+it('keeps Tokens at 80px when a collapsed repo has measured tokens and widens Linked PRs for Owner-confirmed badges', async () => {
+  const unmeasuredOwnerSession: Session = {
+    ...session,
+    id: 50,
+    provider: 'antigravity',
+    kind: 'root',
+    model: undefined,
+    tokens: null,
+    linkedPrs: [{ prId: pr.id, repo: pr.repo, number: pr.number, mergedAt, class: 'owner' }],
+  };
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') {
+      return {
+        claude: { coverage: 'ok', total: 48500 },
+        antigravity: { coverage: 'partial', sessions: 1 },
+      };
+    }
+    if (operation === 'usageGroups') {
+      return {
+        groups: [
+          { key: 'kelvin/measured', roots: 1, sessions: 1, tokens: { claude: 48500 } },
+          { key: 'kelvin/antigravity', roots: 1, sessions: 1, tokens: {} },
+        ],
+      };
+    }
+    if (operation === 'usageRoots') {
+      return { roots: [unmeasuredOwnerSession], remaining: 0 };
+    }
+    return null;
+  });
+
+  reporting(<NativeUsage compact={false} />, request, { compact: false });
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand kelvin/antigravity' }));
+  await screen.findByText('Owner-confirmed');
+
+  expect(parseFloat(screen.getByRole('columnheader', { name: 'Tokens' }).style.width)).toBe(80);
+  expect(parseFloat(screen.getByRole('columnheader', { name: 'Linked PRs' }).style.width)).toBe(
+    160,
+  );
+  expect(parseFloat(screen.getByRole('columnheader', { name: 'Started' }).style.width)).toBe(136);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse kelvin/antigravity' }));
+  expect(parseFloat(screen.getByRole('columnheader', { name: 'Linked PRs' }).style.width)).toBe(92);
+});
+
+it('scales Usage table columns when native fontScale is enlarged', async () => {
+  windowDimensions.fontScale = 1.25;
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') return {};
+    if (operation === 'usageGroups') {
+      return { groups: [{ key: pr.repo, roots: 1, sessions: 1, tokens: {} }] };
+    }
+    if (operation === 'usageRoots') {
+      return {
+        roots: [{ ...session, startedAt: '2026-05-28T07:58:00.000Z', model: undefined }],
+        remaining: 0,
+      };
+    }
+    return null;
+  });
+
+  reporting(<NativeUsage compact={false} />, request, { compact: false });
+  expect(
+    parseFloat((await screen.findByRole('columnheader', { name: 'Started' })).style.width),
+  ).toBe(83);
+  expect(parseFloat(screen.getByRole('columnheader', { name: 'Model' }).style.width)).toBe(68);
+  expect(parseFloat(screen.getByRole('columnheader', { name: 'Linked PRs' }).style.width)).toBe(
+    110,
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand kelvin/app' }));
+  await screen.findByText('May 28, 12:58 AM');
+  expect(parseFloat(screen.getByRole('columnheader', { name: 'Started' }).style.width)).toBe(165);
+});
+
+it('shows Paseo and workspace identity for untitled matched Antigravity sessions', async () => {
+  const untitled: Session = {
+    ...session,
+    id: 20,
+    provider: 'antigravity',
+    kind: 'unknown',
+    named: false,
+    nameLead: 'Unknown relationship',
+    relationshipLabel: 'Unknown relationship',
+    paseo: { agentId: 'ag-untitled', workspace: 'hq-workspace' },
+    linkedPrs: [],
+    linkStatus: 'repo_unknown',
+  };
+  const untitledChild: Session = {
+    ...session,
+    id: 21,
+    provider: 'antigravity',
+    kind: 'child',
+    parentId: 20,
+    named: false,
+    nameLead: 'Paseo child agent',
+    relationshipLabel: 'Paseo child agent',
+    paseo: { agentId: 'ag-child', workspace: 'hq-workspace' },
+    linkedPrs: [],
+    linkStatus: 'repo_unknown',
+  };
+  const untitledNative: Session = {
+    ...untitledChild,
+    id: 22,
+    nameLead: 'Native subagent',
+    relationshipLabel: 'Native subagent',
+    paseo: { agentId: 'ag-native', workspace: 'hq-workspace' },
+  };
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') return {};
+    if (operation === 'usageGroups') {
+      return {
+        groups: [{ key: '__unknown', label: 'Unknown repo', roots: 0, sessions: 3, tokens: {} }],
+      };
+    }
+    if (operation === 'usageRoots') {
+      return {
+        roots: [],
+        orphans: [untitledChild, untitledNative],
+        unknownRelationship: [untitled],
+        remaining: 0,
+      };
+    }
+    return null;
+  });
+  reporting(<NativeUsage compact={false} />, request);
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Unknown repo' }));
+  const paseoChildRow = await screen.findByRole('row', { name: /Paseo child agent/ });
+  const nativeChildRow = screen.getByRole('row', { name: /Native subagent/ });
+  expect(
+    within(paseoChildRow).getByText(
+      'No name recorded · hq-workspace · parent under Unknown relationship',
+    ),
+  ).toBeTruthy();
+  expect(
+    within(nativeChildRow).getByText(
+      'No name recorded · Paseo · hq-workspace · parent under Unknown relationship',
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show sessions with unknown relationship' }));
+  expect(screen.getByText('No name recorded · Paseo · hq-workspace')).toBeTruthy();
 });

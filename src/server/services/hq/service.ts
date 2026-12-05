@@ -30,6 +30,7 @@ export function unavailableRoster(nowMs: number): HqRoster {
       { id: 'paseo', status: 'unavailable' },
       { id: 'claude', status: 'unavailable' },
       { id: 'codex', status: 'unavailable' },
+      { id: 'antigravity', status: 'unavailable' },
     ],
     agents: [],
     truncated: false,
@@ -47,6 +48,7 @@ export interface HqServiceOptions {
     paseo?: PaseoLiveFeed | undefined;
     claude?: TranscriptFeed | undefined;
     codex?: TranscriptFeed | undefined;
+    antigravity?: TranscriptFeed | undefined;
   };
   now: () => number;
   logger: Logger;
@@ -76,7 +78,7 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
   const { feeds, now, waitsForSetup } = options;
   const coldWaitMs = options.coldWaitMs ?? HQ_COLD_WAIT_MS;
   const sleep = options.sleep ?? abortableSleep;
-  const present: FeedLike[] = [feeds.paseo, feeds.claude, feeds.codex].filter(
+  const present: FeedLike[] = [feeds.paseo, feeds.claude, feeds.codex, feeds.antigravity].filter(
     (feed): feed is NonNullable<typeof feed> => feed !== undefined,
   );
 
@@ -155,6 +157,7 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
     { id: 'paseo', status: status('paseo') },
     { id: 'claude', status: status('claude') },
     { id: 'codex', status: status('codex') },
+    { id: 'antigravity', status: status('antigravity') },
   ];
 
   /** The clock as an instant; a clock that is not a time must not fail the answer. */
@@ -215,7 +218,13 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
         };
         const claude = feeds.claude?.status() === 'live' ? feeds.claude.read(readOptions) : null;
         const codex = feeds.codex?.status() === 'live' ? feeds.codex.read(readOptions) : null;
-        const transcripts = [...(claude?.agents ?? []), ...(codex?.agents ?? [])];
+        const antigravity =
+          feeds.antigravity?.status() === 'live' ? feeds.antigravity.read(readOptions) : null;
+        const transcripts = [
+          ...(claude?.agents ?? []),
+          ...(codex?.agents ?? []),
+          ...(antigravity?.agents ?? []),
+        ];
         const hooks = options.hooks?.read();
         const background = options.hooks?.readBackground();
         if (
@@ -230,6 +239,7 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
           includePaseoAgentIds: options.includePaseoAgentIds,
           transcripts,
           claudeParents: claude?.parents,
+          antigravityParents: antigravity?.parents,
           now: now(),
           repoOf: repoFor,
           labelsOf: storedLabels,

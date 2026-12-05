@@ -13,6 +13,7 @@ import {
   createLocalAdapters,
   type DiscoveryInput,
 } from './collectors/discovery.ts';
+import { createAntigravityFeed } from './collectors/live/antigravityFeed.ts';
 import { createClaudeFeed } from './collectors/live/claudeFeed.ts';
 import { createCodexFeed } from './collectors/live/codexFeed.ts';
 import { checkCodexQuota, createChatgptAdapter } from './collectors/chatgpt/collector.ts';
@@ -626,6 +627,12 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
                       }),
                       codex: createCodexFeed({
                         homes: () => codexHomes(localHq),
+                        now,
+                        logger,
+                        ...transcriptPoll,
+                      }),
+                      antigravity: createAntigravityFeed({
+                        homes: () => [localHq.home],
                         now,
                         logger,
                         ...transcriptPoll,

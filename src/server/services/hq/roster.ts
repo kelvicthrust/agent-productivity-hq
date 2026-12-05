@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { HqAgent } from '../../../shared/contracts/hq.ts';
 import { liveTime } from '../../lib/liveTime.ts';
 import { MAX_LIVE_TITLE_CHARS, clipped } from '../../lib/liveText.ts';
-import { normaliseProvider } from '../../collectors/paseo/agents.ts';
 import { claudeSubagentSessionId } from '../../collectors/claude/files.ts';
 import { liveProvider, type LiveAgent } from '../../collectors/paseo/liveAgent.ts';
 import { mapLiveState, type LiveState } from '../../collectors/paseo/liveState.ts';
@@ -146,10 +145,12 @@ export interface RosterInput {
   agents: readonly LiveAgent[];
   /** Whether the selected daemon can navigate to matched Paseo agents. */
   includePaseoAgentIds?: boolean | undefined;
-  /** The sessions the Claude Code and Codex feeds see. */
+  /** The sessions the Claude Code, Codex and Antigravity feeds see. */
   transcripts?: readonly TranscriptAgent[] | undefined;
   /** Claude Code parents verified independently of the normal live window. */
   claudeParents?: readonly TranscriptParent[] | undefined;
+  /** Antigravity parents verified independently of the normal live window. */
+  antigravityParents?: readonly TranscriptParent[] | undefined;
   now: number;
   /** `owner/name` for a working directory, or null. Read-only; defaults to "no repo". */
   repoOf?: ((cwd: string | null) => string | null) | undefined;
@@ -538,11 +539,15 @@ export function buildRoster(input: RosterInput): Roster {
     });
   }
 
-  const claudeParents = [...(input.claudeParents ?? [])].sort(
-    (a, b) => b.lastActivityAt - a.lastActivityAt,
-  );
-  for (const parent of claudeParents) {
-    const session = liveSessionKey('claude', parent.sessionId);
+  const contextParents: Array<{ provider: 'claude' | 'antigravity'; parent: TranscriptParent }> = [
+    ...(input.claudeParents ?? []).map((parent) => ({ provider: 'claude' as const, parent })),
+    ...(input.antigravityParents ?? []).map((parent) => ({
+      provider: 'antigravity' as const,
+      parent,
+    })),
+  ].sort((a, b) => b.parent.lastActivityAt - a.parent.lastActivityAt);
+  for (const { provider, parent } of contextParents) {
+    const session = liveSessionKey(provider, parent.sessionId);
     if (activeSessions.has(session) || contextualSessions.has(session)) continue;
     const at = liveTime(parent.lastActivityAt, now);
     // A recent parent goes through normal live discovery, even when its file has not been followed yet.
@@ -557,11 +562,11 @@ export function buildRoster(input: RosterInput): Roster {
     const transcript: TranscriptAgent = {
       ...parent,
       ...idle,
-      provider: 'claude',
+      provider,
       parentSessionId: null,
       startedAt: null,
     };
-    const hook = hookViews.get(session);
+    const hook = provider === 'claude' ? hookViews.get(session) : undefined;
     if (hook && fromHook(hook, transcript, now) === 'ended') continue;
     contextualSessions.add(session);
     entities.push({
@@ -723,7 +728,7 @@ export function buildRoster(input: RosterInput): Roster {
         sessionId: entity.transcript.sessionId,
       });
     else if (entity.paseo !== null && entity.paseo.sessionId !== null) {
-      const provider = normaliseProvider(entity.paseo.provider);
+      const provider = liveProvider(entity.paseo.provider);
       if (provider !== 'other') sessionKeys.push({ provider, sessionId: entity.paseo.sessionId });
     } else if (entity.hook !== null)
       sessionKeys.push({ provider: 'claude', sessionId: entity.hook.sessionId });
@@ -776,7 +781,7 @@ export function buildRoster(input: RosterInput): Roster {
         : (transcript?.provider ?? (hook === null ? 'other' : 'claude'));
     const sessionId = transcript?.sessionId ?? paseo?.sessionId ?? hook?.sessionId ?? null;
     const label: LiveSessionLabel | undefined =
-      sessionId !== null && (provider === 'codex' || provider === 'claude')
+      sessionId !== null && provider !== 'other'
         ? labels.get(liveSessionKey(provider, sessionId))
         : undefined;
     const cwd = paseo?.cwd ?? transcript?.cwd ?? hook?.cwd ?? null;

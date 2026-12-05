@@ -79,6 +79,7 @@ function RepositoryDropdown({
         style={{ flex: 1 }}
       >
         <View
+          testID="agent-hq-surface"
           style={{ flex: 1 }}
           accessibilityViewIsModal
           onLayout={({ nativeEvent }) => setVisibleHeight(nativeEvent.layout.height)}

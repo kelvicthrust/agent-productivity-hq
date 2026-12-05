@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { createAntigravityAdapter } from '../../../src/server/collectors/antigravity/adapter.ts';
 import { transcriptPath } from '../../../src/server/collectors/antigravity/discovery.ts';
+import { createPaseoAdapter } from '../../../src/server/collectors/paseo/index.ts';
 import { summarizeActivity } from '../../../src/server/db/queries/antigravity.ts';
 import { joinPaseoSessions } from '../../../src/server/db/queries/paseo.ts';
 import { getSourceState } from '../../../src/server/db/queries/sources.ts';
@@ -20,6 +21,7 @@ import {
   buildRoots,
   resolveUsageScope,
 } from '../../../src/server/services/usage.ts';
+import { daemonWith } from '../../collectors/paseo/helpers.ts';
 import { tempDir } from '../../server/helpers.ts';
 import { addEvent, addSession } from '../../server/usage/helpers.ts';
 import { everythingStored, FORBIDDEN, startMachine, T0, TZ } from './helpers.ts';
@@ -872,6 +874,197 @@ it('refuses a native link that would close a loop through a Codex session', asyn
     writeFileSync(file, invoke(0, T0) + created(1, T0, child));
     expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'succeeded' });
     expect(relationships(db)).toEqual(before);
+  } finally {
+    machine.close();
+  }
+});
+
+it('preserves native Antigravity parentage when an opposite Paseo link was imported first', async () => {
+  const home = tempDir();
+  const file = childFile(home, id);
+  const daemon = daemonWith({
+    list: () => ({
+      entries: [
+        {
+          agent: {
+            id: 'paseo-first',
+            provider: 'antigravity',
+            labels: { 'paseo.parent-agent-id': 'paseo-second' },
+            runtimeInfo: {
+              sessionId: `plugin:${JSON.stringify({ version: 1, data: { sessionId: id } })}`,
+            },
+          },
+        },
+        {
+          agent: {
+            id: 'paseo-second',
+            provider: 'antigravity',
+            runtimeInfo: {
+              sessionId: `plugin:${JSON.stringify({ version: 1, data: { sessionId: child } })}`,
+            },
+          },
+        },
+      ],
+      pageInfo: { hasMore: false, nextCursor: null },
+    }),
+  });
+  const machine = startMachine({
+    home,
+    wrap: () => [createAntigravityAdapter(home, TZ), createPaseoAdapter({ open: daemon.open })],
+  });
+  try {
+    writeFileSync(file, line(0, T0));
+    writeFileSync(childFile(home), line(0, T0));
+    await machine.refresh();
+    expect(relationships(machine.db)).toContainEqual(
+      expect.objectContaining({ conversation: id, parent: child, parent_basis: 'paseo' }),
+    );
+
+    writeFileSync(file, line(0, T0) + invoke(1, T0) + created(2, T0, child));
+    expect((await machine.refresh()).sources['antigravity']).toMatchObject({ state: 'succeeded' });
+    expect(relationships(machine.db)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ conversation: id, parent: null, parent_basis: null }),
+        expect.objectContaining({ conversation: child, parent: id, parent_basis: 'native' }),
+      ]),
+    );
+  } finally {
+    machine.close();
+  }
+});
+
+it('shows Paseo titles, workspace labels, and Paseo parent links on Antigravity sessions in Usage and Records', async () => {
+  const home = tempDir();
+  const file = transcriptPath(join(home, '.gemini', 'antigravity-cli', 'brain', id));
+  const paseoChild = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const untitled = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+  mkdirSync(dirname(file), { recursive: true });
+  const handle = (sessionId: string) =>
+    `plugin:${JSON.stringify({ version: 1, data: { sessionId } })}`;
+  const daemon = daemonWith({
+    list: () => ({
+      entries: [
+        {
+          agent: {
+            id: 'ag-parent',
+            provider: 'antigravity',
+            title: 'Neon lead',
+            runtimeInfo: { provider: 'antigravity', sessionId: handle(id) },
+          },
+          project: { workspaceName: 'hq-workspace' },
+        },
+        {
+          agent: {
+            id: 'ag-paseo-child',
+            provider: 'antigravity',
+            title: 'Paseo helper',
+            labels: { 'paseo.parent-agent-id': 'ag-parent' },
+            runtimeInfo: { provider: 'antigravity', sessionId: handle(paseoChild) },
+          },
+          project: { workspaceName: 'hq-workspace' },
+        },
+        {
+          agent: {
+            id: 'ag-native-child',
+            provider: 'antigravity',
+            title: 'Native helper',
+            labels: { 'paseo.parent-agent-id': 'ag-paseo-child' },
+            runtimeInfo: { provider: 'antigravity', sessionId: handle(child) },
+          },
+          project: { workspaceName: 'hq-workspace' },
+        },
+        {
+          agent: {
+            id: 'ag-untitled',
+            provider: 'antigravity',
+            title: null,
+            runtimeInfo: { provider: null, sessionId: handle(untitled) },
+          },
+          project: { workspaceName: 'untitled-workspace' },
+        },
+      ],
+      pageInfo: { hasMore: false, nextCursor: null },
+    }),
+  });
+  const machine = startMachine({
+    home,
+    wrap: () => [createAntigravityAdapter(home, TZ), createPaseoAdapter({ open: daemon.open })],
+  });
+  try {
+    writeFileSync(file, invoke(0, T0) + created(1, T0, child));
+    writeFileSync(childFile(home), line(0, T0));
+    writeFileSync(childFile(home, paseoChild), line(0, T0));
+    writeFileSync(childFile(home, untitled), line(0, T0));
+    const run = await machine.refresh();
+    expect(run.sources['antigravity']).toMatchObject({ state: 'succeeded' });
+    expect(run.sources['paseo']).toMatchObject({ state: 'succeeded' });
+
+    const filters = { start: '2026-11-05', end: '2026-11-05', provider: 'antigravity' };
+    const scope = resolveUsageScope(machine.db, filters, { nowMs: T0, timezone: TZ });
+    const usage = buildRoots(machine.db, scope, { groupKey: '__unknown', limit: 15 });
+    expect(usage.unknownRelationship).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          provider: 'antigravity',
+          named: true,
+          nameLead: 'Neon lead',
+          nameSource: 'paseo',
+          paseo: { agentId: 'ag-parent', workspace: 'hq-workspace' },
+        }),
+        expect.objectContaining({
+          provider: 'antigravity',
+          named: false,
+          nameLead: 'Unknown relationship',
+          nameSource: null,
+          paseo: { agentId: 'ag-untitled', workspace: 'untitled-workspace' },
+        }),
+      ]),
+    );
+    expect(usage.orphans).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          provider: 'antigravity',
+          kind: 'child',
+          relationshipLabel: 'Paseo child agent',
+          nameLead: 'Paseo helper',
+          nameSource: 'paseo',
+          paseo: { agentId: 'ag-paseo-child', workspace: 'hq-workspace' },
+        }),
+        expect.objectContaining({
+          provider: 'antigravity',
+          kind: 'child',
+          relationshipLabel: 'Native subagent',
+          nameLead: 'Native helper',
+          nameSource: 'paseo',
+          paseo: { agentId: 'ag-native-child', workspace: 'hq-workspace' },
+        }),
+      ]),
+    );
+
+    const records = buildRecords(machine.db, filters, { limit: 15 }, { nowMs: T0, timezone: TZ });
+    expect(records.sessions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          nameLead: 'Neon lead',
+          paseo: { agentId: 'ag-parent', workspace: 'hq-workspace' },
+        }),
+        expect.objectContaining({
+          named: false,
+          nameLead: 'Unknown relationship',
+          paseo: { agentId: 'ag-untitled', workspace: 'untitled-workspace' },
+        }),
+        expect.objectContaining({
+          nameLead: 'Paseo helper',
+          relationshipLabel: 'Paseo child agent',
+          paseo: { agentId: 'ag-paseo-child', workspace: 'hq-workspace' },
+        }),
+        expect.objectContaining({
+          nameLead: 'Native helper',
+          relationshipLabel: 'Native subagent',
+          paseo: { agentId: 'ag-native-child', workspace: 'hq-workspace' },
+        }),
+      ]),
+    );
   } finally {
     machine.close();
   }

@@ -22,7 +22,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { lightPalette, type Palette } from '../shared/reporting-palette.ts';
-import { dashboardDisplayFont, loadDashboardFont } from './web.ts';
+import { dashboardDisplayFont, loadDashboardFont, syncFocusRing } from './web.ts';
 
 type Colors = PluginScreenProps['theme']['colors'];
 type DashboardColors = Colors & { palette: Palette };
@@ -42,8 +42,12 @@ export function NativeAppearance({
   layout: DashboardLayout;
   children: ReactNode;
 }) {
+  const palette = colors.palette ?? lightPalette;
+  useEffect(() => {
+    if (layout.web) syncFocusRing(palette.focus);
+  }, [layout.web, palette.focus]);
   return (
-    <Theme.Provider value={{ ...colors, palette: colors.palette ?? lightPalette }}>
+    <Theme.Provider value={{ ...colors, palette }}>
       <Layout.Provider value={layout}>{children}</Layout.Provider>
     </Theme.Provider>
   );

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { toAgentInput } from '../../../src/server/collectors/paseo/agents.ts';
 import {
   createPaseoAdapter,
   DEFAULT_PASEO_URL,
 } from '../../../src/server/collectors/paseo/index.ts';
+import { replaceActivitySnapshot } from '../../../src/server/db/queries/antigravity.ts';
 import { readPaseoCounts } from '../../../src/server/db/queries/paseo.ts';
 import {
   MISMATCH,
@@ -305,6 +307,300 @@ describe('a reachable daemon', () => {
       p3: 'other',
       p4: 'codex',
     });
+  });
+
+  it('decodes Antigravity plugin handles, joins saved Antigravity sessions, and ignores invalid handles or non-exact providers', async () => {
+    const db = memoryDb();
+    const parentId = '3db10800-5fb8-463e-9d6f-dd4f7f2893d6';
+    const childId = 'fded7be4-d600-4423-b4b6-3c3205df1c71';
+    const nativeChildId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const invalidId = '11111111-2222-4333-8444-555555555555';
+    const handle = (sessionId: string) =>
+      `plugin:${JSON.stringify({ version: 1, data: { sessionId } })}`;
+
+    replaceActivitySnapshot(
+      db,
+      parentId,
+      [{ step: 0, at: NOW - 10_000, input: 10, output: 5 }],
+      NOW - 10_000,
+      NOW,
+    );
+    replaceActivitySnapshot(
+      db,
+      childId,
+      [{ step: 0, at: NOW - 5_000, input: 8, output: 4 }],
+      NOW - 5_000,
+      NOW,
+    );
+    replaceActivitySnapshot(
+      db,
+      nativeChildId,
+      [{ step: 0, at: NOW - 4_000, input: 6, output: 3 }],
+      NOW - 4_000,
+      NOW,
+    );
+    replaceActivitySnapshot(
+      db,
+      invalidId,
+      [{ step: 0, at: NOW - 3_000, input: 4, output: 2 }],
+      NOW - 3_000,
+      NOW,
+    );
+
+    const sessionIdOf = (conversation: string) =>
+      (
+        db
+          .prepare(
+            "SELECT id FROM session WHERE provider = 'antigravity' AND provider_session_id = ?",
+          )
+          .get(conversation) as { id: number }
+      ).id;
+    const parentSession = sessionIdOf(parentId);
+    const childSession = sessionIdOf(childId);
+    const nativeChildSession = sessionIdOf(nativeChildId);
+    const invalidSession = sessionIdOf(invalidId);
+
+    // Pre-existing native parent link must win over Paseo.
+    db.prepare(
+      `UPDATE session SET kind = 'child', parent_session_id = ?, parent_basis = 'native',
+              native_kind = 'antigravity_subagent' WHERE id = ?`,
+    ).run(parentSession, nativeChildSession);
+
+    // Pre-existing row stored as 'other' / null before Antigravity batch join existed.
+    db.prepare(
+      `INSERT INTO paseo_agent (id, title, provider, provider_session_id, first_seen_at, last_seen_at)
+       VALUES ('ag-parent', 'Old title', 'other', NULL, ?, ?)`,
+    ).run(NOW - 60_000, NOW - 60_000);
+    db.prepare(
+      `INSERT INTO paseo_agent (id, provider, provider_session_id, first_seen_at, last_seen_at)
+       VALUES ('ag-better-plugin', 'other', ?, ?, ?)`,
+    ).run(handle(invalidId), NOW - 60_000, NOW - 60_000);
+
+    const oversized = `plugin:${JSON.stringify({
+      version: 1,
+      data: { sessionId: invalidId, pad: 'x'.repeat(240) },
+    })}`;
+    const daemon = daemonWith({
+      list: () => ({
+        entries: [
+          {
+            agent: {
+              id: 'ag-parent',
+              provider: 'antigravity',
+              title: 'Neon parent',
+              runtimeInfo: { sessionId: handle(parentId.toUpperCase()) },
+            },
+            project: { workspaceName: 'hq-workspace' },
+          },
+          {
+            agent: {
+              id: 'ag-child',
+              provider: 'antigravity',
+              title: 'Neon child',
+              labels: { 'paseo.parent-agent-id': 'ag-parent' },
+              runtimeInfo: { provider: null, sessionId: handle(childId) },
+            },
+            project: { workspaceName: 'hq-workspace' },
+          },
+          {
+            agent: {
+              id: 'ag-native-child',
+              provider: 'antigravity',
+              title: 'Native subagent',
+              labels: { 'paseo.parent-agent-id': 'ag-child' },
+              runtimeInfo: { sessionId: handle(nativeChildId) },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-invalid-version',
+              provider: 'antigravity',
+              title: 'Bad handle',
+              runtimeInfo: {
+                sessionId: `plugin:${JSON.stringify({ version: 2, data: { sessionId: invalidId } })}`,
+              },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-oversized',
+              provider: 'antigravity',
+              runtimeInfo: { sessionId: oversized },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-raw-uuid',
+              provider: 'antigravity',
+              runtimeInfo: { sessionId: invalidId },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-mismatched-runtime',
+              provider: 'antigravity',
+              runtimeInfo: { provider: 'claude', sessionId: handle(invalidId) },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-ambiguous',
+              provider: 'antigravity',
+              runtimeInfo: {
+                sessionId: `plugin:${JSON.stringify({
+                  version: 1,
+                  data: { sessionId: invalidId, conversationId: 'other' },
+                })}`,
+              },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-better-plugin',
+              provider: 'better-paseo-antigravity',
+              runtimeInfo: { sessionId: handle(invalidId) },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-prefixed',
+              provider: 'antigravity/neon',
+              runtimeInfo: { sessionId: handle(invalidId) },
+            },
+          },
+          {
+            agent: {
+              id: 'ag-wrong-case',
+              provider: 'Antigravity',
+              runtimeInfo: { sessionId: handle(invalidId) },
+            },
+          },
+        ],
+        pageInfo: { hasMore: false, nextCursor: null },
+      }),
+    });
+
+    const { report } = await refresh(db, daemon.open);
+    expect(report).toMatchObject({ result: 'succeeded', status: 'ok' });
+
+    const byId = new Map(agentRows(db).map((row) => [row['id'], row]));
+    expect(byId.get('ag-parent')).toMatchObject({
+      provider: 'antigravity',
+      provider_session_id: parentId,
+      first_seen_at: NOW - 60_000,
+      last_seen_at: NOW,
+    });
+    expect(byId.get('ag-invalid-version')).toMatchObject({
+      provider: 'antigravity',
+      provider_session_id: null,
+    });
+    expect(byId.get('ag-oversized')).toMatchObject({
+      provider: 'antigravity',
+      provider_session_id: null,
+    });
+    expect(byId.get('ag-raw-uuid')).toMatchObject({
+      provider: 'antigravity',
+      provider_session_id: null,
+    });
+    expect(byId.get('ag-mismatched-runtime')).toMatchObject({
+      provider: 'antigravity',
+      provider_session_id: null,
+    });
+    expect(byId.get('ag-ambiguous')).toMatchObject({
+      provider: 'antigravity',
+      provider_session_id: null,
+    });
+    expect(byId.get('ag-better-plugin')).toMatchObject({
+      provider: 'other',
+      provider_session_id: null,
+    });
+    expect(byId.get('ag-prefixed')).toMatchObject({
+      provider: 'other',
+      provider_session_id: null,
+    });
+    expect(byId.get('ag-wrong-case')).toMatchObject({
+      provider: 'other',
+      provider_session_id: null,
+    });
+    // No raw plugin handle is ever persisted in paseo_agent.
+    expect(JSON.stringify(agentRows(db))).not.toContain('plugin:');
+
+    expect(sessionRow(db, parentSession)).toMatchObject({
+      kind: 'unknown',
+      paseo_agent_id: 'ag-parent',
+      recorded_name: 'Neon parent',
+      name_source: 'paseo',
+      workspace_label: 'hq-workspace',
+    });
+    expect(sessionRow(db, childSession)).toMatchObject({
+      kind: 'child',
+      parent_session_id: parentSession,
+      parent_basis: 'paseo',
+      native_kind: 'paseo',
+      paseo_agent_id: 'ag-child',
+      recorded_name: 'Neon child',
+      name_source: 'paseo',
+      workspace_label: 'hq-workspace',
+    });
+    // Native parent is never overwritten by Paseo, while name and mapping still apply.
+    expect(sessionRow(db, nativeChildSession)).toMatchObject({
+      kind: 'child',
+      parent_session_id: parentSession,
+      parent_basis: 'native',
+      native_kind: 'antigravity_subagent',
+      paseo_agent_id: 'ag-native-child',
+      recorded_name: 'Native subagent',
+    });
+    expect(sessionRow(db, invalidSession)).toMatchObject({
+      paseo_agent_id: null,
+      recorded_name: null,
+    });
+  });
+});
+
+describe('Paseo plugin handle retention', () => {
+  const first = '3db10800-5fb8-463e-9d6f-dd4f7f2893d6';
+  const second = 'fded7be4-d600-4423-b4b6-3c3205df1c71';
+
+  it.each([
+    {
+      scenario: 'conflicting session IDs',
+      provider: 'antigravity',
+      handle: `plugin:{"version":1,"data":{"sessionId":"${first}","sessionId":"${second}"}}`,
+    },
+    {
+      scenario: 'conflicting session IDs with an escaped key',
+      provider: 'antigravity',
+      handle: String.raw`plugin:{"version":1,"data":{"sessionId":"${first}","\u0073essionId":"${second}"}}`,
+    },
+    {
+      scenario: 'conflicting handle versions',
+      provider: 'antigravity',
+      handle: `plugin:{"version":2,"version":1,"data":{"sessionId":"${first}"}}`,
+    },
+    {
+      scenario: 'conflicting data objects',
+      provider: 'antigravity',
+      handle: `plugin:{"version":1,"data":{"sessionId":"${first}"},"data":{"sessionId":"${second}"}}`,
+    },
+    {
+      scenario: 'an Antigravity runtime handle on a Codex row',
+      provider: 'codex',
+      handle: `plugin:{"version":1,"data":{"sessionId":"${first}","opaque":"fixture metadata"}}`,
+    },
+  ])('drops $scenario', ({ provider, handle }) => {
+    const input = toAgentInput(
+      {
+        agent: {
+          id: 'agent',
+          provider,
+          runtimeInfo: { provider: 'antigravity', sessionId: handle },
+        },
+      },
+      NOW,
+    );
+
+    expect(input.providerSessionId).toBeNull();
   });
 });
 
