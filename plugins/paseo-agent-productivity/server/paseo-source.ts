@@ -29,10 +29,10 @@ const json = (value: unknown): JsonValue => z.json().parse(JSON.parse(JSON.strin
 function sessionHandle(
   provider: string,
   value: string | null,
-  runtimeProvider?: string,
+  runtimeProvider?: string | null,
 ): string | null | undefined {
   if (provider !== 'antigravity' || value === null) return value;
-  if (runtimeProvider !== undefined && runtimeProvider !== provider) return undefined;
+  if (runtimeProvider != null && runtimeProvider !== provider) return undefined;
   const sessionId = antigravityConversationId(value);
   return sessionId === null
     ? undefined

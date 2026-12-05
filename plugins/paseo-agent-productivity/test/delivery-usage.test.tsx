@@ -587,3 +587,71 @@ it('labels each orphan row by the location of its immediate parent', async () =>
   expect(screen.getAllByText(/parent outside current filters/)).toHaveLength(1);
   expect(screen.getAllByText(/parent listed in this group/)).toHaveLength(1);
 });
+
+it('shows Paseo and workspace identity for untitled matched Antigravity sessions', async () => {
+  const untitled: Session = {
+    ...session,
+    id: 20,
+    provider: 'antigravity',
+    kind: 'unknown',
+    named: false,
+    nameLead: 'Unknown relationship',
+    relationshipLabel: 'Unknown relationship',
+    paseo: { agentId: 'ag-untitled', workspace: 'hq-workspace' },
+    linkedPrs: [],
+    linkStatus: 'repo_unknown',
+  };
+  const untitledChild: Session = {
+    ...session,
+    id: 21,
+    provider: 'antigravity',
+    kind: 'child',
+    parentId: 20,
+    named: false,
+    nameLead: 'Paseo child agent',
+    relationshipLabel: 'Paseo child agent',
+    paseo: { agentId: 'ag-child', workspace: 'hq-workspace' },
+    linkedPrs: [],
+    linkStatus: 'repo_unknown',
+  };
+  const untitledNative: Session = {
+    ...untitledChild,
+    id: 22,
+    nameLead: 'Native subagent',
+    relationshipLabel: 'Native subagent',
+    paseo: { agentId: 'ag-native', workspace: 'hq-workspace' },
+  };
+  const request = vi.fn(async (operation) => {
+    if (operation === 'usageCategories') return {};
+    if (operation === 'usageGroups') {
+      return {
+        groups: [{ key: '__unknown', label: 'Unknown repo', roots: 0, sessions: 3, tokens: {} }],
+      };
+    }
+    if (operation === 'usageRoots') {
+      return {
+        roots: [],
+        orphans: [untitledChild, untitledNative],
+        unknownRelationship: [untitled],
+        remaining: 0,
+      };
+    }
+    return null;
+  });
+  reporting(<NativeUsage compact={false} />, request);
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Unknown repo' }));
+  const paseoChildRow = await screen.findByRole('row', { name: /Paseo child agent/ });
+  const nativeChildRow = screen.getByRole('row', { name: /Native subagent/ });
+  expect(
+    within(paseoChildRow).getByText(
+      'No name recorded · hq-workspace · parent under Unknown relationship',
+    ),
+  ).toBeTruthy();
+  expect(
+    within(nativeChildRow).getByText(
+      'No name recorded · Paseo · hq-workspace · parent under Unknown relationship',
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show sessions with unknown relationship' }));
+  expect(screen.getByText('No name recorded · Paseo · hq-workspace')).toBeTruthy();
+});

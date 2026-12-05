@@ -93,6 +93,85 @@ test('passes the priority and attention filters and projects only the allowed wo
   });
 });
 
+test('preserves valid Antigravity handles when runtimeInfo.provider is null and drops duplicate-key handles', async () => {
+  const id = '5dfbf742-d5bd-4510-a293-1bfa6b49e2e7';
+  const other = '3db10800-5fb8-463e-9d6f-dd4f7f2893d6';
+  const options = { filter: { includeArchived: true }, page: { limit: 20 } };
+  const pageInfo = { hasMore: false, nextCursor: null };
+  const paseo = {
+    agents: {
+      list: async () => ({
+        entries: [
+          {
+            agent: {
+              id: 'null-runtime',
+              provider: 'antigravity',
+              runtimeInfo: {
+                provider: null,
+                sessionId: `plugin:{"version":1,"data":{"sessionId":"${id}","opaque":"drop"}}`,
+              },
+            },
+          },
+          {
+            agent: {
+              id: 'duplicate-key',
+              provider: 'antigravity',
+              runtimeInfo: {
+                provider: 'antigravity',
+                sessionId: `plugin:{"version":1,"data":{"sessionId":"${id}","sessionId":"${other}"}}`,
+              },
+            },
+          },
+          {
+            agent: {
+              id: 'mismatched-runtime',
+              provider: 'antigravity',
+              runtimeInfo: {
+                provider: 'claude',
+                sessionId: `plugin:{"version":1,"data":{"sessionId":"${id}"}}`,
+              },
+            },
+          },
+        ],
+        pageInfo,
+      }),
+    },
+  } as unknown as PluginHandlerContext['paseo'];
+
+  assert.deepEqual(await paseoSource(paseo)({ kind: 'agents', options }), {
+    entries: [
+      {
+        agent: {
+          id: 'null-runtime',
+          provider: 'antigravity',
+          runtimeInfo: {
+            provider: null,
+            sessionId: `plugin:${JSON.stringify({ version: 1, data: { sessionId: id } })}`,
+          },
+          labels: {},
+        },
+      },
+      {
+        agent: {
+          id: 'duplicate-key',
+          provider: 'antigravity',
+          runtimeInfo: { provider: 'antigravity' },
+          labels: {},
+        },
+      },
+      {
+        agent: {
+          id: 'mismatched-runtime',
+          provider: 'antigravity',
+          runtimeInfo: { provider: 'claude' },
+          labels: {},
+        },
+      },
+    ],
+    pageInfo,
+  });
+});
+
 test('projects Codex, Claude Code and Antigravity usage reports and leaves other sources out', async () => {
   const at = '2026-12-02T10:00:00.000Z';
   const weekly = { id: 'weekly', label: 'Weekly', usedPct: 40, remainingPct: 60, resetsAt: at };
