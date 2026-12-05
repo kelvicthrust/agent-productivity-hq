@@ -654,11 +654,11 @@ components:
     HqFeed:
       description: >
         One source of the live roster and whether it is running, so an empty HQ can say why it is empty. `unavailable` is a source this
-        process has no feeder for (Paseo's source off, or a process that does not read this machine's Claude Code and Codex transcripts).
+        process has no feeder for (Paseo's source off, or a process that does not read this machine's Claude Code, Codex and Antigravity transcripts).
       type: object
       required: [id, status]
       properties:
-        id: { type: string, enum: [paseo, claude, codex] }
+        id: { type: string, enum: [paseo, claude, codex, antigravity] }
         status: { type: string, enum: [unavailable, setup_incomplete, starting, live, notrunning, needspassword, notfound, denied, failed] }
     HqResponse:
       type: object
@@ -1333,4 +1333,4 @@ ModelShare:
 - **Refresh concurrency.** Per-source locks run inside one run. Polling `GET /api/refresh/{id}` every 1 s while `running` is the only push mechanism. There is no SSE or WebSocket in MVP.
 - **Claude Code hooks (HQ).** The switch is the one place the app changes a provider's settings, and only when the owner presses it. `GET /api/hq/claude-hooks` is the preview and never writes. `PUT` adds (or removes) one entry for each of five events (`PermissionRequest`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`) in the user-level `settings.json` of each existing Claude Code folder, as the shape `hooks.<Event>[] = { hooks: [{ type: "command", command, timeout: 3 }] }`. Every `Stop` event also carries a bounded task snapshot of background work; there is no separate switch. The ingest route is mounted on the loopback listener only. Its answers carry no event details, and a wrong token is not logged. The route and its token are described in data-and-sources › Claude Code hooks.
 - **Antigravity discovery.** Setup and Sources expose passive diagnostics when the process can inspect the local machine. Counts describe readable transcript files only. The Setup discovery POST repeats the filesystem check. The Sources GET can reuse a check for 30 seconds.
-- **Live roster (HQ).** `GET /api/hq` answers from an in-memory roster and never writes SQLite. The HQ page polls it every 2 s while the tab is visible, and every 10 s after a failed request; there is no SSE or WebSocket. A process with no live feeder answers 200 with all three feeds `unavailable`, no agents and `truncated: false`. The payload carries state words, a coarse activity category, timestamps, opaque ids and the title, repo and workspace labels; it never carries a prompt, response, tool name or argument, permission detail or error text. `exactPrompts` says whether the owner's Claude Code hooks switch is on; an agent whose hook reported that it waits has `confidence: reported`.
+- **Live roster (HQ).** `GET /api/hq` answers from an in-memory roster and never writes SQLite. The HQ page polls it every 2 s while the tab is visible, and every 10 s after a failed request; there is no SSE or WebSocket. A process with no live feeder answers 200 with all four feeds (`paseo`, `claude`, `codex`, `antigravity`) `unavailable`, no agents and `truncated: false`. The payload carries state words, a coarse activity category, timestamps, opaque ids and the title, repo and workspace labels; it never carries a prompt, response, tool name or argument, permission detail or error text. `exactPrompts` says whether the owner's Claude Code hooks switch is on; an agent whose hook reported that it waits has `confidence: reported`.

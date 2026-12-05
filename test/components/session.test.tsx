@@ -112,6 +112,63 @@ describe('SessionIdentity relationship line', () => {
       'No name recorded · 2 children · parent outside current filters',
     );
   });
+
+  it('shows Paseo and the workspace label even when a matched Antigravity session has no title', () => {
+    const { container } = render(
+      <SessionIdentity
+        session={{
+          ...base,
+          provider: 'antigravity',
+          kind: 'unknown',
+          named: false,
+          nameLead: 'Unknown relationship',
+          relationshipLabel: 'Unknown relationship',
+          paseo: { agentId: 'ag-untitled', workspace: 'hq-workspace' },
+        }}
+        timeZone={TZ}
+      />,
+    );
+    expect(lines(container).lead.textContent).toBe('Unknown relationship');
+    expect(lines(container).sub.textContent).toBe('No name recorded · Paseo · hq-workspace');
+  });
+
+  it('shows the workspace without repeating Paseo for an untitled Paseo child agent', () => {
+    const { container } = render(
+      <SessionIdentity
+        session={{
+          ...base,
+          provider: 'antigravity',
+          kind: 'child',
+          named: false,
+          nameLead: 'Paseo child agent',
+          relationshipLabel: 'Paseo child agent',
+          paseo: { agentId: 'ag-child', workspace: 'hq-workspace' },
+        }}
+        timeZone={TZ}
+      />,
+    );
+    expect(lines(container).lead.textContent).toBe('Paseo child agent');
+    expect(lines(container).sub.textContent).toBe('No name recorded · hq-workspace');
+  });
+
+  it('shows Paseo and the workspace for an untitled matched native Antigravity subagent', () => {
+    const { container } = render(
+      <SessionIdentity
+        session={{
+          ...base,
+          provider: 'antigravity',
+          kind: 'child',
+          named: false,
+          nameLead: 'Native subagent',
+          relationshipLabel: 'Native subagent',
+          paseo: { agentId: 'ag-native', workspace: 'hq-workspace' },
+        }}
+        timeZone={TZ}
+      />,
+    );
+    expect(lines(container).lead.textContent).toBe('Native subagent');
+    expect(lines(container).sub.textContent).toBe('No name recorded · Paseo · hq-workspace');
+  });
 });
 
 describe('SessionIdentity id and meta line', () => {

@@ -37,15 +37,14 @@ export function SessionIdentity({
   details?: string[];
   showMeta?: boolean;
 }) {
+  const relationship = relationshipOf(session);
   const named = session.named && session.nameLead;
-  const subtitle = named
-    ? [
-        relationshipOf(session),
-        session.kind !== 'child' && session.paseo && 'Paseo',
-        session.paseo?.workspace,
-        ...details,
-      ]
-    : ['No name recorded', ...details];
+  const subtitle = [
+    named ? relationship : 'No name recorded',
+    relationship !== 'Paseo child agent' && session.paseo && 'Paseo',
+    session.paseo?.workspace,
+    ...details,
+  ];
   return (
     <View style={{ flex: 1, minWidth: 0 }}>
       <ReportText strong>{sessionName(session)}</ReportText>

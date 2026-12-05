@@ -253,6 +253,7 @@ export async function listWithin(
   signal: AbortSignal,
   files: OpenFiles = createOpenFiles(),
   hooks?: DirectoryHooks,
+  descend?: (relativeDirPath: string) => boolean,
 ): Promise<ConfinedListing> {
   let realRoot: string;
   let rootEntries: DirectoryEntry[];
@@ -293,7 +294,8 @@ export async function listWithin(
       if (entry.kind === 'link') continue;
       const entryRel = rel === '' ? entry.name : `${rel}/${entry.name}`;
       if (entry.kind === 'directory') {
-        if (depth < MAX_DEPTH) await walk(join(directory, entry.name), entryRel, depth + 1);
+        if (depth < MAX_DEPTH && (descend === undefined || descend(entryRel)))
+          await walk(join(directory, entry.name), entryRel, depth + 1);
       } else if (entry.kind === 'file' && accept(entryRel)) found.push(join(directory, entry.name));
     }
   }

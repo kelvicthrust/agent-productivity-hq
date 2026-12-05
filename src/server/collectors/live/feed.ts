@@ -38,7 +38,7 @@ import { tailFile, type TailState } from './tail.ts';
 //
 // Failures are reported as a status and a fixed code. A path, a file name or an error's own text is never logged.
 
-export type TranscriptProvider = 'claude' | 'codex';
+export type TranscriptProvider = 'claude' | 'codex' | 'antigravity';
 
 /** Where a feed is. `stopped` is before `start()` and after `stop()`; the rest say what its roots allowed. */
 export type TranscriptFeedStatus =
@@ -70,7 +70,24 @@ export interface TranscriptSnapshot {
   files: number;
 }
 
-export type TranscriptParent = Pick<TranscriptAgent, 'sessionId' | 'cwd' | 'lastActivityAt'>;
+export type TranscriptParent = Pick<TranscriptAgent, 'sessionId' | 'cwd' | 'lastActivityAt'> & {
+  /** Verified child session ids claimed natively by this parent (used when the parent aged out of `recent`). */
+  claims?: readonly string[];
+};
+
+export interface FollowedLookupEntry {
+  file: RecentFile;
+  sessionId: string;
+  active: boolean;
+  lastActivityAt: number | null;
+  parentSessionId: string | null;
+  hintParentId: string | null;
+  claimedChildren: readonly string[];
+}
+
+export interface ParentLookupContext {
+  followed: readonly FollowedLookupEntry[];
+}
 
 type ParentLookup = (
   children: readonly RecentFile[],
@@ -78,6 +95,7 @@ type ParentLookup = (
   signal: AbortSignal,
   files: OpenFiles,
   checkDeadline: () => void,
+  context?: ParentLookupContext,
 ) => Promise<readonly TranscriptParent[]>;
 
 /** What a read may ask of the trackers. */
@@ -106,9 +124,19 @@ export interface TranscriptFeed {
 
 /** What follows one file's session: fed its lines, asked for its state. */
 export interface Tracker {
+  /** Session id of this tracked file when known at start (used for cross-file parent claims). */
+  sessionId?: string;
   line(text: string, observedAt: number): void;
   overlong(observedAt: number): void;
-  refreshMetadata?(): Promise<void>;
+  /** Called when the tail reader jumped ahead past unread bytes (`RESYNC_BEHIND_BYTES`). */
+  skipped?(observedAt: number): void;
+  refreshMetadata?(file?: RecentFile, signal?: AbortSignal, files?: OpenFiles): Promise<void>;
+  /** Child session ids natively claimed by this session (e.g. Antigravity `invoke_subagent`). */
+  claimedChildren?(): readonly string[];
+  /** Untrusted parent lookup hint (never a parent link on its own; verified by `parentLookup`). */
+  hintParentId?(): string | null;
+  /** Latest recognized conversation timestamp, even after the session ages out of `agent(now)`. */
+  lastActivityAt?(): number | null;
   agent(now: number, options?: TranscriptReadOptions): TranscriptAgent | null;
 }
 
@@ -117,7 +145,13 @@ export interface TranscriptSource {
   provider: TranscriptProvider;
   roots: RecentOptions['roots'];
   accept: RecentOptions['accept'];
-  hotDirs: RecentOptions['hotDirs'];
+  descend?: RecentOptions['descend'];
+  hotDirs: (
+    followed: readonly RecentFile[],
+    now: number,
+    roots: readonly string[],
+    claimed?: ReadonlySet<string>,
+  ) => readonly string[];
   /**
    * A tracker for a file that has just been followed (or was replaced), or null when it is not a session to show. A file it opens must
    * be opened through `files`, so that a stop closes it, and it must end (settle) once `signal` aborts: the feed waits for it.
@@ -218,7 +252,8 @@ export function createTranscriptFeed(options: TranscriptFeedOptions): Transcript
             // Awaited to its end: it is given the signal, and a stop waits for it (it holds no handle but those of `run.files`).
             entry.tracker = await source.start(file, signal, run.files);
           } else if (skipped) {
-            entry.tracker?.overlong(now());
+            if (entry.tracker?.skipped) entry.tracker.skipped(now());
+            else entry.tracker?.overlong(now());
           }
         },
         // One line that cannot be understood never stops the file: it counts as a line that could not be read.
@@ -235,7 +270,7 @@ export function createTranscriptFeed(options: TranscriptFeedOptions): Transcript
       run.files,
     );
     if (signal.aborted) return;
-    await entry?.tracker?.refreshMetadata?.();
+    await entry?.tracker?.refreshMetadata?.(file, signal, run.files);
     if (signal.aborted) return;
     if (outcome === null) return; // unchanged: the tracker stays as it was
     if (entry === null) entry = { tail: outcome.state, tracker: null };
@@ -274,11 +309,29 @@ export function createTranscriptFeed(options: TranscriptFeedOptions): Transcript
     }
     if (run.lookupParents) {
       const at = now();
-      const children = seen.files.filter((file) => {
-        const agent = run.followed.get(file.path)?.tracker?.agent(at);
-        return typeof agent?.parentSessionId === 'string';
+      const children: RecentFile[] = [];
+      const followedEntries: FollowedLookupEntry[] = [];
+      for (const file of seen.files) {
+        const tracker = run.followed.get(file.path)?.tracker;
+        if (!tracker) continue;
+        const agent = tracker.agent(at);
+        if (typeof agent?.parentSessionId === 'string') children.push(file);
+        const sessionId = agent?.sessionId ?? tracker.sessionId;
+        if (sessionId !== undefined) {
+          followedEntries.push({
+            file,
+            sessionId,
+            active: agent !== null,
+            lastActivityAt: agent?.lastActivityAt ?? tracker.lastActivityAt?.() ?? null,
+            parentSessionId: agent?.parentSessionId ?? null,
+            hintParentId: tracker.hintParentId?.() ?? null,
+            claimedChildren: tracker.claimedChildren?.() ?? [],
+          });
+        }
+      }
+      const parents = await run.lookupParents(children, at, signal, run.files, checkDeadline, {
+        followed: followedEntries,
       });
-      const parents = await run.lookupParents(children, at, signal, run.files, checkDeadline);
       if (signal.aborted) return;
       run.parents = parents;
     }
@@ -309,6 +362,14 @@ export function createTranscriptFeed(options: TranscriptFeedOptions): Transcript
         settle = resolve;
       });
       const files = createOpenFiles();
+      const followed = new Map<string, Followed>();
+      const claimedNow = (): ReadonlySet<string> => {
+        const ids = new Set<string>();
+        for (const entry of followed.values()) {
+          for (const id of entry.tracker?.claimedChildren?.() ?? []) ids.add(id);
+        }
+        return ids;
+      };
       const run: Run = {
         controller: new AbortController(),
         files,
@@ -316,10 +377,11 @@ export function createTranscriptFeed(options: TranscriptFeedOptions): Transcript
           files,
           roots: source.roots,
           accept: source.accept,
-          hotDirs: source.hotDirs,
+          ...(source.descend === undefined ? {} : { descend: source.descend }),
+          hotDirs: (filesNow, at, roots) => source.hotDirs(filesNow, at, roots, claimedNow()),
           now,
         }),
-        followed: new Map(),
+        followed,
         lookupParents: source.parentLookup?.(),
         parents: [],
         startedAt: now(),
@@ -360,15 +422,58 @@ export function createTranscriptFeed(options: TranscriptFeedOptions): Transcript
       const run = current;
       if (run === null || run.status !== 'live') return { agents: [], files: 0 };
       const at = now();
-      const agents: TranscriptAgent[] = [];
+      const rawAgents: TranscriptAgent[] = [];
+      const liveClaims: Array<{
+        parentId: string;
+        children: readonly string[];
+        lastActivityAt: number;
+      }> = [];
       for (const entry of run.followed.values()) {
         try {
-          const agent = entry.tracker?.agent(at, readOptions) ?? null;
-          if (agent !== null) agents.push(agent);
+          const tracker = entry.tracker;
+          const agent = tracker?.agent(at, readOptions) ?? null;
+          if (agent !== null) rawAgents.push(agent);
+          const parentId = agent?.sessionId ?? tracker?.sessionId;
+          const children = tracker?.claimedChildren?.();
+          if (parentId !== undefined && children && children.length > 0) {
+            liveClaims.push({
+              parentId,
+              children,
+              lastActivityAt: agent?.lastActivityAt ?? entry.tail.mtimeMs,
+            });
+          }
         } catch {
           // A session that cannot be read now is left out of this answer; it never takes the others with it.
         }
       }
+      liveClaims.sort(
+        (a, b) =>
+          b.lastActivityAt - a.lastActivityAt ||
+          (a.parentId < b.parentId ? -1 : a.parentId > b.parentId ? 1 : 0),
+      );
+      const claimedParent = new Map<string, string>();
+      for (const claim of liveClaims) {
+        for (const childId of claim.children) {
+          if (childId !== claim.parentId && !claimedParent.has(childId)) {
+            claimedParent.set(childId, claim.parentId);
+          }
+        }
+      }
+      for (const parent of run.parents) {
+        for (const childId of parent.claims ?? []) {
+          if (childId !== parent.sessionId && !claimedParent.has(childId)) {
+            claimedParent.set(childId, parent.sessionId);
+          }
+        }
+      }
+      const agents =
+        claimedParent.size === 0
+          ? rawAgents
+          : rawAgents.map((agent) => {
+              if (agent.parentSessionId !== null) return agent;
+              const parentSessionId = claimedParent.get(agent.sessionId) ?? null;
+              return parentSessionId === null ? agent : { ...agent, parentSessionId };
+            });
       return {
         agents,
         files: run.followed.size,

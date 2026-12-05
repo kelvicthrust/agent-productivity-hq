@@ -104,8 +104,9 @@ export function replaceActivitySnapshot(
 /**
  * Records each subagent a parent conversation says it created as that parent's native child. Only sessions HQ already holds
  * are linked; a claim about a missing session waits for a later refresh. An existing native parent is kept, a Paseo-recorded
- * parent yields to the runtime's own record, and an edge that would close a loop through any provider is refused. A link is never removed when a
- * later read no longer shows the claim. Returns the number of children whose link changed.
+ * parent yields to the runtime's own record (including clearing a direct opposite Paseo edge on the parent so a stale Paseo
+ * link cannot block a native claim), and any other edge that would close a loop through any provider is refused. A link is
+ * never removed when a later read no longer shows the claim. Returns the number of children whose link changed.
  */
 export function linkAntigravitySubagents(
   db: Db,
@@ -140,6 +141,10 @@ export function linkAntigravitySubagents(
       }
       return false;
     };
+    const clearPaseoParent = db.prepare(
+      `UPDATE session SET kind = 'unknown', parent_session_id = NULL, parent_basis = NULL,
+              native_kind = NULL WHERE id = ?`,
+    );
     const link = db.prepare(
       `UPDATE session SET kind = 'child', parent_session_id = ?, parent_basis = 'native',
               native_kind = 'antigravity_subagent' WHERE id = ?`,
@@ -150,8 +155,14 @@ export function linkAntigravitySubagents(
       if (parent === undefined) continue;
       for (const childConversation of children) {
         const child = byConversation.get(childConversation);
-        if (child === undefined || child.id === parent.id) continue;
-        if (child.basis === 'native' || reaches(parent.id, child.id)) continue;
+        if (child === undefined || child.id === parent.id || child.basis === 'native') continue;
+        if (parent.parent === child.id && parent.basis === 'paseo') {
+          clearPaseoParent.run(parent.id);
+          parent.parent = null;
+          parent.basis = null;
+          parentOf.set(parent.id, null);
+        }
+        if (reaches(parent.id, child.id)) continue;
         link.run(parent.id, child.id);
         child.parent = parent.id;
         child.basis = 'native';

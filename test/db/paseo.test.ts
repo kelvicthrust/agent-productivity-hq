@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { replaceActivitySnapshot } from '../../src/server/db/queries/antigravity.ts';
 import {
   joinPaseoSessions,
   readPaseoCounts,
@@ -332,6 +333,134 @@ describe('joinPaseoSessions', () => {
       kind: 'child',
       parent_basis: 'native',
       native_kind: 'claude_subagent',
+    });
+  });
+
+  it('joins Antigravity sessions within the same provider, preserves native links, refuses loops, and survives refresh', () => {
+    const db = memoryDb();
+    const shared = '3db10800-5fb8-463e-9d6f-dd4f7f2893d6';
+    const childConv = 'fded7be4-d600-4423-b4b6-3c3205df1c71';
+    const nativeConv = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const orphanConv = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+    const loopConv = 'cccccccc-dddd-eeee-ffff-000000000000';
+
+    const claudeSameId = session(db, 'claude', shared);
+    for (const conv of [shared, childConv, nativeConv, orphanConv, loopConv]) {
+      replaceActivitySnapshot(db, conv, [{ step: 0, at: T0, input: 10, output: 5 }], T0, T0);
+    }
+    const idOf = (conv: string) =>
+      (
+        db
+          .prepare(
+            "SELECT id FROM session WHERE provider = 'antigravity' AND provider_session_id = ?",
+          )
+          .get(conv) as { id: number }
+      ).id;
+    const parent = idOf(shared);
+    const child = idOf(childConv);
+    const nativeChild = idOf(nativeConv);
+    const orphan = idOf(orphanConv);
+    const loopNode = idOf(loopConv);
+
+    db.prepare(
+      `UPDATE session SET kind = 'child', parent_session_id = ?, parent_basis = 'native',
+              native_kind = 'antigravity_subagent' WHERE id = ?`,
+    ).run(parent, nativeChild);
+
+    upsertPaseoAgents(
+      db,
+      [
+        agent('ag-parent', {
+          provider: 'antigravity',
+          providerSessionId: shared,
+          title: 'Neon lead',
+          workspaceLabel: 'hq',
+        }),
+        agent('ag-child', {
+          provider: 'antigravity',
+          providerSessionId: childConv,
+          parentAgentId: 'ag-parent',
+          title: 'Neon helper',
+          workspaceLabel: 'hq',
+        }),
+        agent('ag-native', {
+          provider: 'antigravity',
+          providerSessionId: nativeConv,
+          parentAgentId: 'ag-child',
+          title: 'Native subagent',
+        }),
+        agent('ag-orphan', {
+          provider: 'antigravity',
+          providerSessionId: orphanConv,
+          parentAgentId: 'never-listed',
+        }),
+        agent('ag-loop', {
+          provider: 'antigravity',
+          providerSessionId: loopConv,
+          parentAgentId: 'ag-loop',
+        }),
+      ],
+      1,
+    );
+
+    const first = joinPaseoSessions(db);
+    expect(first).toMatchObject({ mapped: 5, named: 3, parented: 1, parentUnmapped: 2 });
+    expect(row(db, claudeSameId)).toMatchObject({ paseo_agent_id: null, recorded_name: null });
+    expect(row(db, parent)).toMatchObject({
+      kind: 'unknown',
+      paseo_agent_id: 'ag-parent',
+      recorded_name: 'Neon lead',
+      name_source: 'paseo',
+      workspace_label: 'hq',
+    });
+    expect(row(db, child)).toMatchObject({
+      kind: 'child',
+      parent_session_id: parent,
+      parent_basis: 'paseo',
+      native_kind: 'paseo',
+      paseo_agent_id: 'ag-child',
+      recorded_name: 'Neon helper',
+      workspace_label: 'hq',
+    });
+    expect(row(db, nativeChild)).toMatchObject({
+      kind: 'child',
+      parent_session_id: parent,
+      parent_basis: 'native',
+      native_kind: 'antigravity_subagent',
+      paseo_agent_id: 'ag-native',
+      recorded_name: 'Native subagent',
+    });
+    expect(row(db, orphan)).toMatchObject({
+      kind: 'unknown',
+      parent_session_id: null,
+      parent_basis: null,
+      native_kind: 'paseo',
+    });
+    expect(row(db, loopNode)).toMatchObject({
+      kind: 'unknown',
+      parent_session_id: null,
+      parent_basis: null,
+    });
+    expect(readPaseoCounts(db)).toMatchObject({ agents: 5, mapped: 5, parentUnmapped: 2 });
+
+    // A later Antigravity snapshot refresh preserves Paseo's name, workspace, and parent link.
+    replaceActivitySnapshot(
+      db,
+      childConv,
+      [
+        { step: 0, at: T0, input: 10, output: 5 },
+        { step: 1, at: T0 + 1000, input: 12, output: 6 },
+      ],
+      T0,
+      T0 + 1000,
+    );
+    expect(row(db, child)).toMatchObject({
+      kind: 'child',
+      parent_session_id: parent,
+      parent_basis: 'paseo',
+      paseo_agent_id: 'ag-child',
+      recorded_name: 'Neon helper',
+      workspace_label: 'hq',
     });
   });
 });

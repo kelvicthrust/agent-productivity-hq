@@ -1,3 +1,4 @@
+import { antigravityConversationId } from '../../../shared/domain/antigravity-session.ts';
 import type { PaseoAgentInput, PaseoProvider } from '../../db/queries/paseo.ts';
 
 // What the Paseo collector reads from the daemon, and how one listed agent becomes the row `upsertPaseoAgents` stores
@@ -20,7 +21,8 @@ export interface PaseoListEntry {
     /** A delegated agent carries its parent's id under `paseo.parent-agent-id`. */
     labels?: Record<string, string> | undefined;
     /** `sessionId` is the provider's own session id, once the agent has started one. */
-    runtimeInfo?: { sessionId: string | null } | undefined;
+    runtimeInfo?:
+      { provider?: string | null | undefined; sessionId?: string | null | undefined } | undefined;
     /** An ISO time, or null/absent while the agent is not archived. */
     archivedAt?: string | null | undefined;
   };
@@ -49,10 +51,12 @@ export interface PaseoClientLike {
 const PARENT_LABEL = 'paseo.parent-agent-id';
 
 /**
- * `codex` and `claude` are the two providers a stored session can come from; every other provider is `other` and can never be
- * joined. Matches E3's mapping, so the experiment and the collector agree on what a Codex or Claude agent is.
+ * `codex`, `claude`, and exact `antigravity` are the providers a stored session can come from; every other provider is `other`
+ * and can never be joined. Codex and Claude match E3's mapping; Antigravity requires the exact ID `antigravity`, so quota
+ * plugins such as `better-paseo-antigravity` stay `other`.
  */
 export function normaliseProvider(provider: string): PaseoProvider {
+  if (provider === 'antigravity') return 'antigravity';
   const name = provider.split('/')[0]?.trim().toLowerCase() ?? '';
   if (name.startsWith('codex')) return 'codex';
   if (name.startsWith('claude')) return 'claude';
@@ -79,12 +83,26 @@ function archivedAt(value: string | null | undefined, fallback: number): number 
  */
 export function toAgentInput(entry: PaseoListEntry, now: number): PaseoAgentInput {
   const { agent, project } = entry;
+  const provider = normaliseProvider(agent.provider);
+  const runtimeMatches =
+    agent.runtimeInfo?.provider === undefined ||
+    agent.runtimeInfo.provider === null ||
+    agent.runtimeInfo.provider === agent.provider;
+  // Antigravity carries a Paseo plugin handle; retain only the decoded conversation UUID and drop opaque handles.
+  const rawSessionId = text(agent.runtimeInfo?.sessionId);
+  const providerSessionId =
+    provider === 'antigravity'
+      ? runtimeMatches
+        ? antigravityConversationId(agent.runtimeInfo?.sessionId)
+        : null
+      : provider === 'other' || rawSessionId?.startsWith('plugin:')
+        ? null
+        : rawSessionId;
   return {
     id: agent.id,
     title: text(agent.title),
-    provider: normaliseProvider(agent.provider),
-    // Antigravity has no batch session join yet. Don't retain its opaque plugin handle.
-    providerSessionId: agent.provider === 'antigravity' ? null : text(agent.runtimeInfo?.sessionId),
+    provider,
+    providerSessionId,
     parentAgentId: text(agent.labels?.[PARENT_LABEL]),
     workspaceId: text(agent.workspaceId),
     workspaceLabel: text(project?.workspaceName),

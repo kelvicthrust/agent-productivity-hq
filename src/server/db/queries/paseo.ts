@@ -1,5 +1,6 @@
+import type { ActivityProvider } from '../../../shared/contracts/common.ts';
 import { inTransaction, type Db } from '../open.ts';
-import type { SessionKind, UsageProvider } from './usage.ts';
+import type { SessionKind } from './usage.ts';
 
 // Paseo enrichment, the SQL half (data-and-sources › Paseo enrichment). Paseo adds no usage events: it names sessions and says
 // which agent started which. The collector (collectors/paseo) lists the daemon's agents and calls `upsertPaseoAgents`; the join
@@ -14,14 +15,14 @@ import type { SessionKind, UsageProvider } from './usage.ts';
 //   - when the parent agent maps to no session, mark the relationship UNKNOWN. It never invents an edge (P-23);
 //   - write no usage event and change no token total (P-22).
 
-export type PaseoProvider = UsageProvider | 'other';
+export type PaseoProvider = ActivityProvider | 'other';
 
 export interface PaseoAgentInput {
   /** Paseo's own agent id. */
   id: string;
   /** The agent's title, or null. Stored as a name only when it is a real name. */
   title: string | null;
-  /** The provider the agent runs. Only `codex` and `claude` can map to a stored session. */
+  /** The provider the agent runs. Only `codex`, `claude` and `antigravity` can map to a stored session. */
   provider: PaseoProvider;
   /** `runtimeInfo.sessionId`: the provider's own session id, or null while the agent has not started one. */
   providerSessionId: string | null;
@@ -94,7 +95,7 @@ interface AgentRow {
 
 interface SessionRow {
   id: number;
-  provider: UsageProvider;
+  provider: ActivityProvider;
   provider_session_id: string;
   kind: SessionKind;
   parent_session_id: number | null;
@@ -235,8 +236,12 @@ export function joinPaseoSessions(db: Db): PaseoJoinResult {
         result.parented += 1;
       } else {
         // The parent is not a session we hold (its agent is unmapped or not listed, or the edge would close a loop): the edge is
-        // unknown, never guessed. A session that already has a parent keeps it; only a plain root becomes Unknown.
-        if (session.kind === 'root' && session.parent_session_id === null)
+        // unknown, never guessed. A session that already has a parent keeps it; a plain root or unlabelled unknown records Paseo.
+        if (
+          (session.kind === 'root' ||
+            (session.kind === 'unknown' && session.native_kind === null)) &&
+          session.parent_session_id === null
+        )
           setUnknown.run(session.id);
         result.parentUnmapped += 1;
       }

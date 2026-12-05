@@ -120,7 +120,7 @@ function objectEnd(text: string, start: number): number {
 }
 
 /** The child conversation a completed `invoke_subagent` result names, or null when the content is not that record. */
-function createdConversation(content: string): string | null {
+export function createdConversation(content: string): string | null {
   const marker = content.indexOf(SUBAGENT_CREATED);
   if (marker < 0) return null;
   const rest = content.slice(marker + SUBAGENT_CREATED.length);
