@@ -139,9 +139,9 @@ describe('after HQ has closed', () => {
     // No timer: the feeds' waits and the service's idle countdown are gone; the shutdown's own deadline timers have run out.
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(timers()).toBeLessThanOrEqual(timersBefore);
-    // No state: each feed's finder was cleared (both of them), the id memo is a new empty one and the repo lookup was dropped.
-    expect(seen.recents).toBe(2);
-    expect(seen.cleared).toBe(2);
+    // No state: each feed's finder was cleared (all three of them), the id memo is a new empty one and the repo lookup was dropped.
+    expect(seen.recents).toBe(3);
+    expect(seen.cleared).toBe(3);
     expect(seen.memos.length).toBe(memosBefore + 1);
     const latest = seen.memos.at(-1);
     expect(latest?.ids.size).toBe(0);
@@ -159,7 +159,7 @@ describe('after HQ has closed', () => {
     expect(seen.resolved).toBe(resolved);
     expect(seen.resolvers).toBe(resolversBefore);
     expect(seen.memos.length).toBe(memosBefore + 1);
-    expect(seen.recents).toBe(2);
+    expect(seen.recents).toBe(3);
     expect(openDescriptors()).toBeLessThanOrEqual(descriptorsBefore);
   });
 });

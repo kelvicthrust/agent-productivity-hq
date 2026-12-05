@@ -3,7 +3,7 @@ import type { Db } from '../open.ts';
 // HQ's one read of the database: the name and repo already stored for sessions the live transcript feeds have found. Read-only (a
 // SELECT and nothing else), and it reads only the columns named here.
 
-export type LiveSessionProvider = 'claude' | 'codex';
+export type LiveSessionProvider = 'claude' | 'codex' | 'antigravity';
 
 export interface LiveSessionKey {
   provider: LiveSessionProvider;
@@ -42,7 +42,7 @@ export function readLiveSessionLabels(
   keys: readonly LiveSessionKey[],
 ): Map<string, LiveSessionLabel> {
   const labels = new Map<string, LiveSessionLabel>();
-  for (const provider of ['claude', 'codex'] as const) {
+  for (const provider of ['claude', 'codex', 'antigravity'] as const) {
     const ids = [
       ...new Set(keys.filter((key) => key.provider === provider).map((key) => key.sessionId)),
     ];

@@ -59,6 +59,8 @@ export interface RecentOptions {
   roots: (signal: AbortSignal) => Promise<readonly string[]> | readonly string[];
   /** Whether a path (below its root, `/` separated) is a file to follow: the provider's own rule, which also skips compressed and set-aside copies. */
   accept: (rel: string) => boolean;
+  /** Optional subdirectory filter (below its root, `/` separated) so full listings skip unrelated folders. */
+  descend?: ((rel: string) => boolean) | undefined;
   /** The folders, besides those of the followed files, where a new session file may appear now. */
   hotDirs: (
     followed: readonly RecentFile[],
@@ -154,7 +156,14 @@ export function createRecent(options: RecentOptions): Recent {
     let readable = false;
     for (const root of nextRoots) {
       if (signal.aborted) return false;
-      const listing = await listWithin(root, options.accept, signal, folders, options.hooks);
+      const listing = await listWithin(
+        root,
+        options.accept,
+        signal,
+        folders,
+        options.hooks,
+        options.descend,
+      );
       if (signal.aborted) return false;
       if (listing.state === 'ok' && listing.realRoot !== null) {
         readable = true;

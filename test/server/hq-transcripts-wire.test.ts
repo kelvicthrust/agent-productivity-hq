@@ -54,6 +54,7 @@ async function start(
   if (options.setupDone !== false) completeSetup(db, { at: CLOCK, timezone: TZ });
   db.close();
   const { logger, entries } = memoryLogger('debug');
+  const home = tempDir();
   const server = await boot(config, {
     logger,
     listen,
@@ -67,13 +68,13 @@ async function start(
       : {
           local: {
             env: { CLAUDE_CONFIG_DIR: homes.claudeDir, CODEX_HOME: homes.codexHome },
-            home: tempDir(),
+            home,
           },
         }),
     hq: { idleMs: options.idleMs ?? 60_000, coldWaitMs: 5_000, transcriptPollMs: 5 },
   });
   servers.push(server);
-  return { server, homes, logs: entries };
+  return { server, homes, home, logs: entries };
 }
 
 const hq = async (server: RunningServer) => {
@@ -273,6 +274,7 @@ describe('transcript feeds through boot', () => {
       { id: 'paseo', status: 'unavailable' },
       { id: 'claude', status: 'live' },
       { id: 'codex', status: 'live' },
+      { id: 'antigravity', status: 'notfound' },
     ]);
     expect(looks.refreshes).toBeGreaterThan(0);
     // Two Codex rollouts (one spawned by the other) and three Claude Code files (a session, its subagent and another session).
@@ -370,6 +372,7 @@ describe('transcript feeds through boot', () => {
       { id: 'paseo', status: 'unavailable' },
       { id: 'claude', status: 'setup_incomplete' },
       { id: 'codex', status: 'setup_incomplete' },
+      { id: 'antigravity', status: 'setup_incomplete' },
     ]);
     expect(body.agents).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 60));
@@ -383,7 +386,107 @@ describe('transcript feeds through boot', () => {
       'unavailable',
       'unavailable',
       'unavailable',
+      'unavailable',
     ]);
     expect(looks.refreshes).toBe(0);
+  });
+
+  it('nests a live Antigravity CLI subagent under its parent through boot without leaking content', async () => {
+    const { server, home, logs } = await start();
+    const parentId = '3db10800-5fb8-463e-9d6f-dd4f7f2893d6';
+    const childId = 'fded7be4-d600-4423-b4b6-3c3205df1c71';
+    const writeAgy = (id: string, rows: unknown[]) => {
+      const dir = join(
+        home,
+        '.gemini',
+        'antigravity-cli',
+        'brain',
+        id,
+        '.system_generated',
+        'logs',
+      );
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, 'transcript.jsonl');
+      writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+      stamp(file, CLOCK);
+    };
+    writeAgy(parentId, [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        created_at: new Date(CLOCK - 10_000).toISOString(),
+        content: SENTINELS[0],
+      },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        status: 'DONE',
+        created_at: new Date(CLOCK - 8_000).toISOString(),
+        thinking: SENTINELS[1],
+        tool_calls: [
+          { name: 'invoke_subagent', args: { Prompt: SENTINELS[2], Role: 'Researcher' } },
+        ],
+      },
+      {
+        step_index: 2,
+        type: 'GENERIC',
+        source: 'MODEL',
+        status: 'DONE',
+        created_at: new Date(CLOCK - 6_000).toISOString(),
+        content: `Created the following subagent:\n{"conversationId":"${childId}","note":"${SENTINELS[3]}"}`,
+      },
+      {
+        step_index: 3,
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        status: 'DONE',
+        created_at: new Date(CLOCK - 5_000).toISOString(),
+        content: SENTINELS[4],
+      },
+    ]);
+    writeAgy(childId, [
+      {
+        step_index: 0,
+        type: 'SYSTEM_MESSAGE',
+        source: 'SYSTEM',
+        status: 'DONE',
+        created_at: new Date(CLOCK - 5_000).toISOString(),
+        content: `[Message] sender=${parentId} content=${SENTINELS[5]}`,
+      },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        status: 'DONE',
+        created_at: new Date(CLOCK - 2_000).toISOString(),
+        tool_calls: [{ name: 'read_file', args: { Path: '/secret/path' } }],
+      },
+    ]);
+
+    const body = await hq(server);
+    expect(body.feeds.find((feed) => feed.id === 'antigravity')).toEqual({
+      id: 'antigravity',
+      status: 'live',
+    });
+    const agy = body.agents.filter((agent) => agent.provider === 'antigravity');
+    expect(agy).toHaveLength(2);
+    const parent = agy.find((agent) => agent.kind === 'root');
+    const child = agy.find((agent) => agent.kind === 'child');
+    expect(parent).toMatchObject({ state: 'finished', seenBy: { paseo: false, transcript: true } });
+    expect(child).toMatchObject({
+      parentId: parent?.id,
+      parentBasis: 'native',
+      parentAway: false,
+      state: 'working',
+      activity: 'reading',
+      seenBy: { paseo: false, transcript: true },
+    });
+    const output = JSON.stringify({ body, logs });
+    for (const sentinel of [...SENTINELS.slice(0, 6), '/secret/path', parentId, childId]) {
+      expect(output).not.toContain(sentinel);
+    }
   });
 });

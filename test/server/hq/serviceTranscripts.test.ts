@@ -119,6 +119,7 @@ describe('feeds', () => {
       { id: 'paseo', status: 'unavailable' },
       { id: 'claude', status: 'live' },
       { id: 'codex', status: 'live' },
+      { id: 'antigravity', status: 'unavailable' },
     ]);
     expect(
       body.agents.map((a) => [a.provider, a.activity, a.confidence, a.seenBy.transcript]),
@@ -134,7 +135,12 @@ describe('feeds', () => {
     const codex = transcriptFeed([agent({ sessionId: 'x1', provider: 'codex' })]);
     const hq = service({ claude, codex });
     const body = await hq.snapshot();
-    expect(body.feeds.map((feed) => feed.status)).toEqual(['unavailable', 'notfound', 'live']);
+    expect(body.feeds.map((feed) => feed.status)).toEqual([
+      'unavailable',
+      'notfound',
+      'live',
+      'unavailable',
+    ]);
     expect(body.agents).toHaveLength(1);
     await hq.close();
   });
@@ -172,7 +178,12 @@ describe('feeds', () => {
     ]);
     const hq = service({ paseo, claude });
     const body = await hq.snapshot();
-    expect(body.feeds.map((feed) => feed.status)).toEqual(['live', 'live', 'unavailable']);
+    expect(body.feeds.map((feed) => feed.status)).toEqual([
+      'live',
+      'live',
+      'unavailable',
+      'unavailable',
+    ]);
     expect(body.agents).toHaveLength(3);
     const both = body.agents.find((a) => a.title === 'Both');
     expect(both).toMatchObject({
@@ -238,6 +249,7 @@ describe('Setup', () => {
         { id: 'paseo', status: 'unavailable' },
         { id: 'claude', status: 'setup_incomplete' },
         { id: 'codex', status: 'setup_incomplete' },
+        { id: 'antigravity', status: 'unavailable' },
       ],
       agents: [],
     });

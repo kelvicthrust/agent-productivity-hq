@@ -191,8 +191,10 @@ describe('names', () => {
   it('uses the product’s provider and feed names', () => {
     expect(providerName('codex')).toBe('Codex');
     expect(providerName('claude')).toBe('Claude Code');
+    expect(providerName('antigravity')).toBe('Antigravity');
     expect(providerName('other')).toBe('Other agent');
     expect(feedName({ id: 'paseo', status: 'live' })).toBe('Paseo');
+    expect(feedName({ id: 'antigravity', status: 'live' })).toBe('Antigravity');
   });
 
   it('puts where an agent works after its provider, preferring the repo', () => {
