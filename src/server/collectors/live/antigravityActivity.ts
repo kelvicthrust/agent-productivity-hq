@@ -44,7 +44,7 @@ export function senderParentHint(line: unknown): string | null {
   if (record === null || asString(record['type']) !== 'SYSTEM_MESSAGE') return null;
   const content = record['content'];
   if (typeof content !== 'string') return null;
-  const match = SENDER_HINT.exec(content);
+  const match = content.match(SENDER_HINT);
   return match?.[1] ? normalizeAntigravityConversationId(match[1]) : null;
 }
 
