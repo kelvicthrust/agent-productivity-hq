@@ -236,11 +236,16 @@ If the parent agent is unmapped, the relationship is `unknown` (P-23: no fabrica
 ### Workspace handoff badges
 
 The Paseo plugin shares a host-level badge request across the visible workspace rows.
-It uses the host's native status and explicit workspace flag first. For PDLC schema
-17, it queries the checkout-local project database in read-only mode. An exact
-provider and attached session ID match is required. The query returns only whether
-a question, gating review, or owner action is open. Inaccessible or unsupported
-databases supply no confirmed badge.
+It uses the host's native status and explicit workspace flag first. For PDLC schemas
+17–22 (canonical decimal version text, with Antigravity supported from schema 18), it
+queries the checkout-local project database in read-only mode. The agent's provider,
+`runtimeInfo.provider`, and `persistence.provider` (when present) must agree: Claude
+and Codex require an exact attached harness and session ID match, while Antigravity
+maps to PDLC harness `agy`, decodes a v1 `plugin:` handle via
+`antigravityConversationId`, and matches the normalized lowercase conversation UUID
+case-insensitively. The query returns only whether a question, gating review, or owner
+action is open. Provider mismatches, malformed handles, non-canonical or unsupported
+schema versions, and inaccessible databases supply no confirmed badge.
 
 Handoff badges use the stored and live workspace and agent listings. Timeline
 reads are unavailable for badge inference because a cold read can resume a
