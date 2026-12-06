@@ -1,9 +1,32 @@
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
+import { antigravityConversationId } from '../shared/antigravity-session.ts';
 import { workflowActionKey } from '../shared/workspace-handoffs.ts';
 import { pdlcNeedsOwner } from './pdlc-handoff.ts';
 
 type Paseo = PluginHandlerContext['paseo'];
 type Agent = Awaited<ReturnType<Paseo['agents']['list']>>['entries'][number]['agent'];
+
+function pdlcSession(
+  agent: Agent,
+): { harness: 'claude' | 'codex' | 'agy'; sessionId: string } | null {
+  const provider = agent.provider;
+  if (
+    (agent.runtimeInfo?.provider != null && agent.runtimeInfo.provider !== provider) ||
+    (agent.persistence?.provider != null && agent.persistence.provider !== provider)
+  ) {
+    return null;
+  }
+  const rawSessionId = agent.runtimeInfo?.sessionId ?? agent.persistence?.sessionId;
+  if (!rawSessionId) return null;
+  if (provider === 'antigravity') {
+    const sessionId = antigravityConversationId(rawSessionId);
+    return sessionId ? { harness: 'agy', sessionId } : null;
+  }
+  if (provider === 'claude' || provider === 'codex') {
+    return { harness: provider, sessionId: rawSessionId };
+  }
+  return null;
+}
 
 export async function workspaceHandoffs(paseo: Paseo) {
   const agentsByWorkspace = new Map<string, Agent[]>();
@@ -41,15 +64,11 @@ export async function workspaceHandoffs(paseo: Paseo) {
         continue;
       const chats = agentsByWorkspace.get(workspace.id) ?? [];
       for (const agent of chats) {
-        const sessionId = agent.runtimeInfo?.sessionId ?? agent.persistence?.sessionId;
+        const session = pdlcSession(agent);
         if (
-          sessionId &&
+          session &&
           agent.cwd === workspace.workspaceDirectory &&
-          (await pdlcNeedsOwner(
-            agent.cwd,
-            agent.persistence?.provider ?? agent.provider,
-            sessionId,
-          ))
+          (await pdlcNeedsOwner(agent.cwd, session.harness, session.sessionId))
         ) {
           pending.push(workspace.id);
           break;

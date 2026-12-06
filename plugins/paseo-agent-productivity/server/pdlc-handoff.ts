@@ -1,9 +1,18 @@
 import { lstat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { normalizeAntigravityConversationId } from '../shared/antigravity-session.ts';
 
-// PDLC 0.8.0 stores the attached harness and open requests together in its project database.
+const MIN_SCHEMA_VERSION = 17;
+const MIN_AGY_SCHEMA_VERSION = 18;
+const MAX_SCHEMA_VERSION = 22;
+const HARNESSES = new Set(['claude', 'codex', 'agy']);
+
+// PDLC 0.8.0–0.13.0 (schemas 17–22; agy added in schema 18) stores the attached harness and open requests in its project database.
 export async function pdlcNeedsOwner(directory: string, harness: string, sessionId: string) {
-  if (!isAbsolute(directory) || !['claude', 'codex'].includes(harness) || !sessionId) return false;
+  if (!isAbsolute(directory) || !HARNESSES.has(harness) || !sessionId) return false;
+  const normalizedSessionId =
+    harness === 'agy' ? normalizeAntigravityConversationId(sessionId) : sessionId;
+  if (!normalizedSessionId) return false;
   const uid = process.getuid?.();
   if (uid === undefined) return false;
   try {
@@ -26,12 +35,20 @@ export async function pdlcNeedsOwner(directory: string, harness: string, session
     try {
       database.exec('PRAGMA trusted_schema = OFF');
       const schema = database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
-      if (schema?.value !== '17') return false;
+      const rawSchema = schema?.value;
+      if (typeof rawSchema !== 'string' || !/^[1-9]\d*$/.test(rawSchema)) return false;
+      const schemaVersion = Number(rawSchema);
+      const minVersion = harness === 'agy' ? MIN_AGY_SCHEMA_VERSION : MIN_SCHEMA_VERSION;
+      if (schemaVersion < minVersion || schemaVersion > MAX_SCHEMA_VERSION) return false;
+      const sessionPredicate =
+        harness === 'agy'
+          ? 'SELECT 1 FROM session WHERE id = 1 AND harness = ? AND lower(session_id) = ?'
+          : 'SELECT 1 FROM session WHERE id = 1 AND harness = ? AND session_id = ?';
       return (
         database
           .prepare(
             `SELECT EXISTS (
-              SELECT 1 FROM session WHERE id = 1 AND harness = ? AND session_id = ?
+              ${sessionPredicate}
             ) AND (
               EXISTS (SELECT 1 FROM question WHERE answered_at IS NULL)
               OR EXISTS (SELECT 1 FROM needs_owner WHERE id = 1)
@@ -41,7 +58,7 @@ export async function pdlcNeedsOwner(directory: string, harness: string, session
               )
             ) AS pending`,
           )
-          .get(harness, sessionId)?.pending === 1
+          .get(harness, normalizedSessionId)?.pending === 1
       );
     } finally {
       database.close();

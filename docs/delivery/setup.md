@@ -133,8 +133,9 @@ question or approval shows **Needs your answer** under the workspace title.
 **Action needed** appears beside Paseo's activity indicator when a connected
 PDLC project has a pending question, gating review, or recorded owner action.
 Agent HQ matches the attached PDLC harness session to the Paseo chat in the exact
-checkout. It reads those signals from the local PDLC 0.8.0 project database
-(schema 17) and removes the badge after PDLC records the resolution.
+checkout. It reads those signals from the local PDLC 0.8.0–0.13.0 project database
+(schemas 17–22; Antigravity from schema 18) and removes the badge after PDLC
+records the resolution.
 
 Another workflow can post the same badge after sending a request in its usual
 place. Have it call Paseo's `update_workspace` tool with this input for its own
