@@ -6,7 +6,10 @@ import type { LiveSessionKey, LiveSessionLabel } from '../../db/queries/hq.ts';
 import type { Logger } from '../../lib/logger.ts';
 import { abortableSleep, type Sleep } from '../../lib/sleep.ts';
 import { createDemandGate } from './gate.ts';
-import type { DelegatedWorkerSource } from '../../collectors/live/delegatedWorkers.ts';
+import type {
+  DelegatedWorker,
+  DelegatedWorkerSource,
+} from '../../collectors/live/delegatedWorkers.ts';
 import type { HookStore } from './hookStore.ts';
 import { buildRoster, createKeyMemo, type KeyMemo } from './roster.ts';
 
@@ -40,6 +43,8 @@ export function unavailableRoster(nowMs: number): HqRoster {
 
 export const HQ_IDLE_MS = 30_000;
 export const HQ_COLD_WAIT_MS = 1_000;
+/** The longest a roster build waits for the delegated workers' folder; past it the roster is answered without them this time. */
+export const HQ_WORKERS_DEADLINE_MS = 500;
 /** A repo lookup is remembered this long, so a changed remote is seen within a minute and a poll does not walk folders again. */
 const REPO_CACHE_MS = 60_000;
 
@@ -141,6 +146,22 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
     idleMs: options.idleMs ?? HQ_IDLE_MS,
   });
 
+  /** The delegated workers' records, or none when the read fails or has not answered within `HQ_WORKERS_DEADLINE_MS` (it is then stopped). */
+  async function readWorkers(): Promise<DelegatedWorker[]> {
+    if (options.workers === undefined) return [];
+    const deadline = new AbortController();
+    const timer = new AbortController();
+    try {
+      return await Promise.race([
+        options.workers.read(deadline.signal).catch(() => []),
+        sleep(HQ_WORKERS_DEADLINE_MS, timer.signal).then(() => []),
+      ]);
+    } finally {
+      deadline.abort();
+      timer.abort();
+    }
+  }
+
   /** Waits up to `coldWaitMs` for feeds that have only just started, so the first poll can already show a roster. */
   async function coldWait(): Promise<void> {
     const starting = present.filter((feed) => feed.status() === 'starting');
@@ -230,8 +251,8 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
         ];
         const hooks = options.hooks?.read();
         const background = options.hooks?.readBackground();
-        // A worker's record is a nicety: a read that fails takes no other agent with it.
-        const workers = (await options.workers?.read().catch(() => [])) ?? [];
+        // A worker's record is a nicety: a read that fails or is slow takes no other agent with it.
+        const workers = await readWorkers();
         if (closed || began !== generation) return response(statuses, [], false);
         if (
           paseo === null &&

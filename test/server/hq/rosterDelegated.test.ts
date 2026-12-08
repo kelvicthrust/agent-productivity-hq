@@ -51,12 +51,14 @@ const transcript = (over: Partial<TranscriptAgent> & { sessionId: string }): Tra
 const build = (input: {
   paseo?: Parameters<typeof liveAgent>[0][];
   transcripts?: TranscriptAgent[];
+  claudeParents?: Parameters<typeof buildRoster>[0]['claudeParents'];
   workers?: DelegatedWorker[];
   memo?: KeyMemo;
 }) =>
   buildRoster({
     agents: (input.paseo ?? []).map(liveAgent),
     transcripts: input.transcripts ?? [],
+    claudeParents: input.claudeParents,
     workers: input.workers,
     now: NOW,
     memo: input.memo,
@@ -282,6 +284,120 @@ describe('a worker that keeps its own transcript', () => {
     expect(id(after)).toBe(id(before));
     expect(after.agents).toHaveLength(2);
   });
+
+  it('keeps its id when the same run first names its session at the poll that sees its transcript', () => {
+    const memo = createKeyMemo();
+    const record = worker();
+    const before = build({ memo, workers: [record] });
+    const after = build({
+      memo,
+      transcripts: [transcript({ provider: 'codex', sessionId: 'cx-1' })],
+      workers: [{ ...record, child: { provider: 'codex', id: 'cx-1' } }],
+    });
+
+    expect(before.agents).toHaveLength(1);
+    expect(after.agents).toHaveLength(1);
+    expect(after.agents[0]).toMatchObject({
+      id: before.agents[0]?.id,
+      seenBy: { transcript: true, delegated: true },
+    });
+  });
+
+  it.each(['Paseo', 'transcript'] as const)(
+    'preserves missing display metadata when a worker merges into a %s session',
+    (source) => {
+      const launcher = transcript({ sessionId: 'boss' });
+      const record = worker({
+        child: { provider: 'codex', id: 'cx-1' },
+        parent: { session: { provider: 'claude', id: 'boss' } },
+      });
+      const roster = build({
+        ...(source === 'Paseo'
+          ? {
+              paseo: [{ id: 'paseo-worker', sessionId: 'cx-1', cwd: null, createdAt: null }],
+              transcripts: [launcher],
+            }
+          : {
+              transcripts: [
+                launcher,
+                transcript({ provider: 'codex', sessionId: 'cx-1', cwd: null }),
+              ],
+            }),
+        workers: [record],
+      });
+      const merged = roster.agents.find((agent) => agent.seenBy.delegated);
+
+      expect(merged).toMatchObject({
+        title: null,
+        workspace: null,
+        startedAt: null,
+        activity: source === 'Paseo' ? 'none' : 'editing',
+        model: 'gpt-6.2-sol',
+        thinking: 'high',
+        parentId: keyId('claude:boss'),
+      });
+    },
+  );
+
+  it.each(['Paseo', 'transcript'] as const)(
+    'keeps one session and a stable id when the worker overlaps an aged-out %s parent',
+    (source) => {
+      const memo = createKeyMemo();
+      const context =
+        source === 'Paseo'
+          ? {
+              paseo: [
+                {
+                  id: 'old-paseo-agent',
+                  provider: 'claude',
+                  sessionId: 'verification-session',
+                  updatedAt: NOW - 35 * MIN,
+                },
+              ],
+            }
+          : {
+              claudeParents: [
+                {
+                  sessionId: 'verification-session',
+                  cwd: '/work/invented/project',
+                  lastActivityAt: NOW - 35 * MIN,
+                },
+              ],
+            };
+      const launcher = transcript({ provider: 'codex', sessionId: 'launcher' });
+      const descendant = transcript({
+        sessionId: 'subagent',
+        parentSessionId: 'verification-session',
+      });
+      const record = worker({
+        provider: 'claude',
+        child: { provider: 'claude', id: 'verification-session' },
+        parent: { session: { provider: 'codex', id: 'launcher' } },
+      });
+      const input = { ...context, memo, workers: [record] };
+      const before = build({ ...input, transcripts: [launcher, descendant] });
+      const after = build({
+        ...input,
+        transcripts: [launcher, descendant, transcript({ sessionId: 'verification-session' })],
+      });
+
+      const beforeWorker = before.agents.find((agent) => agent.seenBy.delegated);
+      const afterWorker = after.agents.find((agent) => agent.seenBy.delegated);
+      expect.soft(before.agents).toHaveLength(3);
+      expect(after.agents).toHaveLength(3);
+      expect(beforeWorker).toMatchObject({
+        parentId: keyId('codex:launcher'),
+        parentBasis: 'delegated',
+      });
+      expect.soft(afterWorker?.id).toBe(beforeWorker?.id);
+      for (const roster of [before, after]) {
+        expect(roster.agents.find((agent) => agent.id === keyId('claude:subagent'))).toMatchObject({
+          parentId: beforeWorker?.id,
+          parentBasis: 'native',
+        });
+      }
+    },
+  );
 });
 
 describe('cycles', () => {

@@ -637,14 +637,14 @@ components:
         parentId: { type: [string, "null"] }
         parentBasis: { type: [string, "null"], enum: [native, paseo, delegated, null], description: "where the parent link came from: the provider's own record, Paseo's label, or a delegated worker's status record" }
         parentAway: { type: boolean }
-        title: { type: [string, "null"], description: "Workspace title for a main Paseo agent, individual title or provider subagent label when available" }
+        title: { type: [string, "null"], description: "Workspace title for a main Paseo agent, individual title, provider subagent label, or Verification for a delegated verification worker's own row, when available" }
         repo: { type: [string, "null"], description: owner/name }
         workspace: { type: [string, "null"] }
         state: { type: string, enum: [starting, working, waiting, idle, error, finished] }
         activity: { type: string, enum: [thinking, responding, reading, editing, command, delegating, planning, tool, none] }
         waitReason: { type: [string, "null"], enum: [permission, question, plan_approval, null] }
-        confidence: { type: string, enum: [reported, inferred], description: reported by the provider or Paseo; inferred from a transcript's silence }
-        since: { type: string, format: date-time, description: when state last changed }
+        confidence: { type: string, enum: [reported, inferred], description: "reported by the provider, Paseo or a delegated worker's status record; inferred from a transcript's silence" }
+        since: { type: string, format: date-time, description: "when state last changed (for a delegated worker's own row, when its state or activity last changed)" }
         lastActivityAt: { type: string, format: date-time }
         startedAt: { type: [string, "null"], format: date-time }
         seenBy:

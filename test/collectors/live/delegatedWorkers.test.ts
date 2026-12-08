@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -64,6 +64,30 @@ describe('the folder', () => {
     );
   });
 
+  it('gives nothing when the group or others can change it', async () => {
+    await put(`${hex(1)}.json`, record());
+    await chmod(dir, 0o770);
+    expect(await read()).toEqual([]);
+    await chmod(dir, 0o700);
+    expect(await read()).toHaveLength(1);
+  });
+
+  it('gives nothing when it is a link', async () => {
+    await mkdir(join(dir, 'real'), { mode: 0o700 });
+    await writeFile(join(dir, 'real', `${hex(1)}.json`), JSON.stringify(record()));
+    await symlink(join(dir, 'real'), join(dir, 'link'));
+    expect(await read({ dir: join(dir, 'link') })).toEqual([]);
+    expect(await read({ dir: join(dir, 'real') })).toHaveLength(1);
+  });
+
+  it('reads nothing more once aborted', async () => {
+    await put(`${hex(1)}.json`, record());
+    const stop = new AbortController();
+    stop.abort();
+    const source = createDelegatedWorkerSource({ dir: () => dir, now: () => now });
+    expect(await source.read(stop.signal)).toEqual([]);
+  });
+
   it('gives nothing when it does not exist', async () => {
     expect(await read({ dir: join(dir, 'missing') })).toEqual([]);
   });
@@ -87,9 +111,12 @@ describe('a record', () => {
     ['a relative cwd', { cwd: 'work/x' }],
     ['a control character in cwd', { cwd: '/work/\u0007x' }],
     ['an id with a space', { parent: { paseoAgentId: 'a b' } }],
+    ['a child session from another provider', { child: { provider: 'claude', id: 'cc' } }],
     ['an unknown state', { state: 'waiting' }],
     ['an unknown activity', { activity: 'compiling' }],
     ['a model with a slash', { model: 'a/b' }],
+    ['a model that is not a model id', { model: 'SENTINEL_TEXT' }],
+    ['an effort that is not one', { thinking: 'sentinel' }],
     ['a time that is not whole', { updatedAt: now + 0.5 }],
   ])('is refused with %s', async (_, over) => {
     await put(`${hex(1)}.json`, record(over));
@@ -159,6 +186,25 @@ describe('what is current', () => {
 
   it('drops a record with a time HQ does not accept', async () => {
     await put(`${hex(1)}.json`, record({ startedAt: 1 }));
+    expect(await read()).toEqual([]);
+  });
+
+  it('does not extend the finished window when the writer clock was ahead of the file time', async () => {
+    const name = `${hex(1)}.json`;
+    const written = now - 1_000;
+    await put(name, record({ state: 'finished', since: now + 60_000, updatedAt: now + 60_000 }));
+    await utimes(join(dir, name), new Date(written), new Date(written));
+
+    now = written + FINISHED_VISIBLE_MS;
+    expect(await read()).toEqual([]);
+  });
+
+  it('ignores a file dated ahead of the permitted timestamp range', async () => {
+    const name = `${hex(1)}.json`;
+    await put(name, record());
+    const future = new Date(now + 2 * 24 * 60 * 60_000);
+    await utimes(join(dir, name), future, future);
+
     expect(await read()).toEqual([]);
   });
 

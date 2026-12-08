@@ -1,11 +1,17 @@
+import { readFile, readdir, utimes, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DelegatedWorker } from '../../../src/server/collectors/live/delegatedWorkers.ts';
+import {
+  createDelegatedWorkerSource,
+  type DelegatedWorker,
+} from '../../../src/server/collectors/live/delegatedWorkers.ts';
 import type { TranscriptFeed } from '../../../src/server/collectors/live/feed.ts';
+import { hqRoutes } from '../../../src/server/http/routes/hq.ts';
 import { createHqService } from '../../../src/server/services/hq/service.ts';
 import { keyId } from '../../../src/server/services/hq/roster.ts';
-import { HqRoster } from '../../../src/shared/contracts/hq.ts';
+import { HqResponse, HqRoster } from '../../../src/shared/contracts/hq.ts';
 import { manualSleep } from '../../collectors/paseo/liveHelpers.ts';
-import { NOW, memoryLogger } from '../helpers.ts';
+import { NOW, memoryLogger, tempDir } from '../helpers.ts';
 
 // The service reads the delegated workers' records at every build, alongside the feeds, and nests them under their launcher.
 
@@ -84,5 +90,87 @@ describe('the roster service and delegated workers', () => {
     expect(body.agents.map((agent) => agent.id)).toEqual([keyId('claude:boss')]);
     expect(JSON.stringify(body)).not.toContain('SENTINEL');
     await hq.close();
+  });
+
+  it('returns the other feeds when the worker folder does not answer within a poll', async () => {
+    let finishRead!: () => void;
+    const read = new Promise<DelegatedWorker[]>((resolve) => {
+      finishRead = () => resolve([]);
+    });
+    const hq = createHqService({
+      feeds: { claude: claude(['boss']) },
+      workers: { read: () => read },
+      now: () => NOW,
+      logger: memoryLogger().logger,
+      waitsForSetup: () => false,
+    });
+    let body: HqRoster | undefined;
+    const snapshot = hq.snapshot().then((result) => {
+      body = result;
+    });
+    try {
+      // A slow optional source should not prevent the page's next scheduled poll.
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(body?.agents.map((agent) => agent.id)).toEqual([keyId('claude:boss')]);
+    } finally {
+      finishRead();
+      await snapshot;
+      await hq.close();
+    }
+  });
+
+  it('projects status files into API fields and leaves the source files alone', async () => {
+    const dir = tempDir();
+    const launcher = 'SENTINEL_PARENT_SESSION';
+    const validName = `${RUN}.json`;
+    const validBody = JSON.stringify({
+      ...record,
+      parent: {
+        session: { provider: 'claude', id: launcher },
+        paseoAgentId: 'SENTINEL_PARENT_PASEO',
+      },
+      cwd: '/SENTINEL_CWD_PREFIX/widgets',
+    });
+    const invalidId = 'd'.repeat(32);
+    const invalidName = `${invalidId}.json`;
+    const invalidBody = JSON.stringify({
+      ...record,
+      runId: invalidId,
+      prompt: 'SENTINEL_PROMPT',
+      command: 'SENTINEL_COMMAND',
+      tool: 'SENTINEL_TOOL',
+      error: 'SENTINEL_ERROR',
+    });
+    const mtime = new Date(record.updatedAt);
+    for (const [name, body] of [
+      [validName, validBody],
+      [invalidName, invalidBody],
+    ] as const) {
+      const path = join(dir, name);
+      await writeFile(path, body, { mode: 0o600 });
+      await utimes(path, mtime, mtime);
+    }
+
+    const source = createDelegatedWorkerSource({ dir: () => dir, now: () => NOW });
+    const hq = service([launcher], source.read);
+    try {
+      const response = await hqRoutes({ now: () => NOW, hq }).request('/api/hq');
+      expect(response.status).toBe(200);
+      const json = await response.text();
+      const { agents } = HqResponse.parse(JSON.parse(json));
+      expect(agents).toHaveLength(2);
+      expect(agents.find((agent) => agent.seenBy.delegated)).toMatchObject({
+        parentId: keyId(`claude:${launcher}`),
+        parentBasis: 'delegated',
+        workspace: 'widgets',
+        activity: 'command',
+      });
+      for (const value of ['SENTINEL', RUN, invalidId, dir]) expect(json).not.toContain(value);
+      expect((await readdir(dir)).sort()).toEqual([validName, invalidName]);
+      expect(await readFile(join(dir, validName), 'utf8')).toBe(validBody);
+      expect(await readFile(join(dir, invalidName), 'utf8')).toBe(invalidBody);
+    } finally {
+      await hq.close();
+    }
   });
 });

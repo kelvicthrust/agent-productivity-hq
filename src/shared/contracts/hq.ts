@@ -57,7 +57,7 @@ export const HqAgent = z.object({
   parentBasis: z.enum(['native', 'paseo', 'delegated']).nullable(),
   /** The agent has a parent that is not on this roster. */
   parentAway: z.boolean(),
-  /** Main Paseo workspace title, individual recorded title, or provider subagent label. */
+  /** Main Paseo workspace title, individual recorded title, provider subagent label, or `Verification` for a delegated verification worker's own row. */
   title: z.string().nullable(),
   /** `owner/name`. */
   repo: z.string().nullable(),
@@ -65,9 +65,9 @@ export const HqAgent = z.object({
   state: HqState,
   activity: HqActivity,
   waitReason: HqWaitReason.nullable(),
-  /** `reported` by the provider or Paseo; `inferred` from a transcript's silence. */
+  /** `reported` by the provider, Paseo or a delegated worker's status record; `inferred` from a transcript's silence. */
   confidence: z.enum(['reported', 'inferred']),
-  /** When `state` last changed. */
+  /** When `state` last changed (for a delegated worker's own row, when its state or activity last changed). */
   since: Instant,
   lastActivityAt: Instant,
   startedAt: Instant.nullable(),

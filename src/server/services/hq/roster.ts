@@ -588,16 +588,21 @@ export function buildRoster(input: RosterInput): Roster {
     });
   }
 
-  // Delegated workers. A record that names the worker's own provider session (`child`) adds its parent link to the entity that already
-  // shows that session (the transcript or Paseo says what it is doing); one that names none (an ephemeral worker that keeps no transcript)
-  // is a row of its own, shown from the record. One record per run, and per child session the most recently written.
+  // Delegated workers. A record that names the worker's own provider session (`child`) adds its parent link (and its model and effort) to
+  // the live entity that already shows that session, which keeps saying what it is doing; one that names none (an ephemeral worker that
+  // keeps no transcript) is a row of its own, shown from the record. A live worker takes its session from an inactive row kept only as
+  // context (an expired Paseo agent keeps its own key; a context-only transcript parent leaves), so native children of that session link
+  // to the worker. One record per run, and per child session the most recently written. A merged row also remembers the run's key, so a
+  // run that names its session only once its transcript is seen keeps the id it had.
+  const workerRuns = new Set<string>();
   const workerSessions = new Set<string>();
   const workers = [...(input.workers ?? [])].sort(
     (a, b) => b.updatedAt - a.updatedAt || byText(a.runId, b.runId),
   );
   for (const worker of workers) {
+    if (workerRuns.has(worker.runId)) continue;
+    workerRuns.add(worker.runId);
     const identity = `worker:${worker.runId}`;
-    if (entities.some((entity) => entity.identity === identity)) continue;
     const child = worker.child ? liveSessionKey(worker.child.provider, worker.child.id) : null;
     if (child !== null) {
       if (workerSessions.has(child)) continue;
@@ -605,18 +610,23 @@ export function buildRoster(input: RosterInput): Roster {
       const shows = entities.find((entity) => entity.session === child);
       if (shows !== undefined && !shows.ancestorOnly) {
         shows.worker = worker;
+        shows.keys.push(identity);
         continue;
       }
+      if (shows !== undefined) {
+        if (shows.paseo !== null) {
+          shows.session = null;
+          shows.keys = [shows.identity];
+        } else entities.splice(entities.indexOf(shows), 1);
+      }
     }
-    const session =
-      child !== null && !entities.some((entity) => entity.session === child) ? child : null;
     entities.push({
       paseo: null,
       transcript: null,
       hook: null,
       identity,
-      session,
-      keys: [identity, ...(session === null ? [] : [session])],
+      session: child,
+      keys: [identity, ...(child === null ? [] : [child])],
       sortKey: identity,
       shown: {
         state: worker.state,
@@ -733,7 +743,7 @@ export function buildRoster(input: RosterInput): Roster {
     if (idOf.has(entity)) continue;
     // A new agent: its id comes from the session when it owns one (so the same agent has the same id whichever feed sees it, and after
     // a restart), else from its own Paseo key.
-    let chosen = keyId(entity.keys.at(-1) ?? entity.identity);
+    let chosen = keyId(entity.session ?? entity.identity);
     for (let again = 0; taken.has(chosen); again += 1)
       chosen = keyId(`${entity.keys.join('|')}#${again}`);
     taken.add(chosen);
@@ -834,6 +844,8 @@ export function buildRoster(input: RosterInput): Roster {
     const refused = parent !== undefined && !linked;
     const hasClaim = claim !== undefined && !refused;
     const { paseo, transcript, hook, worker } = entity;
+    // A worker's own row is shown from its record; a row another source shows takes only the record's parent link, model and effort.
+    const ownRow = worker !== undefined && paseo === null && transcript === null && hook === null;
     const provider =
       paseo !== null
         ? liveProvider(paseo.provider)
@@ -843,11 +855,12 @@ export function buildRoster(input: RosterInput): Roster {
       sessionId !== null && provider !== 'other'
         ? labels.get(liveSessionKey(provider, sessionId))
         : undefined;
-    const cwd = paseo?.cwd ?? transcript?.cwd ?? hook?.cwd ?? worker?.cwd ?? null;
+    const cwd =
+      paseo?.cwd ?? transcript?.cwd ?? hook?.cwd ?? (ownRow ? worker.cwd : undefined) ?? null;
     const startedAt =
       paseo?.createdAt ??
       transcript?.startedAt ??
-      worker?.startedAt ??
+      (ownRow ? worker.startedAt : null) ??
       (paseo === null && transcript === null && hook?.kind === 'start' ? hook.at : null);
     return {
       id: idOf.get(entity) ?? keyId(entity.sortKey),
@@ -879,7 +892,7 @@ export function buildRoster(input: RosterInput): Roster {
         paseo?.title ??
         label?.title ??
         transcript?.subagentTitle ??
-        (worker?.role === 'verification' ? 'Verification' : null),
+        (ownRow && worker.role === 'verification' ? 'Verification' : null),
       repo: label?.repo ?? repoFor(cwd),
       workspace: paseo?.workspaceName ?? lastSegment(cwd) ?? label?.workspace ?? null,
       state: entity.shown.state,

@@ -1013,10 +1013,12 @@ it('nests a delegated verification run under the agent that launched it, as the 
   );
   const lead = groupOf(leadWorker, 'Track delegated workers');
   expect(within(lead).getAllByText('Verification')).toHaveLength(1);
+  expect(within(lead).getByText('Thinking')).toBeTruthy();
   expect(within(lead).queryByText('Fix the flaky checkout test')).toBeNull();
   const claudeWorker = screen.getByText('Codex · gpt-6.2-sol (high) · kelvin/atlas-api');
   const claude = groupOf(claudeWorker, 'Fix the flaky checkout test');
   expect(within(claude).getAllByText('Verification')).toHaveLength(1);
+  expect(within(claude).getByText('Finished')).toBeTruthy();
   expect(within(claude).queryByText('Track delegated workers')).toBeNull();
 });
 
