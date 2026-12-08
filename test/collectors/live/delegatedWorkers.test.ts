@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   WORKER_MAX_BYTES,
+  WORKER_MAX_ENTRIES,
   WORKER_MAX_FILES,
   WORKER_STALE_MS,
   createDelegatedWorkerSource,
@@ -121,6 +122,40 @@ describe('the folder', () => {
     expect(await read({ dir: configured })).toHaveLength(1);
     await chmod(shared, 0o777);
     expect(await read({ dir: configured })).toEqual([]);
+  });
+
+  it('resolves a parent component after following a link and checks the physical ancestors', async () => {
+    const physical = join(dir, 'physical');
+    const workers = join(physical, 'workers');
+    const next = join(physical, 'next');
+    await mkdir(workers, { recursive: true, mode: 0o700 });
+    await mkdir(next);
+    await symlink(next, join(dir, 'alias'));
+    await writeFile(join(workers, `${hex(1)}.json`), JSON.stringify(record()));
+
+    const otherWorkers = join(dir, 'workers');
+    await mkdir(otherWorkers, { mode: 0o700 });
+    await writeFile(
+      join(otherWorkers, `${hex(2)}.json`),
+      JSON.stringify(record({ runId: hex(2) })),
+    );
+
+    const configured = `${dir}/alias/../workers`;
+    expect.soft((await read({ dir: configured })).map((worker) => worker.runId)).toEqual([hex(1)]);
+    await chmod(physical, 0o777);
+    expect(await read({ dir: configured })).toEqual([]);
+  });
+
+  it('counts non-record names towards the directory entry bound', async () => {
+    await put(`${hex(1)}.json`, record());
+    for (let entry = 1; entry < WORKER_MAX_ENTRIES; entry += 1) {
+      await put(`ignored-${entry}`, '');
+    }
+    // Give the record a fresh mtime independently of fixture creation time.
+    await utimes(join(dir, `${hex(1)}.json`), now / 1000, now / 1000);
+    expect((await read()).map((worker) => worker.runId)).toEqual([hex(1)]);
+    await put('one-entry-too-many', '');
+    expect(await read()).toEqual([]);
   });
 
   it(`keeps a valid record behind ${WORKER_MAX_FILES} newer files that are not records`, async () => {

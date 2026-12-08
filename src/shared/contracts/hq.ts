@@ -44,7 +44,7 @@ export const HqAgent = z.object({
   /** An empty thread retained in the roster to link descendants. */
   confirmedEmpty: z.boolean().optional(),
   provider: HqProvider,
-  /** Recorded Paseo model selection, available for Antigravity. */
+  /** Recorded Paseo model selection, available for Antigravity, or a recognized model id from a delegated worker's status record. */
   model: z.string().optional(),
   thinking: z.string().optional(),
   kind: z.enum(['root', 'child']),

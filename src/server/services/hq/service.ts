@@ -228,30 +228,33 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
       gate.touch();
       const began = generation;
       await coldWait();
+      // The workers' folder is read first, the one wait of a build. The feeds' statuses and agents are then read together and the roster
+      // built without another wait, so the answer reports the state each feed was in when its agents were read, and builds that overlap
+      // apply their readings to the id and ownership memory in the order they were read. A worker's record is a nicety: a read that
+      // fails or is slow takes no other agent with it.
+      const workers = await readWorkers();
       const statuses = feedsOf((id) => {
         const feed = feeds[id];
         return feed === undefined ? 'unavailable' : feedStatus(feed.status());
       });
+      const live = (id: HqFeed['id']): boolean =>
+        statuses.find((feed) => feed.id === id)?.status === 'live';
       // The feeds were stopped (or the service closed) while this waited: there is nothing to build, and building would put the repo
       // lookup and the id memory back after they were dropped.
       if (closed || began !== generation) return response(statuses, [], false);
       // A feed's data never fails the answer: whatever it holds is read and built inside this guard, a bad agent or time is repaired
       // or left out in the roster, and what is left out of the answer is only ever the agents, never the feed statuses.
       try {
-        // The workers' folder is read first, the one wait of a build: the feeds are then read and the roster built without another,
-        // so builds that overlap apply their feed readings to the id and ownership memory in the order they were read.
-        // A worker's record is a nicety: a read that fails or is slow takes no other agent with it.
-        const workers = await readWorkers();
-        if (closed || began !== generation) return response(statuses, [], false);
-        const paseo = feeds.paseo?.status() === 'live' ? feeds.paseo.read() : null;
+        const paseo = live('paseo') ? (feeds.paseo?.read() ?? null) : null;
         // A session whose hooks have spoken says exactly when it waits: its transcript is not asked to guess.
         const readOptions = {
           guessesPermission: (sessionId: string) => !(options.hooks?.delivered(sessionId) ?? false),
         };
-        const claude = feeds.claude?.status() === 'live' ? feeds.claude.read(readOptions) : null;
-        const codex = feeds.codex?.status() === 'live' ? feeds.codex.read(readOptions) : null;
-        const antigravity =
-          feeds.antigravity?.status() === 'live' ? feeds.antigravity.read(readOptions) : null;
+        const claude = live('claude') ? (feeds.claude?.read(readOptions) ?? null) : null;
+        const codex = live('codex') ? (feeds.codex?.read(readOptions) ?? null) : null;
+        const antigravity = live('antigravity')
+          ? (feeds.antigravity?.read(readOptions) ?? null)
+          : null;
         const transcripts = [
           ...(claude?.agents ?? []),
           ...(codex?.agents ?? []),

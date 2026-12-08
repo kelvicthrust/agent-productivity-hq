@@ -131,6 +131,35 @@ describe('the roster service and delegated workers', () => {
     }
   });
 
+  it.each(['starting', 'live'] as const)(
+    'reports the same feed state used to build the roster when a %s feed changes during the worker read',
+    async (initialStatus) => {
+      let status: ReturnType<TranscriptFeed['status']> = initialStatus;
+      const hq = createHqService({
+        feeds: { claude: { ...claude(['boss']), status: () => status } },
+        workers: {
+          read: () => {
+            status = initialStatus === 'starting' ? 'live' : 'failed';
+            return Promise.resolve([]);
+          },
+        },
+        now: () => NOW,
+        logger: memoryLogger().logger,
+        waitsForSetup: () => false,
+        sleep: manualSleep(),
+      });
+      try {
+        const roster = await hq.snapshot();
+        expect.soft(roster.feeds.find((feed) => feed.id === 'claude')?.status).toBe(status);
+        expect(roster.agents.map((agent) => agent.id)).toEqual(
+          status === 'live' ? [keyId('claude:boss')] : [],
+        );
+      } finally {
+        await hq.close();
+      }
+    },
+  );
+
   it('keeps the current Paseo launcher when an earlier worker read finishes last', async () => {
     const former = liveAgent({
       id: 'former',
@@ -275,27 +304,30 @@ describe('the roster service and delegated workers', () => {
       tool: 'SENTINEL_TOOL',
       error: 'SENTINEL_ERROR',
     });
-    const unrecognizedModel = 'gpt-6.2-sentinel';
-    const standaloneId = 'e'.repeat(32);
-    const mergedId = 'f'.repeat(32);
+    const invalidModels = [
+      { model: 'gpt-6.2-sentinel', standaloneId: 'e'.repeat(32), mergedId: 'f'.repeat(32) },
+      { model: `gpt-${'5'.repeat(32)}`, standaloneId: '1'.repeat(32), mergedId: '2'.repeat(32) },
+    ];
     const mtime = new Date(record.updatedAt);
     const files = [
       [validName, validBody],
       [invalidName, invalidBody],
-      [
-        `${standaloneId}.json`,
-        JSON.stringify({ ...fileRecord, runId: standaloneId, model: unrecognizedModel }),
-      ],
-      [
-        `${mergedId}.json`,
-        JSON.stringify({
-          ...fileRecord,
-          runId: mergedId,
-          provider: 'claude',
-          child: { provider: 'claude', id: launcher },
-          model: unrecognizedModel,
-        }),
-      ],
+      ...invalidModels.flatMap(
+        ({ model, standaloneId, mergedId }) =>
+          [
+            [`${standaloneId}.json`, JSON.stringify({ ...fileRecord, runId: standaloneId, model })],
+            [
+              `${mergedId}.json`,
+              JSON.stringify({
+                ...fileRecord,
+                runId: mergedId,
+                provider: 'claude',
+                child: { provider: 'claude', id: launcher },
+                model,
+              }),
+            ],
+          ] as const,
+      ),
     ] as const;
     for (const [name, body] of files) {
       const path = join(dir, name);
@@ -312,14 +344,16 @@ describe('the roster service and delegated workers', () => {
       const { agents } = HqResponse.parse(JSON.parse(json));
       for (const value of [
         'SENTINEL',
-        unrecognizedModel,
         RUN,
         invalidId,
-        standaloneId,
-        mergedId,
         dir,
+        ...invalidModels.flatMap(({ model, standaloneId, mergedId }) => [
+          model,
+          standaloneId,
+          mergedId,
+        ]),
       ])
-        expect(json).not.toContain(value);
+        expect.soft(json).not.toContain(value);
       expect(agents).toHaveLength(2);
       expect(agents.find((agent) => agent.seenBy.delegated)).toMatchObject({
         parentId: keyId(`claude:${launcher}`),

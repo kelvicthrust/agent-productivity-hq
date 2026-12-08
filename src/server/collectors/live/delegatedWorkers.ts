@@ -1,5 +1,5 @@
 import { lstat, opendir, readlink } from 'node:fs/promises';
-import { dirname, join, isAbsolute, posix, resolve } from 'node:path';
+import { dirname, join, isAbsolute, posix } from 'node:path';
 import { z } from 'zod';
 import { HOOK_CWD_MAX, HqActivity, isHookCwd } from '../../../shared/contracts/hq.ts';
 import { liveTime } from '../../lib/liveTime.ts';
@@ -62,11 +62,12 @@ export const WORKER_MODEL_QUALIFIERS = [
   'xhigh',
 ] as const;
 /**
- * A model id of a family HQ knows, with a version and at most two qualifiers from `WORKER_MODEL_QUALIFIERS` or a date: `gpt-6.2-sol`,
+ * A model id of a family HQ knows, with a version of one or two numbers of one or two digits and at most two qualifiers from
+ * `WORKER_MODEL_QUALIFIERS` or an 8-digit date: `gpt-6.2-sol`,
  * `gpt-5.1-codex-max`, `o4-mini`, `claude-sonnet-5-5`, `claude-opus-4-1-20250805`, `gemini-4-neon-high`. Any other text refuses the record.
  */
 export const WORKER_MODEL = new RegExp(
-  `^(?:gpt-\\d+(?:\\.\\d+)?|o\\d+|claude-(?:opus|sonnet|haiku|fable)-\\d+(?:[.-]\\d+)?|gemini-\\d+(?:\\.\\d+)?)(?:-(?:${WORKER_MODEL_QUALIFIERS.join('|')}|\\d{8})){0,2}$`,
+  `^(?:gpt-\\d{1,2}(?:\\.\\d{1,2})?|o\\d{1,2}|claude-(?:opus|sonnet|haiku|fable)-\\d{1,2}(?:[.-]\\d{1,2})?|gemini-\\d{1,2}(?:\\.\\d{1,2})?)(?:-(?:${WORKER_MODEL_QUALIFIERS.join('|')}|\\d{8})){0,2}$`,
 );
 /** The effort settings the providers offer. */
 export const WORKER_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -164,6 +165,12 @@ export function createDelegatedWorkerSource(
         // are by path): only the owner can then change any of them between HQ's check of a file and its open.
         const root = await ownedFolder(options.dir(), uid);
         if (root === null || signal.aborted) return [];
+        // The folder that was checked, by identity: if a different folder is at its path by the end of the read, nothing read is kept.
+        const checked = await lstat(root);
+        const same = async (): Promise<boolean> => {
+          const now = await lstat(root).catch(() => null);
+          return now !== null && now.dev === checked.dev && now.ino === checked.ino;
+        };
         const candidates: ConfinedFile[] = [];
         let entries = 0;
         const folder = await opendir(root, { bufferSize: 32 });
@@ -198,9 +205,9 @@ export function createDelegatedWorkerSource(
           const shown = currentWorker(read.record, now, read.writtenAt);
           if (shown !== null) workers.push(shown);
         }
-        return workers;
+        return (await same()) ? workers : [];
       } catch {
-        return workers;
+        return [];
       } finally {
         await files.closeAll();
       }
@@ -217,7 +224,8 @@ function closedAbove(info: { uid: number; mode: number }, uid: number | undefine
 
 /**
  * The workers' folder's real path, or null when it is not one HQ reads. HQ resolves the path itself, one component at a time, following
- * at most `MAX_LINK_HOPS` links, and checks every folder it passes through (the folders that hold a link included): each must be owned by
+ * at most `MAX_LINK_HOPS` links and treating `..` physically, and checks every folder it passes through (the folders that hold a link
+ * included): each must be owned by
  * `uid` or root and not writable by the group or others, unless it is root's and sticky (such as `/tmp`). The folder itself may not be
  * a link as configured (`link`, `link/` and `link/.` alike), and must be a real folder owned by `uid` that the group and others cannot
  * change. macOS and Linux only. Never throws.
@@ -225,32 +233,40 @@ function closedAbove(info: { uid: number; mode: number }, uid: number | undefine
 export async function ownedFolder(dir: string, uid: number | undefined): Promise<string | null> {
   if (process.platform === 'win32' || !isAbsolute(dir)) return null;
   try {
-    const configured = resolve(dir);
-    if ((await lstat(configured)).isSymbolicLink()) return null;
+    // The path as written, resolved physically as the file system does (a `..` after a link goes up from where the link led), never by
+    // text. The last named component is the folder as configured: it may not be a link.
+    const parts = dir.split('/').filter((part) => part !== '' && part !== '.');
+    const lastNamed = parts.at(-1) === '..' ? -1 : parts.length - 1;
+    let pending = parts.map((name, index) => ({ name, configured: index === lastNamed }));
     let at = '/';
     if (!closedAbove(await lstat(at), uid)) return null;
-    let pending = configured.split('/').filter((part) => part !== '');
     for (let hops = 0; pending.length > 0;) {
-      const [name, ...rest] = pending;
+      const [part, ...rest] = pending;
       pending = rest;
-      if (name === undefined || name === '.') continue;
-      if (name === '..') {
+      if (part === undefined || part.name === '.') continue;
+      if (part.name === '..') {
         at = dirname(at);
         continue;
       }
-      const next = posix.join(at, name);
+      const next = posix.join(at, part.name);
       const info = await lstat(next);
       if (info.isSymbolicLink()) {
-        if ((hops += 1) > MAX_LINK_HOPS) return null;
+        if (part.configured || (hops += 1) > MAX_LINK_HOPS) return null;
         const target = await readlink(next);
         if (isAbsolute(target)) at = '/';
-        pending = [...target.split('/').filter((part) => part !== ''), ...pending];
+        pending = [
+          ...target
+            .split('/')
+            .filter((name) => name !== '')
+            .map((name) => ({ name, configured: false })),
+          ...pending,
+        ];
         continue;
       }
       if (!info.isDirectory() || !closedAbove(info, uid)) return null;
       at = next;
     }
-    // Whatever the path ended with (a `..` in a link's target included), the folder it names is checked as the folder.
+    // Whatever the path ended with (a `..` included), the folder it names is checked as the folder.
     const folder = await lstat(at);
     if (at === '/' || !folder.isDirectory() || (folder.mode & 0o022) !== 0) return null;
     return uid === undefined || folder.uid === uid ? at : null;

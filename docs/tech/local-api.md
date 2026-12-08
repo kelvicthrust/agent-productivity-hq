@@ -631,7 +631,7 @@ components:
         backgroundSubagent: { type: boolean, description: The parent's recent snapshot includes this subagent }
         confirmedEmpty: { type: boolean, description: empty thread retained to link its descendants }
         provider: { type: string, enum: [codex, claude, antigravity, other] }
-        model: { type: string, description: Antigravity model recorded in a Paseo snapshot, or the model a delegated worker's record names }
+        model: { type: string, description: Antigravity model recorded in a Paseo snapshot, or the recognized model id a delegated worker's record names }
         thinking: { type: string, description: Antigravity thinking option recorded in a Paseo snapshot, or the effort a delegated worker's record names }
         kind: { type: string, enum: [root, child] }
         parentId: { type: [string, "null"] }
