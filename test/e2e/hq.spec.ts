@@ -275,6 +275,30 @@ test.describe('HQ recent idle and review', { tag: ['@a11y', '@responsive'] }, ()
   }
 });
 
+test.describe('HQ delegated workers', { tag: ['@a11y', '@responsive'] }, () => {
+  for (const width of [1280, 390]) {
+    test(`${width}px: nests a delegated verification run under the agent that launched it`, async ({
+      page,
+    }, testInfo) => {
+      await openHq(page, width, 'delegated');
+      const lead = page.getByRole('list', { name: 'Track delegated workers: 2 agents' });
+      await expect(lead.getByRole('listitem')).toHaveCount(2);
+      await expect(lead).toContainText('Verification');
+      await expect(lead).toContainText('Codex · gpt-6.2-sol (high) · kelvin/agent-productivity');
+      await expect(lead).toContainText('Thinking');
+      const claude = page.getByRole('list', { name: 'Fix the flaky checkout test: 2 agents' });
+      await expect(claude).toContainText('Verification');
+      await expect(claude).toContainText('Codex · gpt-6.2-sol (high) · kelvin/atlas-api');
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+      expect(failures(await measureContainment(page))).toEqual([]);
+      await testInfo.attach(`hq-delegated-${width}`, {
+        body: await page.screenshot({ fullPage: true }),
+        contentType: 'image/png',
+      });
+    });
+  }
+});
+
 test.describe('HQ scene', () => {
   test('draws three rooms above the roster for the office, and none when there is nothing to draw', async ({
     page,

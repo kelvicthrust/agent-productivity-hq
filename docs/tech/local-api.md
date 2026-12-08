@@ -631,26 +631,29 @@ components:
         backgroundSubagent: { type: boolean, description: The parent's recent snapshot includes this subagent }
         confirmedEmpty: { type: boolean, description: empty thread retained to link its descendants }
         provider: { type: string, enum: [codex, claude, antigravity, other] }
-        model: { type: string, description: Antigravity model recorded in a Paseo snapshot }
-        thinking: { type: string, description: Antigravity thinking option recorded in a Paseo snapshot }
+        model: { type: string, description: Antigravity model recorded in a Paseo snapshot, or the recognized model id a delegated worker's record names }
+        thinking: { type: string, description: Antigravity thinking option recorded in a Paseo snapshot, or the effort a delegated worker's record names }
         kind: { type: string, enum: [root, child] }
         parentId: { type: [string, "null"] }
-        parentBasis: { type: [string, "null"], enum: [native, paseo, null], description: where the parent link came from }
+        parentBasis: { type: [string, "null"], enum: [native, paseo, delegated, null], description: "where the parent link came from: the provider's own record, Paseo's label, or a delegated worker's status record" }
         parentAway: { type: boolean }
-        title: { type: [string, "null"], description: "Workspace title for a main Paseo agent, individual title or provider subagent label when available" }
+        title: { type: [string, "null"], description: "Workspace title for a main Paseo agent, individual title, provider subagent label, or Verification for a delegated verification worker's own row, when available" }
         repo: { type: [string, "null"], description: owner/name }
         workspace: { type: [string, "null"] }
         state: { type: string, enum: [starting, working, waiting, idle, error, finished] }
         activity: { type: string, enum: [thinking, responding, reading, editing, command, delegating, planning, tool, none] }
         waitReason: { type: [string, "null"], enum: [permission, question, plan_approval, null] }
-        confidence: { type: string, enum: [reported, inferred], description: reported by the provider or Paseo; inferred from a transcript's silence }
-        since: { type: string, format: date-time, description: when state last changed }
+        confidence: { type: string, enum: [reported, inferred], description: "reported by the provider, Paseo or a delegated worker's status record; inferred from a transcript's silence" }
+        since: { type: string, format: date-time, description: "when state last changed (for a delegated worker's own row, when its state or activity last changed)" }
         lastActivityAt: { type: string, format: date-time }
         startedAt: { type: [string, "null"], format: date-time }
         seenBy:
           type: object
           required: [paseo, transcript]
-          properties: { paseo: { type: boolean }, transcript: { type: boolean } }
+          properties:
+            paseo: { type: boolean }
+            transcript: { type: boolean }
+            delegated: { type: boolean, enum: [true], description: "present only when a delegated worker's status record describes this agent" }
     HqFeed:
       description: >
         One source of the live roster and whether it is running, so an empty HQ can say why it is empty. `unavailable` is a source this

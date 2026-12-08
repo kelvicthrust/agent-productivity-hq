@@ -6,6 +6,10 @@ import type { LiveSessionKey, LiveSessionLabel } from '../../db/queries/hq.ts';
 import type { Logger } from '../../lib/logger.ts';
 import { abortableSleep, type Sleep } from '../../lib/sleep.ts';
 import { createDemandGate } from './gate.ts';
+import type {
+  DelegatedWorker,
+  DelegatedWorkerSource,
+} from '../../collectors/live/delegatedWorkers.ts';
 import type { HookStore } from './hookStore.ts';
 import { buildRoster, createKeyMemo, type KeyMemo } from './roster.ts';
 
@@ -13,7 +17,7 @@ import { buildRoster, createKeyMemo, type KeyMemo } from './roster.ts';
  * The live roster behind GET /api/hq: the coding agents running on this machine now, held in memory and never stored.
  * Feeders fill it while someone is looking (see gate.ts): Paseo's live listing, and the Claude Code and Codex transcript feeds. Claude
  * Code's hook events (hookStore.ts) are a fourth input: they arrive whether or not anyone is looking, are held in memory, and are
- * read here when a roster is built.
+ * read here when a roster is built. Delegated workers' status files (delegatedWorkers.ts) are a fifth, read from disk at each build.
  */
 export interface HqService {
   /** The roster as of now. Never carries a prompt, response, tool name or argument, permission detail or error text. */
@@ -39,6 +43,8 @@ export function unavailableRoster(nowMs: number): HqRoster {
 
 export const HQ_IDLE_MS = 30_000;
 export const HQ_COLD_WAIT_MS = 1_000;
+/** The longest a roster build waits for the delegated workers' folder; past it the roster is answered without them this time. */
+export const HQ_WORKERS_DEADLINE_MS = 500;
 /** A repo lookup is remembered this long, so a changed remote is seen within a minute and a poll does not walk folders again. */
 const REPO_CACHE_MS = 60_000;
 
@@ -55,6 +61,8 @@ export interface HqServiceOptions {
   includePaseoAgentIds?: boolean | undefined;
   /** What Claude Code's hooks have reported (the opt-in switch). Without it the roster is built from the three feeds alone. */
   hooks?: HookStore | undefined;
+  /** Delegated workers' status records (a CLI worker another agent launched), read at every roster build. */
+  workers?: DelegatedWorkerSource | undefined;
   /** True until first-launch Setup has been finished: nothing starts and every feed says `setup_incomplete`. */
   waitsForSetup: () => boolean;
   /** The name and repo already stored for imported sessions (a read-only query). Without it no stored label is used. */
@@ -138,6 +146,25 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
     idleMs: options.idleMs ?? HQ_IDLE_MS,
   });
 
+  /** The delegated workers' records, or none when the read fails or has not answered within `HQ_WORKERS_DEADLINE_MS` (it is then stopped). */
+  async function readWorkers(): Promise<DelegatedWorker[]> {
+    const source = options.workers;
+    if (source === undefined) return [];
+    const deadline = new AbortController();
+    const timer = new AbortController();
+    try {
+      return await Promise.race([
+        Promise.resolve()
+          .then(() => source.read(deadline.signal))
+          .catch(() => []),
+        sleep(HQ_WORKERS_DEADLINE_MS, timer.signal).then(() => []),
+      ]);
+    } finally {
+      deadline.abort();
+      timer.abort();
+    }
+  }
+
   /** Waits up to `coldWaitMs` for feeds that have only just started, so the first poll can already show a roster. */
   async function coldWait(): Promise<void> {
     const starting = present.filter((feed) => feed.status() === 'starting');
@@ -201,25 +228,33 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
       gate.touch();
       const began = generation;
       await coldWait();
+      // The workers' folder is read first, the one wait of a build. The feeds' statuses and agents are then read together and the roster
+      // built without another wait, so the answer reports the state each feed was in when its agents were read, and builds that overlap
+      // apply their readings to the id and ownership memory in the order they were read. A worker's record is a nicety: a read that
+      // fails or is slow takes no other agent with it.
+      const workers = await readWorkers();
       const statuses = feedsOf((id) => {
         const feed = feeds[id];
         return feed === undefined ? 'unavailable' : feedStatus(feed.status());
       });
+      const live = (id: HqFeed['id']): boolean =>
+        statuses.find((feed) => feed.id === id)?.status === 'live';
       // The feeds were stopped (or the service closed) while this waited: there is nothing to build, and building would put the repo
       // lookup and the id memory back after they were dropped.
       if (closed || began !== generation) return response(statuses, [], false);
       // A feed's data never fails the answer: whatever it holds is read and built inside this guard, a bad agent or time is repaired
       // or left out in the roster, and what is left out of the answer is only ever the agents, never the feed statuses.
       try {
-        const paseo = feeds.paseo?.status() === 'live' ? feeds.paseo.read() : null;
+        const paseo = live('paseo') ? (feeds.paseo?.read() ?? null) : null;
         // A session whose hooks have spoken says exactly when it waits: its transcript is not asked to guess.
         const readOptions = {
           guessesPermission: (sessionId: string) => !(options.hooks?.delivered(sessionId) ?? false),
         };
-        const claude = feeds.claude?.status() === 'live' ? feeds.claude.read(readOptions) : null;
-        const codex = feeds.codex?.status() === 'live' ? feeds.codex.read(readOptions) : null;
-        const antigravity =
-          feeds.antigravity?.status() === 'live' ? feeds.antigravity.read(readOptions) : null;
+        const claude = live('claude') ? (feeds.claude?.read(readOptions) ?? null) : null;
+        const codex = live('codex') ? (feeds.codex?.read(readOptions) ?? null) : null;
+        const antigravity = live('antigravity')
+          ? (feeds.antigravity?.read(readOptions) ?? null)
+          : null;
         const transcripts = [
           ...(claude?.agents ?? []),
           ...(codex?.agents ?? []),
@@ -231,7 +266,8 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
           paseo === null &&
           transcripts.length === 0 &&
           (hooks?.size ?? 0) === 0 &&
-          (background?.size ?? 0) === 0
+          (background?.size ?? 0) === 0 &&
+          workers.length === 0
         )
           return response(statuses, [], false);
         const roster = buildRoster({
@@ -247,6 +283,7 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
           memo,
           hooks,
           background,
+          workers,
         });
         if (roster.repaired > 0) note('roster_repaired');
         const body = response(statuses, roster.agents, roster.truncated);

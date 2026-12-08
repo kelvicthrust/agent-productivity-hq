@@ -6,6 +6,7 @@ import { claudeSubagentSessionId } from '../../collectors/claude/files.ts';
 import { liveProvider, type LiveAgent } from '../../collectors/paseo/liveAgent.ts';
 import { mapLiveState, type LiveState } from '../../collectors/paseo/liveState.ts';
 import type { TranscriptAgent, TranscriptParent } from '../../collectors/live/feed.ts';
+import type { DelegatedWorker } from '../../collectors/live/delegatedWorkers.ts';
 import { DROP_AFTER_MS, FINISHED_VISIBLE_MS } from '../../collectors/live/heuristics.ts';
 import type { BackgroundSnapshot, HookRecord } from './hookStore.ts';
 import { liveSessionKey, type LiveSessionKey, type LiveSessionLabel } from '../../db/queries/hq.ts';
@@ -26,7 +27,8 @@ import { liveSessionKey, type LiveSessionKey, type LiveSessionLabel } from '../.
 //   3. A claimant that does not own the session has its own Paseo key and is NOT joined with the transcript.
 //   4. A native parent link resolves to the OWNER of the parent session. If that owner is not on the capped roster the child is
 //      `kind: 'child'`, `parentId: null`, `parentAway: true`; another claimant is never substituted. A Paseo parent label resolves to
-//      the labelled agent's entry, or is away in the same way. A cycle is refused.
+//      the labelled agent's entry, or is away in the same way. A delegated worker's record (a CLI worker naming the session or Paseo agent
+//      that launched it) resolves the same way and fills a gap only where neither the provider nor Paseo names a parent. A cycle is refused.
 
 /** The roster shows at most this many agents, with actionable agents before recent idle ones. */
 export const ROSTER_CAP = 60;
@@ -138,6 +140,8 @@ interface Entity {
   shown: Shown;
   /** An inactive parent that can still link a crew with actionable work. */
   ancestorOnly?: true;
+  /** The delegated worker's status record that describes this entity: its own row, or the parent link of a session another source shows. */
+  worker?: DelegatedWorker;
 }
 
 export interface RosterInput {
@@ -165,6 +169,8 @@ export interface RosterInput {
   hooks?: ReadonlyMap<string, HookRecord> | undefined;
   /** The latest nonempty task snapshot reported by each Claude Code session. */
   background?: ReadonlyMap<string, BackgroundSnapshot> | undefined;
+  /** The current delegated workers' status records (`delegatedWorkers.ts`). */
+  workers?: readonly DelegatedWorker[] | undefined;
 }
 
 export interface Roster {
@@ -582,6 +588,58 @@ export function buildRoster(input: RosterInput): Roster {
     });
   }
 
+  // Delegated workers. A record that names the worker's own provider session (`child`) adds its parent link (and its model and effort) to
+  // the live entity that already shows that session, which keeps saying what it is doing; one that names none (an ephemeral worker that
+  // keeps no transcript) is a row of its own, shown from the record. A live worker takes its session from an inactive row kept only as
+  // context (an expired Paseo agent keeps its own key; a context-only transcript parent leaves), so native children of that session link
+  // to the worker. One record per run, and per child session the most recently written file. A merged row looks the run's key up before
+  // its own, so a run that names its session only once its transcript is seen keeps the id it was shown with.
+  const workerRuns = new Set<string>();
+  const workerSessions = new Set<string>();
+  const workers = [...(input.workers ?? [])].sort(
+    (a, b) => b.writtenAt - a.writtenAt || b.updatedAt - a.updatedAt || byText(a.runId, b.runId),
+  );
+  for (const worker of workers) {
+    if (workerRuns.has(worker.runId)) continue;
+    workerRuns.add(worker.runId);
+    const identity = `worker:${worker.runId}`;
+    const child = worker.child ? liveSessionKey(worker.child.provider, worker.child.id) : null;
+    if (child !== null) {
+      if (workerSessions.has(child)) continue;
+      workerSessions.add(child);
+      const shows = entities.find((entity) => entity.session === child);
+      if (shows !== undefined && !shows.ancestorOnly) {
+        shows.worker = worker;
+        shows.keys.unshift(identity);
+        continue;
+      }
+      if (shows !== undefined) {
+        if (shows.paseo !== null) {
+          shows.session = null;
+          shows.keys = [shows.identity];
+        } else entities.splice(entities.indexOf(shows), 1);
+      }
+    }
+    entities.push({
+      paseo: null,
+      transcript: null,
+      hook: null,
+      identity,
+      session: child,
+      keys: [identity, ...(child === null ? [] : [child])],
+      sortKey: identity,
+      shown: {
+        state: worker.state,
+        activity: worker.state === 'working' ? worker.activity : 'none',
+        waitReason: null,
+        confidence: 'reported',
+        since: worker.since,
+        lastActivityAt: worker.updatedAt,
+      },
+      worker,
+    });
+  }
+
   // Resolve parent claims before filtering out empty threads and capping the roster.
   const bySession = new Map<string, Entity>();
   const byPaseo = new Map<string, Entity>();
@@ -592,11 +650,12 @@ export function buildRoster(input: RosterInput): Roster {
   interface Claim {
     /** The entity the provider or Paseo names as the parent, when it is eligible for the roster. */
     target: Entity | undefined;
-    basis: 'native' | 'paseo';
+    basis: 'native' | 'paseo' | 'delegated';
   }
   /**
-   * A parent claim: the provider's own record wins (a Claude subagent's folder, a Codex thread's spawner), Paseo's label fills a gap.
-   * No edge is ever invented from anything else. A claim whose parent is not on the roster is still a claim ("away").
+   * A parent claim: the provider's own record wins (a Claude subagent's folder, a Codex thread's spawner), Paseo's label fills a gap,
+   * then a delegated worker's record (the launching session, else the launching Paseo agent). No edge is ever invented from anything
+   * else. A claim whose parent is not on the roster is still a claim ("away").
    */
   const claimOf = (entity: Entity): Claim | null => {
     const native = entity.transcript?.parentSessionId ?? null;
@@ -612,6 +671,16 @@ export function buildRoster(input: RosterInput): Roster {
         target: byPaseo.get(label),
         basis: 'paseo',
       };
+    }
+    const launcher = entity.worker?.parent;
+    if (launcher?.session !== undefined || launcher?.paseoAgentId !== undefined) {
+      const bySessionRef =
+        launcher.session === undefined
+          ? undefined
+          : bySession.get(liveSessionKey(launcher.session.provider, launcher.session.id));
+      const byPaseoRef =
+        launcher.paseoAgentId === undefined ? undefined : byPaseo.get(launcher.paseoAgentId);
+      return { target: bySessionRef ?? byPaseoRef, basis: 'delegated' };
     }
     return null;
   };
@@ -674,7 +743,7 @@ export function buildRoster(input: RosterInput): Roster {
     if (idOf.has(entity)) continue;
     // A new agent: its id comes from the session when it owns one (so the same agent has the same id whichever feed sees it, and after
     // a restart), else from its own Paseo key.
-    let chosen = keyId(entity.keys.at(-1) ?? entity.identity);
+    let chosen = keyId(entity.session ?? entity.identity);
     for (let again = 0; taken.has(chosen); again += 1)
       chosen = keyId(`${entity.keys.join('|')}#${again}`);
     taken.add(chosen);
@@ -774,20 +843,24 @@ export function buildRoster(input: RosterInput): Roster {
     // parent is away.
     const refused = parent !== undefined && !linked;
     const hasClaim = claim !== undefined && !refused;
-    const { paseo, transcript, hook } = entity;
+    const { paseo, transcript, hook, worker } = entity;
+    // A worker's own row is shown from its record; a row another source shows takes only the record's parent link, model and effort.
+    const ownRow = worker !== undefined && paseo === null && transcript === null && hook === null;
     const provider =
       paseo !== null
         ? liveProvider(paseo.provider)
-        : (transcript?.provider ?? (hook === null ? 'other' : 'claude'));
+        : (transcript?.provider ?? worker?.provider ?? (hook === null ? 'other' : 'claude'));
     const sessionId = transcript?.sessionId ?? paseo?.sessionId ?? hook?.sessionId ?? null;
     const label: LiveSessionLabel | undefined =
       sessionId !== null && provider !== 'other'
         ? labels.get(liveSessionKey(provider, sessionId))
         : undefined;
-    const cwd = paseo?.cwd ?? transcript?.cwd ?? hook?.cwd ?? null;
+    const cwd =
+      paseo?.cwd ?? transcript?.cwd ?? hook?.cwd ?? (ownRow ? worker.cwd : undefined) ?? null;
     const startedAt =
       paseo?.createdAt ??
       transcript?.startedAt ??
+      (ownRow ? worker.startedAt : null) ??
       (paseo === null && transcript === null && hook?.kind === 'start' ? hook.at : null);
     return {
       id: idOf.get(entity) ?? keyId(entity.sortKey),
@@ -804,8 +877,12 @@ export function buildRoster(input: RosterInput): Roster {
       ...(entity.shown.backgroundSubagent && { backgroundSubagent: true }),
       ...(entity.shown.confirmedEmpty && { confirmedEmpty: true }),
       provider,
-      ...(provider === 'antigravity' && paseo?.model && { model: paseo.model }),
-      ...(provider === 'antigravity' && paseo?.thinking && { thinking: paseo.thinking }),
+      ...(provider === 'antigravity' && paseo?.model
+        ? { model: paseo.model }
+        : worker?.model && { model: worker.model }),
+      ...(provider === 'antigravity' && paseo?.thinking
+        ? { thinking: paseo.thinking }
+        : worker?.thinking && { thinking: worker.thinking }),
       kind: hasClaim ? 'child' : 'root',
       parentId: linked ? (idOf.get(parent) ?? null) : null,
       parentBasis: hasClaim ? claim.basis : null,
@@ -815,7 +892,7 @@ export function buildRoster(input: RosterInput): Roster {
         paseo?.title ??
         label?.title ??
         transcript?.subagentTitle ??
-        null,
+        (ownRow && worker.role === 'verification' ? 'Verification' : null),
       repo: label?.repo ?? repoFor(cwd),
       workspace: paseo?.workspaceName ?? lastSegment(cwd) ?? label?.workspace ?? null,
       state: entity.shown.state,
@@ -825,7 +902,11 @@ export function buildRoster(input: RosterInput): Roster {
       since: toIso(entity.shown.since),
       lastActivityAt: toIso(entity.shown.lastActivityAt),
       startedAt: startedAt === null ? null : toIso(startedAt),
-      seenBy: { paseo: paseo !== null, transcript: transcript !== null },
+      seenBy: {
+        paseo: paseo !== null,
+        transcript: transcript !== null,
+        ...(worker !== undefined && { delegated: true as const }),
+      },
     };
   }
 }

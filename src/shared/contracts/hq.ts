@@ -44,17 +44,20 @@ export const HqAgent = z.object({
   /** An empty thread retained in the roster to link descendants. */
   confirmedEmpty: z.boolean().optional(),
   provider: HqProvider,
-  /** Recorded Paseo model selection, available for Antigravity. */
+  /** Recorded Paseo model selection, available for Antigravity, or a recognized model id from a delegated worker's status record. */
   model: z.string().optional(),
   thinking: z.string().optional(),
   kind: z.enum(['root', 'child']),
   /** Only when the parent is on this roster; see `parentAway`. */
   parentId: z.string().nullable(),
-  /** Where the parent link came from: the provider's own record, or Paseo. null when there is no parent. */
-  parentBasis: z.enum(['native', 'paseo']).nullable(),
+  /**
+   * Where the parent link came from: the provider's own record, Paseo, or a delegated worker's status record (a CLI worker such as a
+   * delegated Codex verification run naming the session that launched it). null when there is no parent.
+   */
+  parentBasis: z.enum(['native', 'paseo', 'delegated']).nullable(),
   /** The agent has a parent that is not on this roster. */
   parentAway: z.boolean(),
-  /** Main Paseo workspace title, individual recorded title, or provider subagent label. */
+  /** Main Paseo workspace title, individual recorded title, provider subagent label, or `Verification` for a delegated verification worker's own row. */
   title: z.string().nullable(),
   /** `owner/name`. */
   repo: z.string().nullable(),
@@ -62,13 +65,18 @@ export const HqAgent = z.object({
   state: HqState,
   activity: HqActivity,
   waitReason: HqWaitReason.nullable(),
-  /** `reported` by the provider or Paseo; `inferred` from a transcript's silence. */
+  /** `reported` by the provider, Paseo or a delegated worker's status record; `inferred` from a transcript's silence. */
   confidence: z.enum(['reported', 'inferred']),
-  /** When `state` last changed. */
+  /** When `state` last changed (for a delegated worker's own row, when its state or activity last changed). */
   since: Instant,
   lastActivityAt: Instant,
   startedAt: Instant.nullable(),
-  seenBy: z.object({ paseo: z.boolean(), transcript: z.boolean() }),
+  /** `delegated`: a delegated worker's status record describes this agent (present only when true). */
+  seenBy: z.object({
+    paseo: z.boolean(),
+    transcript: z.boolean(),
+    delegated: z.literal(true).optional(),
+  }),
 });
 export type HqAgent = z.infer<typeof HqAgent>;
 

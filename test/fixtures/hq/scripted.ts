@@ -256,7 +256,65 @@ export function paseoDownRoster(nowMs: number): HqRoster {
   };
 }
 
-export type HqScenario = 'office' | 'empty' | 'paseo-down' | 'idle-review';
+/**
+ * Delegated workers: a Codex verification run (which keeps no transcript) nested under the Antigravity agent that launched it, and a
+ * finished one under a Claude Code session. Shown from the workers' own status records (`seenBy.delegated`).
+ */
+export function delegatedRoster(nowMs: number): HqRoster {
+  const repo = 'kelvin/agent-productivity';
+  const verification = {
+    provider: 'codex' as const,
+    model: 'gpt-6.2-sol',
+    thinking: 'high',
+    kind: 'child' as const,
+    parentBasis: 'delegated' as const,
+    title: 'Verification',
+    repo,
+    seenBy: { paseo: false, transcript: false, delegated: true as const },
+  };
+  return {
+    ...emptyRoster(nowMs),
+    agents: [
+      agent(nowMs, {
+        id: 'ag-lead',
+        provider: 'antigravity',
+        model: 'gemini-4-neon-high',
+        title: 'Track delegated workers',
+        repo,
+        activity: 'command',
+        startedMinutesAgo: 50,
+      }),
+      agent(nowMs, {
+        ...verification,
+        id: 'ag-lead-verify',
+        parentId: 'ag-lead',
+        activity: 'thinking',
+        startedMinutesAgo: 6,
+        sinceMinutesAgo: 1,
+      }),
+      agent(nowMs, {
+        id: 'cc-lead',
+        provider: 'claude',
+        title: 'Fix the flaky checkout test',
+        repo: 'kelvin/atlas-api',
+        startedMinutesAgo: 30,
+        seenBy: { paseo: false, transcript: true },
+      }),
+      agent(nowMs, {
+        ...verification,
+        id: 'cc-lead-verify',
+        parentId: 'cc-lead',
+        repo: 'kelvin/atlas-api',
+        state: 'finished',
+        activity: 'none',
+        startedMinutesAgo: 12,
+        sinceMinutesAgo: 0,
+      }),
+    ],
+  };
+}
+
+export type HqScenario = 'office' | 'empty' | 'paseo-down' | 'idle-review' | 'delegated';
 
 /** The example roster named by an e2e world's `hq` option. */
 export function rosterFor(scenario: HqScenario, nowMs: number): HqRoster {
@@ -269,5 +327,7 @@ export function rosterFor(scenario: HqScenario, nowMs: number): HqRoster {
       return paseoDownRoster(nowMs);
     case 'idle-review':
       return idleReviewRoster(nowMs);
+    case 'delegated':
+      return delegatedRoster(nowMs);
   }
 }
