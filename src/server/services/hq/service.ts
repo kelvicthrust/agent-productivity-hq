@@ -238,6 +238,11 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
       // A feed's data never fails the answer: whatever it holds is read and built inside this guard, a bad agent or time is repaired
       // or left out in the roster, and what is left out of the answer is only ever the agents, never the feed statuses.
       try {
+        // The workers' folder is read first, the one wait of a build: the feeds are then read and the roster built without another,
+        // so builds that overlap apply their feed readings to the id and ownership memory in the order they were read.
+        // A worker's record is a nicety: a read that fails or is slow takes no other agent with it.
+        const workers = await readWorkers();
+        if (closed || began !== generation) return response(statuses, [], false);
         const paseo = feeds.paseo?.status() === 'live' ? feeds.paseo.read() : null;
         // A session whose hooks have spoken says exactly when it waits: its transcript is not asked to guess.
         const readOptions = {
@@ -254,9 +259,6 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
         ];
         const hooks = options.hooks?.read();
         const background = options.hooks?.readBackground();
-        // A worker's record is a nicety: a read that fails or is slow takes no other agent with it.
-        const workers = await readWorkers();
-        if (closed || began !== generation) return response(statuses, [], false);
         if (
           paseo === null &&
           transcripts.length === 0 &&

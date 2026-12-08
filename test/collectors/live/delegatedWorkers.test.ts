@@ -1,4 +1,14 @@
-import { chmod, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,7 +18,7 @@ import {
   WORKER_STALE_MS,
   createDelegatedWorkerSource,
   delegatedWorkersDir,
-  ownedPath,
+  ownedFolder,
   readRecord,
 } from '../../../src/server/collectors/live/delegatedWorkers.ts';
 import { createOpenFiles, listWithin } from '../../../src/server/collectors/live/confined.ts';
@@ -78,8 +88,10 @@ describe('the folder', () => {
   it('gives nothing when it is a link', async () => {
     await mkdir(join(dir, 'real'), { mode: 0o700 });
     await writeFile(join(dir, 'real', `${hex(1)}.json`), JSON.stringify(record()));
-    await symlink(join(dir, 'real'), join(dir, 'link'));
-    expect(await read({ dir: join(dir, 'link') })).toEqual([]);
+    const link = join(dir, 'link');
+    await symlink(join(dir, 'real'), link);
+    const records = await Promise.all([link, `${link}/`, `${link}/.`].map((dir) => read({ dir })));
+    expect(records.map((entries) => entries.length)).toEqual([0, 0, 0]);
     expect(await read({ dir: join(dir, 'real') })).toHaveLength(1);
   });
 
@@ -93,6 +105,35 @@ describe('the folder', () => {
     expect(await read({ dir: join(open, 'via', 'workers') })).toEqual([]);
     await chmod(open, 0o755);
     expect(await read({ dir: join(open, 'via', 'workers') })).toHaveLength(1);
+  });
+
+  it('checks the permissions of folders visited while resolving an intermediate link', async () => {
+    const target = join(dir, 'target');
+    const shared = join(dir, 'shared');
+    await mkdir(join(target, 'workers'), { recursive: true, mode: 0o700 });
+    await writeFile(join(target, 'workers', `${hex(1)}.json`), JSON.stringify(record()));
+    await mkdir(shared);
+    await symlink(target, join(shared, 'link'));
+    await symlink(join(shared, 'link'), join(dir, 'alias'));
+
+    const configured = join(dir, 'alias', 'workers');
+    await chmod(shared, 0o755);
+    expect(await read({ dir: configured })).toHaveLength(1);
+    await chmod(shared, 0o777);
+    expect(await read({ dir: configured })).toEqual([]);
+  });
+
+  it(`keeps a valid record behind ${WORKER_MAX_FILES} newer files that are not records`, async () => {
+    for (let index = 1; index <= WORKER_MAX_FILES; index += 1) {
+      const name = `${hex(index + 100)}.json`;
+      await put(name, '{"not":"a record"}');
+      const at = (now - 1_000 + index) / 1000;
+      await utimes(join(dir, name), at, at);
+    }
+    await put(`${hex(1)}.json`, record());
+    const older = (now - 30_000) / 1000;
+    await utimes(join(dir, `${hex(1)}.json`), older, older);
+    expect((await read()).map((worker) => worker.runId)).toEqual([hex(1)]);
   });
 
   it('reads nothing more once aborted', async () => {
@@ -204,7 +245,7 @@ describe('a record', () => {
     await mkdir(join(shared, 'workers'), { recursive: true, mode: 0o700 });
     await writeFile(join(shared, 'workers', `${hex(1)}.json`), JSON.stringify(record()));
     await chmod(shared, 0o777);
-    expect(await ownedPath(join(shared, 'workers'), process.getuid?.())).toBe(false);
+    expect(await ownedFolder(join(shared, 'workers'), process.getuid?.())).toBeNull();
     expect(await read({ dir: join(shared, 'workers') })).toEqual([]);
     await chmod(shared, 0o755);
     expect(await read({ dir: join(shared, 'workers') })).toHaveLength(1);
@@ -273,6 +314,24 @@ describe('what is current', () => {
     expect(ids).toHaveLength(WORKER_MAX_FILES);
     expect(ids).not.toContain(hex(1));
     expect(ids).toContain(hex(WORKER_MAX_FILES + 3));
+  });
+
+  it('compares file modification times at full precision when selecting the newest records', async () => {
+    const cutoff = now - 60_000;
+    for (let index = 1; index <= WORKER_MAX_FILES + 1; index += 1) {
+      const runId = hex(index);
+      const name = `${runId}.json`;
+      const at = (cutoff + (index === 1 ? 0.125 : index === 2 ? 0.875 : 100)) / 1000;
+      await put(name, record({ runId }));
+      await utimes(join(dir, name), at, at);
+    }
+    const older = await stat(join(dir, `${hex(1)}.json`));
+    const newer = await stat(join(dir, `${hex(2)}.json`));
+    expect(newer.mtimeMs).toBeGreaterThan(older.mtimeMs);
+    const ids = (await read()).map((worker) => worker.runId);
+    expect(ids).toHaveLength(WORKER_MAX_FILES);
+    expect(ids).not.toContain(hex(1));
+    expect(ids).toContain(hex(2));
   });
 
   it('finds a fresh worker even when it follows many stale files in directory order', async () => {

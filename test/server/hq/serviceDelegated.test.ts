@@ -1,4 +1,4 @@
-import { readFile, readdir, utimes, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -11,7 +11,7 @@ import { hqRoutes } from '../../../src/server/http/routes/hq.ts';
 import { createHqService } from '../../../src/server/services/hq/service.ts';
 import { keyId } from '../../../src/server/services/hq/roster.ts';
 import { HqResponse, HqRoster } from '../../../src/shared/contracts/hq.ts';
-import { manualSleep } from '../../collectors/paseo/liveHelpers.ts';
+import { liveAgent, manualSleep } from '../../collectors/paseo/liveHelpers.ts';
 import { NOW, memoryLogger, tempDir } from '../helpers.ts';
 
 // The service reads the delegated workers' records at every build, alongside the feeds, and nests them under their launcher.
@@ -131,45 +131,125 @@ describe('the roster service and delegated workers', () => {
     }
   });
 
-  it('uses the latest file write when two worker records name the same child session', async () => {
-    const dir = tempDir();
-    const session = { provider: 'claude', id: 'worker-session' } as const;
-    for (const entry of [
-      { runId: RUN, at: NOW - 500, updatedAt: NOW - 2_500, parentId: 'latest-write' },
-      { runId: 'd'.repeat(32), at: NOW - 2_000, updatedAt: NOW - 2_100, parentId: 'latest-record' },
-    ]) {
-      const path = join(dir, `${entry.runId}.json`);
-      await writeFile(
-        path,
-        JSON.stringify({
-          ...fileRecord,
-          runId: entry.runId,
-          provider: session.provider,
-          updatedAt: entry.updatedAt,
-          child: session,
-          parent: { session: { provider: 'claude', id: entry.parentId } },
-        }),
-        { mode: 0o600 },
-      );
-      await utimes(path, new Date(entry.at), new Date(entry.at));
-    }
-    const source = createDelegatedWorkerSource({ dir: () => dir, now: () => NOW });
-    const hq = service(['latest-write', 'latest-record', session.id], source.read);
-    try {
-      const { agents } = await hq.snapshot();
-      expect(agents).toHaveLength(3);
-      expect(agents.filter((agent) => agent.seenBy.delegated)).toMatchObject([
-        {
-          parentId: keyId('claude:latest-write'),
-          parentBasis: 'delegated',
-          activity: 'editing',
-          seenBy: { transcript: true },
+  it('keeps the current Paseo launcher when an earlier worker read finishes last', async () => {
+    const former = liveAgent({
+      id: 'former',
+      provider: 'claude',
+      sessionId: 'boss',
+      status: 'running',
+      updatedAt: NOW - 2_000,
+    });
+    const current = liveAgent({ ...former, id: 'current', updatedAt: NOW - 1_000 });
+    let agents = [former];
+    const deferred = <T>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const started = deferred<void>();
+    const pending = deferred<DelegatedWorker[]>();
+    const read = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      })
+      .mockResolvedValue([record]);
+    const hq = createHqService({
+      feeds: {
+        paseo: {
+          start: () => undefined,
+          stop: async () => undefined,
+          ready: async () => undefined,
+          status: () => 'live',
+          read: () => ({ agents, truncated: false }),
         },
-      ]);
+      },
+      workers: { read },
+      now: () => NOW,
+      logger: memoryLogger().logger,
+      waitsForSetup: () => false,
+      includePaseoAgentIds: true,
+      sleep: manualSleep(),
+    });
+    try {
+      const earlier = hq.snapshot();
+      await started.promise;
+      agents = [current];
+      const later = hq.snapshot();
+      await vi.advanceTimersByTimeAsync(0);
+      pending.resolve([record]);
+      await Promise.all([earlier, later]);
+
+      agents = [current, former];
+      const roster = await hq.snapshot();
+      const launcher = roster.agents.find((agent) => agent.paseoAgentId === 'current');
+      const child = roster.agents.find((agent) => agent.seenBy.delegated);
+      expect(launcher).toBeDefined();
+      expect(child).toMatchObject({ parentId: launcher?.id, parentBasis: 'delegated' });
     } finally {
+      pending.resolve([record]);
       await hq.close();
     }
   });
+
+  it.each([1_500, 0.75])(
+    'uses file write order for duplicate child sessions written %s ms apart',
+    async (interval) => {
+      const dir = tempDir();
+      const session = { provider: 'claude', id: 'worker-session' } as const;
+      for (const entry of [
+        {
+          runId: RUN,
+          at: NOW - 2_000 + interval,
+          updatedAt: NOW - 2_500,
+          parentId: 'latest-write',
+        },
+        {
+          runId: 'd'.repeat(32),
+          at: NOW - 2_000,
+          updatedAt: NOW - 2_100,
+          parentId: 'latest-record',
+        },
+      ]) {
+        const path = join(dir, `${entry.runId}.json`);
+        await writeFile(
+          path,
+          JSON.stringify({
+            ...fileRecord,
+            runId: entry.runId,
+            provider: session.provider,
+            updatedAt: entry.updatedAt,
+            child: session,
+            parent: { session: { provider: 'claude', id: entry.parentId } },
+          }),
+          { mode: 0o600 },
+        );
+        await utimes(path, entry.at / 1000, entry.at / 1000);
+      }
+      const latest = await stat(join(dir, `${RUN}.json`));
+      const earlier = await stat(join(dir, `${'d'.repeat(32)}.json`));
+      expect(latest.mtimeMs).toBeGreaterThan(earlier.mtimeMs);
+      const source = createDelegatedWorkerSource({ dir: () => dir, now: () => NOW });
+      const hq = service(['latest-write', 'latest-record', session.id], source.read);
+      try {
+        const { agents } = await hq.snapshot();
+        expect(agents).toHaveLength(3);
+        expect(agents.filter((agent) => agent.seenBy.delegated)).toMatchObject([
+          {
+            parentId: keyId('claude:latest-write'),
+            parentBasis: 'delegated',
+            activity: 'editing',
+            seenBy: { transcript: true },
+          },
+        ]);
+      } finally {
+        await hq.close();
+      }
+    },
+  );
 
   it('projects status files into API fields and leaves the source files alone', async () => {
     const dir = tempDir();
@@ -177,6 +257,8 @@ describe('the roster service and delegated workers', () => {
     const validName = `${RUN}.json`;
     const validBody = JSON.stringify({
       ...fileRecord,
+      model: 'gpt-6.2-sol',
+      thinking: 'high',
       parent: {
         session: { provider: 'claude', id: launcher },
         paseoAgentId: 'SENTINEL_PARENT_PASEO',
@@ -193,11 +275,29 @@ describe('the roster service and delegated workers', () => {
       tool: 'SENTINEL_TOOL',
       error: 'SENTINEL_ERROR',
     });
+    const unrecognizedModel = 'gpt-6.2-sentinel';
+    const standaloneId = 'e'.repeat(32);
+    const mergedId = 'f'.repeat(32);
     const mtime = new Date(record.updatedAt);
-    for (const [name, body] of [
+    const files = [
       [validName, validBody],
       [invalidName, invalidBody],
-    ] as const) {
+      [
+        `${standaloneId}.json`,
+        JSON.stringify({ ...fileRecord, runId: standaloneId, model: unrecognizedModel }),
+      ],
+      [
+        `${mergedId}.json`,
+        JSON.stringify({
+          ...fileRecord,
+          runId: mergedId,
+          provider: 'claude',
+          child: { provider: 'claude', id: launcher },
+          model: unrecognizedModel,
+        }),
+      ],
+    ] as const;
+    for (const [name, body] of files) {
       const path = join(dir, name);
       await writeFile(path, body, { mode: 0o600 });
       await utimes(path, mtime, mtime);
@@ -210,17 +310,27 @@ describe('the roster service and delegated workers', () => {
       expect(response.status).toBe(200);
       const json = await response.text();
       const { agents } = HqResponse.parse(JSON.parse(json));
+      for (const value of [
+        'SENTINEL',
+        unrecognizedModel,
+        RUN,
+        invalidId,
+        standaloneId,
+        mergedId,
+        dir,
+      ])
+        expect(json).not.toContain(value);
       expect(agents).toHaveLength(2);
       expect(agents.find((agent) => agent.seenBy.delegated)).toMatchObject({
         parentId: keyId(`claude:${launcher}`),
         parentBasis: 'delegated',
         workspace: 'widgets',
         activity: 'command',
+        model: 'gpt-6.2-sol',
+        thinking: 'high',
       });
-      for (const value of ['SENTINEL', RUN, invalidId, dir]) expect(json).not.toContain(value);
-      expect((await readdir(dir)).sort()).toEqual([validName, invalidName]);
-      expect(await readFile(join(dir, validName), 'utf8')).toBe(validBody);
-      expect(await readFile(join(dir, invalidName), 'utf8')).toBe(invalidBody);
+      expect((await readdir(dir)).sort()).toEqual(files.map(([name]) => name).sort());
+      for (const [name, body] of files) expect(await readFile(join(dir, name), 'utf8')).toBe(body);
     } finally {
       await hq.close();
     }

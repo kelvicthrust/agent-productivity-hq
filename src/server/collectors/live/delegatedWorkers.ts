@@ -1,10 +1,10 @@
-import { lstat, realpath, stat } from 'node:fs/promises';
-import { dirname, join, isAbsolute, resolve } from 'node:path';
+import { lstat, opendir, readlink } from 'node:fs/promises';
+import { dirname, join, isAbsolute, posix, resolve } from 'node:path';
 import { z } from 'zod';
 import { HOOK_CWD_MAX, HqActivity, isHookCwd } from '../../../shared/contracts/hq.ts';
 import { liveTime } from '../../lib/liveTime.ts';
 import type { DiscoveryInput } from '../discovery.ts';
-import { createOpenFiles, listWithin, type ConfinedFile, type OpenFiles } from './confined.ts';
+import { createOpenFiles, type ConfinedFile, type OpenFiles } from './confined.ts';
 import { FINISHED_VISIBLE_MS } from './heuristics.ts';
 
 // Delegated workers (data-and-sources › Live roster (HQ) › Delegated workers): a CLI worker another agent launched (a delegated Codex
@@ -25,7 +25,7 @@ export function delegatedWorkersDir({ env, home }: DiscoveryInput): string {
 export const WORKER_FILE_NAME = /^[0-9a-f]{32}\.json$/;
 /** A record larger than this is not one (a real one is about 400 bytes). */
 export const WORKER_MAX_BYTES = 8 * 1024;
-/** At most this many records are read per look, the most recently written first. */
+/** At most this many current records are kept per look, the most recently written first. */
 export const WORKER_MAX_FILES = 64;
 /** The writer rewrites a running record at least every 30 s; one not written for this long belongs to a worker that stopped reporting. */
 export const WORKER_STALE_MS = 120_000;
@@ -35,16 +35,39 @@ export const WORKER_STALE_MS = 120_000;
  */
 export const WORKER_FUTURE_SKEW_MS = 5_000;
 /**
- * A folder holding more record names than this is not read at all (the writer prunes its own files, so a real folder holds a handful):
- * every name up to it is looked at, so the newest files are always among those considered.
+ * A folder holding more entries than this, of any name, is not read at all (the writer prunes its own files, so a real folder holds a
+ * handful). Entries are read a few at a time, so a larger folder is never held in memory; every entry up to it is looked at, so the
+ * newest files are always among those considered.
  */
-export const WORKER_MAX_NAMES = 1024;
+export const WORKER_MAX_ENTRIES = 1024;
+/** Most symbolic links followed while resolving the folder's path. */
+const MAX_LINK_HOPS = 32;
+/** The words a model id may carry after its version (`-sol`, `-codex-max`, `-mini`, `-neon-high`), besides an 8-digit date. */
+export const WORKER_MODEL_QUALIFIERS = [
+  'sol',
+  'astra',
+  'codex',
+  'max',
+  'mini',
+  'nano',
+  'pro',
+  'flash',
+  'lite',
+  'neon',
+  'preview',
+  'latest',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+] as const;
 /**
- * A model id of a family HQ knows, with a version and at most two short qualifiers: `gpt-6.2-sol`, `gpt-5.1-codex-max`, `o4-mini`,
- * `claude-sonnet-5-5`, `claude-opus-4-1-20250805`, `gemini-4-neon-high`. Anything else is not shown.
+ * A model id of a family HQ knows, with a version and at most two qualifiers from `WORKER_MODEL_QUALIFIERS` or a date: `gpt-6.2-sol`,
+ * `gpt-5.1-codex-max`, `o4-mini`, `claude-sonnet-5-5`, `claude-opus-4-1-20250805`, `gemini-4-neon-high`. Any other text refuses the record.
  */
-export const WORKER_MODEL =
-  /^(?:gpt-\d+(?:\.\d+)?|o\d+|claude-(?:opus|sonnet|haiku|fable)-\d+(?:[.-]\d+)?|gemini-\d+(?:\.\d+)?)(?:-[a-z0-9]{1,12}){0,2}$/;
+export const WORKER_MODEL = new RegExp(
+  `^(?:gpt-\\d+(?:\\.\\d+)?|o\\d+|claude-(?:opus|sonnet|haiku|fable)-\\d+(?:[.-]\\d+)?|gemini-\\d+(?:\\.\\d+)?)(?:-(?:${WORKER_MODEL_QUALIFIERS.join('|')}|\\d{8})){0,2}$`,
+);
 /** The effort settings the providers offer. */
 export const WORKER_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -137,33 +160,39 @@ export function createDelegatedWorkerSource(
       const workers: DelegatedWorker[] = [];
       try {
         const now = options.now();
-        const dir = options.dir();
-        // The folder must be a real folder (not a link) owned by this user, and nobody else may be able to change it or any folder on its
-        // real path: no other user can then place, swap or rename an entry, or redirect a folder above it, between HQ's check of a file
-        // and its open (Node has no `openat`, so the open is by path).
-        if (!(await ownedPath(dir, uid))) return [];
-        let names = 0;
-        const listing = await listWithin(
-          dir,
-          (name) => WORKER_FILE_NAME.test(name) && (names += 1) <= WORKER_MAX_NAMES,
-          signal,
-          files,
-          undefined,
-          () => false,
-        );
-        if (listing.state !== 'ok' || signal.aborted || names > WORKER_MAX_NAMES) return [];
-        const recent = listing.files
-          .filter(
-            (file) =>
-              file.size > 0 &&
-              file.size <= WORKER_MAX_BYTES &&
-              now - file.mtimeMs < WORKER_STALE_MS &&
-              file.mtimeMs <= now + WORKER_FUTURE_SKEW_MS,
-          )
-          .sort((a, b) => b.mtimeMs - a.mtimeMs)
-          .slice(0, WORKER_MAX_FILES);
-        for (const file of recent) {
-          if (signal.aborted) break;
+        // The folder, resolved by HQ itself so that every folder the path passes through is checked (Node has no `openat`, so later opens
+        // are by path): only the owner can then change any of them between HQ's check of a file and its open.
+        const root = await ownedFolder(options.dir(), uid);
+        if (root === null || signal.aborted) return [];
+        const candidates: ConfinedFile[] = [];
+        let entries = 0;
+        const folder = await opendir(root, { bufferSize: 32 });
+        try {
+          for (let entry = await folder.read(); entry !== null; entry = await folder.read()) {
+            if (signal.aborted || (entries += 1) > WORKER_MAX_ENTRIES) return [];
+            if (!entry.isFile() || !WORKER_FILE_NAME.test(entry.name)) continue;
+            const path = join(root, entry.name);
+            const info = await lstat(path).catch(() => null);
+            if (info === null || !info.isFile() || (uid !== undefined && info.uid !== uid))
+              continue;
+            if (info.size <= 0 || info.size > WORKER_MAX_BYTES) continue;
+            // Full precision: two writes within the same millisecond keep their order.
+            if (now - info.mtimeMs >= WORKER_STALE_MS || info.mtimeMs > now + WORKER_FUTURE_SKEW_MS)
+              continue;
+            candidates.push({
+              path,
+              size: info.size,
+              mtimeMs: info.mtimeMs,
+              guard: { root, realRoot: root, dev: info.dev, ino: info.ino },
+            });
+          }
+        } finally {
+          await folder.close().catch(() => undefined);
+        }
+        candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        // Records are checked before they count towards the limit, so newer files that are not valid records cannot hide a worker.
+        for (const file of candidates) {
+          if (signal.aborted || workers.length >= WORKER_MAX_FILES) break;
           const read = await readRecord(file, files, uid);
           if (read === null) continue;
           const shown = currentWorker(read.record, now, read.writtenAt);
@@ -179,32 +208,54 @@ export function createDelegatedWorkerSource(
   };
 }
 
+/** Whether a folder above the workers' folder is one no other user can change: owned by `uid` or root, and closed or root's sticky. */
+function closedAbove(info: { uid: number; mode: number }, uid: number | undefined): boolean {
+  const owner = uid === undefined || info.uid === uid || info.uid === 0;
+  const closed = (info.mode & 0o022) === 0 || ((info.mode & 0o1000) !== 0 && info.uid === 0);
+  return owner && closed;
+}
+
 /**
- * Whether `dir` is a real folder owned by `uid` that only its owner can change, and every folder above it, on the path as written (so a
- * link on the way is in a folder nobody else can change) and on its real path, is owned by `uid` or root and is not writable by the
- * group or others, unless it is sticky and root's (such as `/tmp`, where nobody can rename another user's entry). Never throws: a path
- * that cannot be checked is not owned.
+ * The workers' folder's real path, or null when it is not one HQ reads. HQ resolves the path itself, one component at a time, following
+ * at most `MAX_LINK_HOPS` links, and checks every folder it passes through (the folders that hold a link included): each must be owned by
+ * `uid` or root and not writable by the group or others, unless it is root's and sticky (such as `/tmp`). The folder itself may not be
+ * a link as configured (`link`, `link/` and `link/.` alike), and must be a real folder owned by `uid` that the group and others cannot
+ * change. macOS and Linux only. Never throws.
  */
-export async function ownedPath(dir: string, uid: number | undefined): Promise<boolean> {
+export async function ownedFolder(dir: string, uid: number | undefined): Promise<string | null> {
+  if (process.platform === 'win32' || !isAbsolute(dir)) return null;
   try {
-    const folder = await lstat(dir);
-    if (!folder.isDirectory() || (folder.mode & 0o022) !== 0) return false;
-    if (uid !== undefined && folder.uid !== uid) return false;
-    const folders = new Set<string>();
-    for (const start of [resolve(dir), await realpath(dir)])
-      for (let at = dirname(start); ; at = dirname(at)) {
-        folders.add(at);
-        if (dirname(at) === at) break;
+    const configured = resolve(dir);
+    if ((await lstat(configured)).isSymbolicLink()) return null;
+    let at = '/';
+    if (!closedAbove(await lstat(at), uid)) return null;
+    let pending = configured.split('/').filter((part) => part !== '');
+    for (let hops = 0; pending.length > 0;) {
+      const [name, ...rest] = pending;
+      pending = rest;
+      if (name === undefined || name === '.') continue;
+      if (name === '..') {
+        at = dirname(at);
+        continue;
       }
-    for (const at of folders) {
-      const above = await stat(at);
-      const ownerOk = uid === undefined || above.uid === uid || above.uid === 0;
-      const closed = (above.mode & 0o022) === 0 || ((above.mode & 0o1000) !== 0 && above.uid === 0);
-      if (!above.isDirectory() || !ownerOk || !closed) return false;
+      const next = posix.join(at, name);
+      const info = await lstat(next);
+      if (info.isSymbolicLink()) {
+        if ((hops += 1) > MAX_LINK_HOPS) return null;
+        const target = await readlink(next);
+        if (isAbsolute(target)) at = '/';
+        pending = [...target.split('/').filter((part) => part !== ''), ...pending];
+        continue;
+      }
+      if (!info.isDirectory() || !closedAbove(info, uid)) return null;
+      at = next;
     }
-    return true;
+    // Whatever the path ended with (a `..` in a link's target included), the folder it names is checked as the folder.
+    const folder = await lstat(at);
+    if (at === '/' || !folder.isDirectory() || (folder.mode & 0o022) !== 0) return null;
+    return uid === undefined || folder.uid === uid ? at : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -233,7 +284,7 @@ export async function readRecord(
     if (!parsed.success) return null;
     const name = file.path.split(/[\\/]/).at(-1);
     return name === `${parsed.data.runId}.json`
-      ? { record: parsed.data, writtenAt: Math.trunc(info.mtimeMs) }
+      ? { record: parsed.data, writtenAt: info.mtimeMs }
       : null;
   } catch {
     return null;
