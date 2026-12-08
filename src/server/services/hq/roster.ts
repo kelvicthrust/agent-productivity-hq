@@ -592,12 +592,12 @@ export function buildRoster(input: RosterInput): Roster {
   // the live entity that already shows that session, which keeps saying what it is doing; one that names none (an ephemeral worker that
   // keeps no transcript) is a row of its own, shown from the record. A live worker takes its session from an inactive row kept only as
   // context (an expired Paseo agent keeps its own key; a context-only transcript parent leaves), so native children of that session link
-  // to the worker. One record per run, and per child session the most recently written. A merged row also remembers the run's key, so a
-  // run that names its session only once its transcript is seen keeps the id it had.
+  // to the worker. One record per run, and per child session the most recently written file. A merged row looks the run's key up before
+  // its own, so a run that names its session only once its transcript is seen keeps the id it was shown with.
   const workerRuns = new Set<string>();
   const workerSessions = new Set<string>();
   const workers = [...(input.workers ?? [])].sort(
-    (a, b) => b.updatedAt - a.updatedAt || byText(a.runId, b.runId),
+    (a, b) => b.writtenAt - a.writtenAt || b.updatedAt - a.updatedAt || byText(a.runId, b.runId),
   );
   for (const worker of workers) {
     if (workerRuns.has(worker.runId)) continue;
@@ -610,7 +610,7 @@ export function buildRoster(input: RosterInput): Roster {
       const shows = entities.find((entity) => entity.session === child);
       if (shows !== undefined && !shows.ancestorOnly) {
         shows.worker = worker;
-        shows.keys.push(identity);
+        shows.keys.unshift(identity);
         continue;
       }
       if (shows !== undefined) {

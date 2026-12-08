@@ -1,5 +1,5 @@
-import { lstat } from 'node:fs/promises';
-import { join, isAbsolute } from 'node:path';
+import { lstat, realpath, stat } from 'node:fs/promises';
+import { dirname, join, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { HOOK_CWD_MAX, HqActivity, isHookCwd } from '../../../shared/contracts/hq.ts';
 import { liveTime } from '../../lib/liveTime.ts';
@@ -34,10 +34,17 @@ export const WORKER_STALE_MS = 120_000;
  * a time further ahead is a bad one, and the record is refused rather than kept on the roster longer than its window.
  */
 export const WORKER_FUTURE_SKEW_MS = 5_000;
-/** At most this many record names are looked at per read (the writer prunes its own files, so a real folder holds a handful). */
-export const WORKER_MAX_NAMES = 256;
-/** A model id as a provider names it (`gpt-6.2-sol`, `claude-sonnet-5-5`): lowercase letters, digits, `.` and `-`, starting with a letter. */
-export const WORKER_MODEL = /^[a-z][a-z0-9.-]{0,63}$/;
+/**
+ * A folder holding more record names than this is not read at all (the writer prunes its own files, so a real folder holds a handful):
+ * every name up to it is looked at, so the newest files are always among those considered.
+ */
+export const WORKER_MAX_NAMES = 1024;
+/**
+ * A model id of a family HQ knows, with a version and at most two short qualifiers: `gpt-6.2-sol`, `gpt-5.1-codex-max`, `o4-mini`,
+ * `claude-sonnet-5-5`, `claude-opus-4-1-20250805`, `gemini-4-neon-high`. Anything else is not shown.
+ */
+export const WORKER_MODEL =
+  /^(?:gpt-\d+(?:\.\d+)?|o\d+|claude-(?:opus|sonnet|haiku|fable)-\d+(?:[.-]\d+)?|gemini-\d+(?:\.\d+)?)(?:-[a-z0-9]{1,12}){0,2}$/;
 /** The effort settings the providers offer. */
 export const WORKER_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -75,8 +82,8 @@ export const DelegatedWorkerRecord = z
   .refine((record) => record.child === undefined || record.child.provider === record.provider);
 export type DelegatedWorkerRecord = z.infer<typeof DelegatedWorkerRecord>;
 
-/** A record HQ will show: its times are ones HQ accepts, and it is still current. */
-export type DelegatedWorker = DelegatedWorkerRecord;
+/** A record HQ will show: its times are ones HQ accepts, it is still current, and `writtenAt` is its file's modified time. */
+export type DelegatedWorker = DelegatedWorkerRecord & { writtenAt: number };
 
 /**
  * Whether a record still describes a worker on the roster at `now`, given when its file was last written (`writtenAt`, the file system's
@@ -101,7 +108,7 @@ export function currentWorker(
     now - Math.min(since, writtenAt) >= FINISHED_VISIBLE_MS
   )
     return null;
-  return { ...record, startedAt, since, updatedAt };
+  return { ...record, startedAt, since, updatedAt, writtenAt };
 }
 
 export interface DelegatedWorkerSource {
@@ -131,11 +138,10 @@ export function createDelegatedWorkerSource(
       try {
         const now = options.now();
         const dir = options.dir();
-        // The folder itself must be a real folder (not a link) that only this user can change: no other user can then place, swap or
-        // rename an entry between HQ's check of a file and its open.
-        const folder = await lstat(dir);
-        if (!folder.isDirectory() || (folder.mode & 0o022) !== 0) return [];
-        if (uid !== undefined && folder.uid !== uid) return [];
+        // The folder must be a real folder (not a link) owned by this user, and nobody else may be able to change it or any folder on its
+        // real path: no other user can then place, swap or rename an entry, or redirect a folder above it, between HQ's check of a file
+        // and its open (Node has no `openat`, so the open is by path).
+        if (!(await ownedPath(dir, uid))) return [];
         let names = 0;
         const listing = await listWithin(
           dir,
@@ -145,7 +151,7 @@ export function createDelegatedWorkerSource(
           undefined,
           () => false,
         );
-        if (listing.state !== 'ok' || signal.aborted) return [];
+        if (listing.state !== 'ok' || signal.aborted || names > WORKER_MAX_NAMES) return [];
         const recent = listing.files
           .filter(
             (file) =>
@@ -173,7 +179,37 @@ export function createDelegatedWorkerSource(
   };
 }
 
-async function readRecord(
+/**
+ * Whether `dir` is a real folder owned by `uid` that only its owner can change, and every folder above it, on the path as written (so a
+ * link on the way is in a folder nobody else can change) and on its real path, is owned by `uid` or root and is not writable by the
+ * group or others, unless it is sticky and root's (such as `/tmp`, where nobody can rename another user's entry). Never throws: a path
+ * that cannot be checked is not owned.
+ */
+export async function ownedPath(dir: string, uid: number | undefined): Promise<boolean> {
+  try {
+    const folder = await lstat(dir);
+    if (!folder.isDirectory() || (folder.mode & 0o022) !== 0) return false;
+    if (uid !== undefined && folder.uid !== uid) return false;
+    const folders = new Set<string>();
+    for (const start of [resolve(dir), await realpath(dir)])
+      for (let at = dirname(start); ; at = dirname(at)) {
+        folders.add(at);
+        if (dirname(at) === at) break;
+      }
+    for (const at of folders) {
+      const above = await stat(at);
+      const ownerOk = uid === undefined || above.uid === uid || above.uid === 0;
+      const closed = (above.mode & 0o022) === 0 || ((above.mode & 0o1000) !== 0 && above.uid === 0);
+      if (!above.isDirectory() || !ownerOk || !closed) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** One record file, opened through the listing's guard: null unless it is a regular file of at most 8 KiB owned by `uid` holding one valid record named by its run id. */
+export async function readRecord(
   file: ConfinedFile,
   files: OpenFiles,
   uid: number | undefined,

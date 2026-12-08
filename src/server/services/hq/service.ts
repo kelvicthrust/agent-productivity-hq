@@ -148,12 +148,15 @@ export function createHqService(options: HqServiceOptions): HqService & { stop()
 
   /** The delegated workers' records, or none when the read fails or has not answered within `HQ_WORKERS_DEADLINE_MS` (it is then stopped). */
   async function readWorkers(): Promise<DelegatedWorker[]> {
-    if (options.workers === undefined) return [];
+    const source = options.workers;
+    if (source === undefined) return [];
     const deadline = new AbortController();
     const timer = new AbortController();
     try {
       return await Promise.race([
-        options.workers.read(deadline.signal).catch(() => []),
+        Promise.resolve()
+          .then(() => source.read(deadline.signal))
+          .catch(() => []),
         sleep(HQ_WORKERS_DEADLINE_MS, timer.signal).then(() => []),
       ]);
     } finally {

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createDelegatedWorkerSource,
   type DelegatedWorker,
+  type DelegatedWorkerRecord,
 } from '../../../src/server/collectors/live/delegatedWorkers.ts';
 import type { TranscriptFeed } from '../../../src/server/collectors/live/feed.ts';
 import { hqRoutes } from '../../../src/server/http/routes/hq.ts';
@@ -23,7 +24,8 @@ afterEach(() => {
 });
 
 const RUN = 'c'.repeat(32);
-const record: DelegatedWorker = {
+/** A status record as written to disk. */
+const fileRecord: DelegatedWorkerRecord = {
   v: 1,
   runId: RUN,
   role: 'verification',
@@ -35,6 +37,8 @@ const record: DelegatedWorker = {
   since: NOW - 30_000,
   updatedAt: NOW - 5_000,
 };
+/** The same record as the reader returns it, with its file's modified time. */
+const record: DelegatedWorker = { ...fileRecord, writtenAt: NOW - 5_000 };
 
 const claude = (sessions: string[]): TranscriptFeed => ({
   start: () => undefined,
@@ -83,6 +87,14 @@ describe('the roster service and delegated workers', () => {
     await hq.close();
   });
 
+  it('keeps every other agent when the worker source throws at once', async () => {
+    const hq = service(['boss'], () => {
+      throw new Error('SENTINEL_SYNC');
+    });
+    expect((await hq.snapshot()).agents.map((agent) => agent.id)).toEqual([keyId('claude:boss')]);
+    await hq.close();
+  });
+
   it('keeps every other agent when reading the workers fails', async () => {
     const hq = service(['boss'], () => Promise.reject(new Error('SENTINEL_READ')));
     const body = await hq.snapshot();
@@ -119,12 +131,52 @@ describe('the roster service and delegated workers', () => {
     }
   });
 
+  it('uses the latest file write when two worker records name the same child session', async () => {
+    const dir = tempDir();
+    const session = { provider: 'claude', id: 'worker-session' } as const;
+    for (const entry of [
+      { runId: RUN, at: NOW - 500, updatedAt: NOW - 2_500, parentId: 'latest-write' },
+      { runId: 'd'.repeat(32), at: NOW - 2_000, updatedAt: NOW - 2_100, parentId: 'latest-record' },
+    ]) {
+      const path = join(dir, `${entry.runId}.json`);
+      await writeFile(
+        path,
+        JSON.stringify({
+          ...fileRecord,
+          runId: entry.runId,
+          provider: session.provider,
+          updatedAt: entry.updatedAt,
+          child: session,
+          parent: { session: { provider: 'claude', id: entry.parentId } },
+        }),
+        { mode: 0o600 },
+      );
+      await utimes(path, new Date(entry.at), new Date(entry.at));
+    }
+    const source = createDelegatedWorkerSource({ dir: () => dir, now: () => NOW });
+    const hq = service(['latest-write', 'latest-record', session.id], source.read);
+    try {
+      const { agents } = await hq.snapshot();
+      expect(agents).toHaveLength(3);
+      expect(agents.filter((agent) => agent.seenBy.delegated)).toMatchObject([
+        {
+          parentId: keyId('claude:latest-write'),
+          parentBasis: 'delegated',
+          activity: 'editing',
+          seenBy: { transcript: true },
+        },
+      ]);
+    } finally {
+      await hq.close();
+    }
+  });
+
   it('projects status files into API fields and leaves the source files alone', async () => {
     const dir = tempDir();
     const launcher = 'SENTINEL_PARENT_SESSION';
     const validName = `${RUN}.json`;
     const validBody = JSON.stringify({
-      ...record,
+      ...fileRecord,
       parent: {
         session: { provider: 'claude', id: launcher },
         paseoAgentId: 'SENTINEL_PARENT_PASEO',
@@ -134,7 +186,7 @@ describe('the roster service and delegated workers', () => {
     const invalidId = 'd'.repeat(32);
     const invalidName = `${invalidId}.json`;
     const invalidBody = JSON.stringify({
-      ...record,
+      ...fileRecord,
       runId: invalidId,
       prompt: 'SENTINEL_PROMPT',
       command: 'SENTINEL_COMMAND',

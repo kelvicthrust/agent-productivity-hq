@@ -32,6 +32,7 @@ const worker = (over: Partial<DelegatedWorker> = {}): DelegatedWorker => ({
   startedAt: NOW - 5 * MIN,
   since: NOW - MIN,
   updatedAt: NOW - 10_000,
+  writtenAt: NOW - 10_000,
   ...over,
 });
 
@@ -394,6 +395,77 @@ describe('a worker that keeps its own transcript', () => {
         expect(roster.agents.find((agent) => agent.id === keyId('claude:subagent'))).toMatchObject({
           parentId: beforeWorker?.id,
           parentBasis: 'native',
+        });
+      }
+    },
+  );
+
+  it.each(['Paseo', 'transcript'] as const)(
+    'keeps the worker id when its newly named session was shown only as %s context',
+    (source) => {
+      const context: Parameters<typeof build>[0] =
+        source === 'Paseo'
+          ? {
+              paseo: [
+                {
+                  id: 'paseo-parent',
+                  provider: 'claude',
+                  sessionId: 'worker-session',
+                  updatedAt: NOW - 35 * MIN,
+                },
+                {
+                  id: 'paseo-child',
+                  parentAgentId: 'paseo-parent',
+                  status: 'running',
+                  hasActiveTurn: true,
+                },
+              ],
+            }
+          : {
+              claudeParents: [
+                { sessionId: 'worker-session', cwd: null, lastActivityAt: NOW - 35 * MIN },
+              ],
+            };
+      const memo = createKeyMemo();
+      const launcher = transcript({ provider: 'codex', sessionId: 'launcher' });
+      const descendant = transcript({ sessionId: 'helper', parentSessionId: 'worker-session' });
+      const record = worker({
+        provider: 'claude',
+        parent: { session: { provider: 'codex', id: 'launcher' } },
+      });
+      const before = build({
+        ...context,
+        memo,
+        transcripts: [launcher, descendant],
+        workers: [record],
+      });
+      const previousWorker = before.agents.find((agent) => agent.seenBy.delegated);
+      const previousDescendant = before.agents.find((agent) => agent.parentBasis === 'native');
+      expect(previousWorker).toMatchObject({ title: 'Verification' });
+      expect(previousDescendant?.parentId).toBeTruthy();
+      expect(previousDescendant?.parentId).not.toBe(previousWorker?.id);
+
+      const after = build({
+        ...context,
+        memo,
+        transcripts: [launcher, descendant, transcript({ sessionId: 'worker-session' })],
+        workers: [{ ...record, child: { provider: 'claude', id: 'worker-session' } }],
+      });
+      expect(after.agents).toHaveLength(source === 'Paseo' ? 5 : 3);
+      expect.soft(after.agents.find((agent) => agent.seenBy.delegated)).toMatchObject({
+        id: previousWorker?.id,
+        parentId: keyId('codex:launcher'),
+        seenBy: { transcript: true, delegated: true },
+      });
+      expect.soft(after.agents.find((agent) => agent.id === previousDescendant?.id)).toMatchObject({
+        parentId: previousWorker?.id,
+        parentBasis: 'native',
+      });
+      if (source === 'Paseo') {
+        const paseoChild = before.agents.find((agent) => agent.parentBasis === 'paseo');
+        expect(after.agents.find((agent) => agent.id === paseoChild?.id)).toMatchObject({
+          parentId: paseoChild?.parentId,
+          parentBasis: 'paseo',
         });
       }
     },

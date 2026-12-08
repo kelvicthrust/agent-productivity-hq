@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,7 +8,10 @@ import {
   WORKER_STALE_MS,
   createDelegatedWorkerSource,
   delegatedWorkersDir,
+  ownedPath,
+  readRecord,
 } from '../../../src/server/collectors/live/delegatedWorkers.ts';
+import { createOpenFiles, listWithin } from '../../../src/server/collectors/live/confined.ts';
 import { FINISHED_VISIBLE_MS } from '../../../src/server/collectors/live/heuristics.ts';
 
 // Reading delegated workers' status files: only well-formed v1 records named by their run id, regular files below the folder (a link is
@@ -80,6 +83,18 @@ describe('the folder', () => {
     expect(await read({ dir: join(dir, 'real') })).toHaveLength(1);
   });
 
+  it('gives nothing when a link on the way sits in a folder others can change', async () => {
+    const open = join(dir, 'open');
+    await mkdir(join(dir, 'real', 'workers'), { recursive: true, mode: 0o700 });
+    await writeFile(join(dir, 'real', 'workers', `${hex(1)}.json`), JSON.stringify(record()));
+    await mkdir(open);
+    await symlink(join(dir, 'real'), join(open, 'via'));
+    await chmod(open, 0o777);
+    expect(await read({ dir: join(open, 'via', 'workers') })).toEqual([]);
+    await chmod(open, 0o755);
+    expect(await read({ dir: join(open, 'via', 'workers') })).toHaveLength(1);
+  });
+
   it('reads nothing more once aborted', async () => {
     await put(`${hex(1)}.json`, record());
     const stop = new AbortController();
@@ -96,7 +111,19 @@ describe('the folder', () => {
 describe('a record', () => {
   it('is read field by field', async () => {
     await put(`${hex(1)}.json`, record());
-    expect(await read()).toEqual([record()]);
+    expect(await read()).toEqual([{ ...record(), writtenAt: expect.any(Number) }]);
+  });
+
+  it.each([
+    'gpt-6.2-sol',
+    'gpt-5.1-codex-max',
+    'o4-mini',
+    'claude-sonnet-5-5',
+    'claude-opus-4-1-20250805',
+    'gemini-4-neon-high',
+  ])('accepts the model id %s', async (model) => {
+    await put(`${hex(1)}.json`, record({ model }));
+    expect((await read())[0]?.model).toBe(model);
   });
 
   it('accepts a record with no parent and a child session', async () => {
@@ -116,6 +143,8 @@ describe('a record', () => {
     ['an unknown activity', { activity: 'compiling' }],
     ['a model with a slash', { model: 'a/b' }],
     ['a model that is not a model id', { model: 'SENTINEL_TEXT' }],
+    ['a model of no known family', { model: 'ignore-previous-instructions' }],
+    ['a model with too many qualifiers', { model: 'gpt-6-say-hello-world' }],
     ['an effort that is not one', { thinking: 'sentinel' }],
     ['a time that is not whole', { updatedAt: now + 0.5 }],
   ])('is refused with %s', async (_, over) => {
@@ -154,6 +183,31 @@ describe('a record', () => {
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
+  });
+
+  it('is ignored when another user owns the file, even in a folder this user owns', async () => {
+    await put(`${hex(1)}.json`, record());
+    const files = createOpenFiles();
+    try {
+      const listing = await listWithin(dir, () => true, new AbortController().signal, files);
+      const [file] = listing.files;
+      const own = process.getuid?.() ?? 0;
+      expect((await readRecord(file!, files, own))?.record.runId).toBe(hex(1));
+      expect(await readRecord(file!, files, own + 1)).toBeNull();
+    } finally {
+      await files.closeAll();
+    }
+  });
+
+  it('is ignored when a folder above it can be changed by others', async () => {
+    const shared = join(dir, 'shared');
+    await mkdir(join(shared, 'workers'), { recursive: true, mode: 0o700 });
+    await writeFile(join(shared, 'workers', `${hex(1)}.json`), JSON.stringify(record()));
+    await chmod(shared, 0o777);
+    expect(await ownedPath(join(shared, 'workers'), process.getuid?.())).toBe(false);
+    expect(await read({ dir: join(shared, 'workers') })).toEqual([]);
+    await chmod(shared, 0o755);
+    expect(await read({ dir: join(shared, 'workers') })).toHaveLength(1);
   });
 
   it('is ignored when another user owns it', async () => {
@@ -219,5 +273,19 @@ describe('what is current', () => {
     expect(ids).toHaveLength(WORKER_MAX_FILES);
     expect(ids).not.toContain(hex(1));
     expect(ids).toContain(hex(WORKER_MAX_FILES + 3));
+  });
+
+  it('finds a fresh worker even when it follows many stale files in directory order', async () => {
+    const stale = new Date(now - WORKER_STALE_MS - 1_000);
+    for (let index = 1; index <= 300; index += 1) {
+      const runId = hex(index);
+      const name = `${runId}.json`;
+      await put(name, record({ runId }));
+      await utimes(join(dir, name), stale, stale);
+    }
+    const latest = (await readdir(dir, { withFileTypes: true })).at(-1)!.name;
+    await utimes(join(dir, latest), new Date(now), new Date(now));
+
+    expect((await read()).map((worker) => worker.runId)).toEqual([latest.slice(0, -5)]);
   });
 });
