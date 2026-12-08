@@ -171,6 +171,16 @@ describe('the folder', () => {
     expect((await read()).map((worker) => worker.runId)).toEqual([hex(1)]);
   });
 
+  it('reads a folder named in another case on a volume that ignores case', async () => {
+    await mkdir(join(dir, 'CaseDir'), { mode: 0o700 });
+    await writeFile(join(dir, 'CaseDir', `${hex(1)}.json`), JSON.stringify(record()));
+    const caseInsensitive = await stat(join(dir, 'casedir')).then(
+      () => true,
+      () => false,
+    );
+    expect(await read({ dir: join(dir, caseInsensitive ? 'casedir' : 'CaseDir') })).toHaveLength(1);
+  });
+
   it('reads nothing more once aborted', async () => {
     await put(`${hex(1)}.json`, record());
     const stop = new AbortController();

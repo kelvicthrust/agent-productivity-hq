@@ -1,4 +1,4 @@
-import { lstat, opendir, readlink } from 'node:fs/promises';
+import { lstat, opendir, readlink, realpath } from 'node:fs/promises';
 import { dirname, join, isAbsolute, posix } from 'node:path';
 import { z } from 'zod';
 import { HOOK_CWD_MAX, HqActivity, isHookCwd } from '../../../shared/contracts/hq.ts';
@@ -251,6 +251,8 @@ export async function ownedFolder(dir: string, uid: number | undefined): Promise
       const next = posix.join(at, part.name);
       const info = await lstat(next);
       if (info.isSymbolicLink()) {
+        // A link another user owns is never followed (as Linux's protected_symlinks), whatever folder it sits in.
+        if (uid !== undefined && info.uid !== uid && info.uid !== 0) return null;
         if (part.configured || (hops += 1) > MAX_LINK_HOPS) return null;
         const target = await readlink(next);
         if (isAbsolute(target)) at = '/';
@@ -269,7 +271,11 @@ export async function ownedFolder(dir: string, uid: number | undefined): Promise
     // Whatever the path ended with (a `..` included), the folder it names is checked as the folder.
     const folder = await lstat(at);
     if (at === '/' || !folder.isDirectory() || (folder.mode & 0o022) !== 0) return null;
-    return uid === undefined || folder.uid === uid ? at : null;
+    if (uid !== undefined && folder.uid !== uid) return null;
+    // The file system's own spelling (a case-insensitive volume accepts another case), so the guard's later checks compare like with like.
+    const real = await realpath(at);
+    const same = await lstat(real);
+    return same.dev === folder.dev && same.ino === folder.ino ? real : null;
   } catch {
     return null;
   }
