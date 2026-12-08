@@ -50,8 +50,11 @@ export const HqAgent = z.object({
   kind: z.enum(['root', 'child']),
   /** Only when the parent is on this roster; see `parentAway`. */
   parentId: z.string().nullable(),
-  /** Where the parent link came from: the provider's own record, or Paseo. null when there is no parent. */
-  parentBasis: z.enum(['native', 'paseo']).nullable(),
+  /**
+   * Where the parent link came from: the provider's own record, Paseo, or a delegated worker's status record (a CLI worker such as a
+   * delegated Codex verification run naming the session that launched it). null when there is no parent.
+   */
+  parentBasis: z.enum(['native', 'paseo', 'delegated']).nullable(),
   /** The agent has a parent that is not on this roster. */
   parentAway: z.boolean(),
   /** Main Paseo workspace title, individual recorded title, or provider subagent label. */
@@ -68,7 +71,12 @@ export const HqAgent = z.object({
   since: Instant,
   lastActivityAt: Instant,
   startedAt: Instant.nullable(),
-  seenBy: z.object({ paseo: z.boolean(), transcript: z.boolean() }),
+  /** `delegated`: a delegated worker's status record describes this agent (present only when true). */
+  seenBy: z.object({
+    paseo: z.boolean(),
+    transcript: z.boolean(),
+    delegated: z.literal(true).optional(),
+  }),
 });
 export type HqAgent = z.infer<typeof HqAgent>;
 

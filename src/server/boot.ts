@@ -66,6 +66,10 @@ import {
 import { createGithubAccounts } from './services/accounts-github.ts';
 import { createClaudeAccounts, type ClaudePlanLimitsPorts } from './services/claude-account.ts';
 import { createHookStore, type HookStore } from './services/hq/hookStore.ts';
+import {
+  createDelegatedWorkerSource,
+  delegatedWorkersDir,
+} from './collectors/live/delegatedWorkers.ts';
 import { createHqService, type HqService } from './services/hq/service.ts';
 import { recomputeLinks } from './services/links.ts';
 import { createPaseoQuotaService } from './services/paseo-quota.ts';
@@ -643,6 +647,14 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
               now,
               logger,
               hooks: hookStore,
+              ...(localHq
+                ? {
+                    workers: createDelegatedWorkerSource({
+                      dir: () => delegatedWorkersDir(localHq),
+                      now,
+                    }),
+                  }
+                : {}),
               waitsForSetup,
               includePaseoAgentIds: deps.paseoUsage !== undefined,
               labelsOf: (keys) => readLiveSessionLabels(dbForTasks, keys),

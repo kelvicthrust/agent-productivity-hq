@@ -631,11 +631,11 @@ components:
         backgroundSubagent: { type: boolean, description: The parent's recent snapshot includes this subagent }
         confirmedEmpty: { type: boolean, description: empty thread retained to link its descendants }
         provider: { type: string, enum: [codex, claude, antigravity, other] }
-        model: { type: string, description: Antigravity model recorded in a Paseo snapshot }
-        thinking: { type: string, description: Antigravity thinking option recorded in a Paseo snapshot }
+        model: { type: string, description: Antigravity model recorded in a Paseo snapshot, or the model a delegated worker's record names }
+        thinking: { type: string, description: Antigravity thinking option recorded in a Paseo snapshot, or the effort a delegated worker's record names }
         kind: { type: string, enum: [root, child] }
         parentId: { type: [string, "null"] }
-        parentBasis: { type: [string, "null"], enum: [native, paseo, null], description: where the parent link came from }
+        parentBasis: { type: [string, "null"], enum: [native, paseo, delegated, null], description: "where the parent link came from: the provider's own record, Paseo's label, or a delegated worker's status record" }
         parentAway: { type: boolean }
         title: { type: [string, "null"], description: "Workspace title for a main Paseo agent, individual title or provider subagent label when available" }
         repo: { type: [string, "null"], description: owner/name }
@@ -650,7 +650,10 @@ components:
         seenBy:
           type: object
           required: [paseo, transcript]
-          properties: { paseo: { type: boolean }, transcript: { type: boolean } }
+          properties:
+            paseo: { type: boolean }
+            transcript: { type: boolean }
+            delegated: { type: boolean, enum: [true], description: "present only when a delegated worker's status record describes this agent" }
     HqFeed:
       description: >
         One source of the live roster and whether it is running, so an empty HQ can say why it is empty. `unavailable` is a source this

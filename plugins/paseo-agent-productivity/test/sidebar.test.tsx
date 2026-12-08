@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode, useState, type CSSProperties, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { idleReviewRoster } from '../../../test/fixtures/hq/scripted.ts';
+import { delegatedRoster, idleReviewRoster } from '../../../test/fixtures/hq/scripted.ts';
 import { ConfigureLauncher } from '../client/settings.tsx';
 import contribute from '../index.client.tsx';
 
@@ -990,6 +990,34 @@ it('shows unreviewed results and background work, then reveals recent idle on de
   const older = screen.getByText('Older imported thread');
   expect(recent.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByText('Opened by accident')).toBeNull();
+});
+
+it('nests a delegated verification run under the agent that launched it, as the browser does', async () => {
+  const roster = delegatedRoster(Date.parse('2026-11-20T12:00:00.000Z'));
+  native.mockImplementation(async ({ operation }) => {
+    if (operation === 'bootstrap') return ok({ setupComplete: true });
+    if (operation === 'roster') return ok(roster);
+  });
+  renderLauncher(vi.fn());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
+  // The plugin nests a child's row in its parent's row, as the browser nests it in the parent's room: the smallest container that
+  // holds a worker's line and its launcher's title holds no other session.
+  const groupOf = (line: HTMLElement, title: string) => {
+    let at: HTMLElement | null = line;
+    while (at !== null && !within(at).queryByText(title)) at = at.parentElement;
+    return at!;
+  };
+  const leadWorker = await screen.findByText(
+    'Codex · gpt-6.2-sol (high) · kelvin/agent-productivity',
+  );
+  const lead = groupOf(leadWorker, 'Track delegated workers');
+  expect(within(lead).getAllByText('Verification')).toHaveLength(1);
+  expect(within(lead).queryByText('Fix the flaky checkout test')).toBeNull();
+  const claudeWorker = screen.getByText('Codex · gpt-6.2-sol (high) · kelvin/atlas-api');
+  const claude = groupOf(claudeWorker, 'Fix the flaky checkout test');
+  expect(within(claude).getAllByText('Verification')).toHaveLength(1);
+  expect(within(claude).queryByText('Track delegated workers')).toBeNull();
 });
 
 it('discovers sources, connects both providers, tracks and removes a repo, then finishes in native HQ', async () => {
