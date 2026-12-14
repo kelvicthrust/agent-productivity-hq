@@ -53,8 +53,8 @@ function WorkflowAnswerBadge({ host, workspaceId }: PluginWorkspaceRowBadgeItemP
   const { data, isError } = useQuery({
     queryKey: ['workspace-handoffs', host.id],
     queryFn: () => read({}),
-    refetchInterval: 15_000,
-    staleTime: 15_000,
+    refetchInterval: 5_000,
+    staleTime: 5_000,
   });
   if (!data || isError) return null;
   if (data.pending.includes(workspaceId)) {

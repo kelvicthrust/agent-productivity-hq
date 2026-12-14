@@ -130,16 +130,23 @@ Setup again.
 Use the agent's native question tool when the owner can answer in chat. A pending
 question or approval shows **Needs your answer** under the workspace title.
 
-**Action needed** appears beside Paseo's activity indicator when a connected
-PDLC project has a pending question, gating review, or recorded owner action.
-Agent HQ matches the attached PDLC harness session to the Paseo chat in the exact
-checkout. It reads those signals from the local PDLC 0.8.0–0.13.0 project database
-(schemas 17–22; Antigravity from schema 18) and removes the badge after PDLC
-records the resolution.
+**Action needed** appears beside Paseo's activity indicator—and sends a Paseo
+desktop or mobile notification that opens the waiting agent or workspace—when:
 
-Another workflow can post the same badge after sending a request in its usual
-place. Have it call Paseo's `update_workspace` tool with this input for its own
-workspace. The workflow needs access to Paseo's workspace tools.
+1. **A live Lavish review is waiting for feedback:** Agent HQ checks Lavish's local
+   loopback `/health` endpoint (`127.0.0.1:4387` by default, or `LAVISH_AXI_PORT`)
+   for active `lavish-axi poll` listeners, reads only the open session file path
+   from `~/.lavish-axi/state.json` (or `LAVISH_AXI_STATE_DIR`), and matches it to
+   the Antigravity conversation UUID or workspace checkout directory.
+2. **A Paseo-hosted agent signals an external wait:** For interactive agents opened
+   inside Paseo, Agent HQ injects a launch-only `signal_owner_action` tool (keeping
+   your skills harness-agnostic). Calling it with `{ "state": "waiting" }` sets
+   `agent-productivity.action-needed` on that workspace and sends a Paseo
+   notification; it clears on `{ "state": "clear" }`, the next user turn, or agent
+   close/archive.
+
+Another workflow can also post the same badge and notification by calling Paseo's
+`update_workspace` tool with this input for its own workspace:
 
 ```json
 { "metadata": { "agent-productivity.action-needed": true } }
@@ -147,17 +154,15 @@ workspace. The workflow needs access to Paseo's workspace tools.
 
 The workflow should send `null` for the same key once the request is resolved or
 withdrawn. You can also open the workspace and choose **Clear workflow handoff** in
-Paseo's Command Center. Paseo stores the flag in the workspace and Agent HQ reads
-it from Paseo's workspace updates. A native pending prompt takes priority if both
-signals are present. Paseo 0.18.2 supports workflow flags in sidebar badges.
+Paseo's Command Center. A native pending prompt (`Needs your answer`) takes priority
+if both signals are present.
 
 The sidebar's **Show → Needs your answer** controls all Agent HQ workspace
-badges. Workflow handoffs require an explicit flag or a recorded PDLC owner
-request.
+badges.
 
 ### Install from the release archive
 
-1. Use an Apple Silicon Mac for the daemon and Paseo 0.16.1 or later.
+1. Use an Apple Silicon Mac for the daemon and Paseo 0.20.0 or later.
    Connect your device to the daemon in Paseo.
 2. On the daemon host, download the versioned `kelvicthrust-paseo-agent-productivity-hq-*.tgz`
    and `SHA256SUMS` from the same GitHub release. Compare the archive's SHA-256 with the corresponding

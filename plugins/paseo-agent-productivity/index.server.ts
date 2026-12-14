@@ -1,7 +1,8 @@
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
+import { registerActionHandoff } from './server/action-handoff.ts';
+import { createHandoffWatcher } from './server/handoff-watcher.ts';
 import { createDashboardLauncher } from './server/launcher.ts';
 import { paseoSource } from './server/paseo-source.ts';
-import { workspaceHandoffs } from './server/workspace-handoffs.ts';
 import { dashboardSettings } from './shared/dashboard.ts';
 import { nativeDashboard, nativeRuntimeInstall } from './shared/native.ts';
 import { browserHandoff, launchDashboard, runtimeInstall } from './shared/rpc.ts';
@@ -10,6 +11,8 @@ import { readWorkspaceHandoffs } from './shared/workspace-handoffs.ts';
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(dashboardSettings);
   const launcher = createDashboardLauncher();
+  const handoffWatcher = createHandoffWatcher({ notifications: server.notifications });
+  const actionHandoff = registerActionHandoff(server, handoffWatcher);
   async function readNativeInputs(paseo: PluginHandlerContext['paseo']) {
     const { config } = await paseo.config.get();
     return { directory: config.plugins?.['agent-productivity']?.path };
@@ -22,9 +25,10 @@ export default function contribute(server: PluginServerContext) {
       legacyUrl: state.values.privateUrl,
     };
   }
-  server.handle(nativeDashboard, (request, { paseo }) =>
-    launcher.native(() => readNativeInputs(paseo), request, paseoSource(paseo)),
-  );
+  server.handle(nativeDashboard, (request, { paseo }) => {
+    handoffWatcher.attach(paseo);
+    return launcher.native(() => readNativeInputs(paseo), request, paseoSource(paseo));
+  });
   server.handle(nativeRuntimeInstall, ({ action }, { paseo }) =>
     action === 'start'
       ? launcher.startNativeRuntimeInstall(() => readNativeInputs(paseo), paseoSource(paseo))
@@ -41,14 +45,18 @@ export default function contribute(server: PluginServerContext) {
       ? launcher.startRuntimeInstall(() => readLaunchInputs(paseo), paseoSource(paseo))
       : launcher.runtimeInstallStatus(),
   );
-  server.handle(readWorkspaceHandoffs, (_, { paseo }) => workspaceHandoffs(paseo));
+  server.handle(readWorkspaceHandoffs, (_, { paseo }) => handoffWatcher.readHandoffs(paseo));
 
   const disconnect = () => {
+    actionHandoff.dispose();
+    handoffWatcher.stop();
     void launcher.stop();
   };
   process.once('disconnect', disconnect);
   return async () => {
     process.off('disconnect', disconnect);
+    actionHandoff.dispose();
+    handoffWatcher.stop();
     await launcher.stop();
   };
 }

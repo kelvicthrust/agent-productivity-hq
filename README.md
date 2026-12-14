@@ -48,14 +48,14 @@ Install and open Agent Productivity HQ on the Mac that holds my agent activity. 
 | Launch method | Before you start                                                                                                                                                             | Open the dashboard                                              |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | Terminal      | Use an Apple Silicon Mac with [Node.js and npm](#node-compatibility). [Use a downloaded archive](docs/delivery/setup.md#run-a-release-archive-with-npx)                      | `npx --yes @kelvicthrust/agent-productivity-hq`                 |
-| Paseo         | Use Paseo 0.16.1 or later and install [Agent HQ from the Paseo plugin directory](https://paseo.sh/plugins/kelvicthrust/agent-productivity) on the Mac that runs your agents. | Select that Mac in Paseo and click **Agent HQ** in the sidebar. |
+| Paseo         | Use Paseo 0.20.0 or later and install [Agent HQ from the Paseo plugin directory](https://paseo.sh/plugins/kelvicthrust/agent-productivity) on the Mac that runs your agents. | Select that Mac in Paseo and click **Agent HQ** in the sidebar. |
 
 The Terminal command opens HQ in your browser. If needed, copy the address it prints into your browser. [Downloadable releases](https://github.com/kelvicthrust/agent-productivity-hq/releases/latest)
 
 In Paseo, a fresh installation opens Setup. After setup, **Agent HQ** opens the illustrated HQ.
 The Paseo sidebar shows **Needs your answer** for pending questions or approvals and
-**Action needed** for explicit workflow handoffs and recorded PDLC owner requests.
-These badges can appear while background work continues. [Workspace badge setup](docs/delivery/setup.md#show-workflow-handoffs-in-the-paseo-sidebar)
+**Action needed** for live Lavish reviews waiting for feedback and explicit workflow handoffs,
+with Paseo desktop and mobile notifications even while background work or a foreground review poll continues. [Workspace badge setup](docs/delivery/setup.md#show-workflow-handoffs-in-the-paseo-sidebar)
 
 In Paseo, choose **Open full dashboard** to open HQ in your browser using the host owner's
 Tailscale account. Use **Sources & repos → Open owner settings** and the Mac owner's unlock code
