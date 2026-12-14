@@ -365,7 +365,7 @@ it('clears only the explicit handoff on the selected host and workspace', async 
   expect(removeCommand).toHaveBeenCalledOnce();
 });
 
-it('shows a recorded PDLC request only for its workspace', async () => {
+it('shows a detected Lavish review only for its workspace', async () => {
   const addWorkspaceRowBadgeItem = vi.fn<PluginClientContext['addWorkspaceRowBadgeItem']>(
     () => () => {},
   );
@@ -378,14 +378,14 @@ it('shows a recorded PDLC request only for its workspace', async () => {
   const { Component: Badge } = addWorkspaceRowBadgeItem.mock.calls[0]![0];
   const client = new QueryClient();
   useWorkspace.mockImplementation((_, select) => select({ status: 'running' }));
-  const result = { pending: ['pdlc-workspace'], suggestions: [{ workspaceId, stamp: 'turn' }] };
+  const result = { pending: ['lavish-workspace'], suggestions: [{ workspaceId, stamp: 'turn' }] };
   handoffs.mockResolvedValue(result);
   const row = (id: string) => (
     <QueryClientProvider client={client}>
       <Badge host={host} layout={layout} theme={theme} workspaceId={id} />
     </QueryClientProvider>
   );
-  const { rerender } = render(row('pdlc-workspace'));
+  const { rerender } = render(row('lavish-workspace'));
   expect((await screen.findByText('Action needed')).getAttribute('data-tone')).toBe('warning');
   rerender(row(workspaceId));
   expect(screen.queryByText('Review suggested')).toBeNull();

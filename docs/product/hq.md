@@ -21,7 +21,7 @@ HQ uses the Paseo workspace title for the main agent when available. Subagents s
 
 ## Spot pending input in the Paseo sidebar
 
-On Paseo clients that support workspace badges, **Needs your answer** appears under the workspace name when Paseo reports pending input. It can appear while the agent is still working. Open the workspace in Paseo to answer the question or handle the approval. The badge clears when the workspace no longer needs input. Look for **Needs your answer** under **Show** in the sidebar if you’ve hidden it.
+On Paseo clients that support workspace badges, **Needs your answer** appears under the workspace name when Paseo reports pending input, and **Action needed** appears when a live Lavish review or explicit workflow handoff is waiting on you—even while Paseo's spinner continues—paired with a Paseo desktop/mobile notification. Open the workspace in Paseo to answer or review. Look for **Needs your answer** under **Show** in the sidebar if you’ve hidden it.
 
 ## Where the status comes from
 

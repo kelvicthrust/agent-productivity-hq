@@ -1,332 +1,907 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { workspaceHandoffs } from '../server/workspace-handoffs.ts';
+import type {
+  AgentToolContext,
+  PluginHookContext,
+  PluginNotificationSendInput,
+  PluginNotifications,
+  PluginServerContext,
+  PluginSessionOpenRequest,
+} from '@getpaseo/plugin/server';
+import {
+  ACTION_HANDOFF_PROMPT,
+  ACTION_HANDOFF_TOOL_NAME,
+  registerActionHandoff,
+  sanitizeActionSummary,
+} from '../server/action-handoff.ts';
+import { createHandoffWatcher } from '../server/handoff-watcher.ts';
+import {
+  lavishWorkspaceHandoffs,
+  matchLavishSessionsToWorkspaces,
+  parseLavishHealthPayload,
+  parseLavishPort,
+  readLavishOpenFiles,
+} from '../server/lavish-handoff.ts';
+import { collectWorkspaceHandoffs, workspaceHandoffs } from '../server/workspace-handoffs.ts';
+import { workflowActionKey } from '../shared/workspace-handoffs.ts';
 
 const antigravityHandle = (sessionId: string) =>
   `plugin:${JSON.stringify({ version: 1, data: { sessionId } })}`;
 
-function createPdlcDatabase(
-  directory: string,
-  options: { schemaVersion: string; harness: string; sessionId: string },
-) {
-  const local = join(directory, '.pdlc', 'local');
-  mkdirSync(local, { recursive: true });
-  const dbPath = join(local, 'pdlc.db');
-  const db = new DatabaseSync(dbPath);
-  chmodSync(dbPath, 0o600);
-  db.exec(`
-    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-    CREATE TABLE session (id INT, harness TEXT, session_id TEXT);
-    CREATE TABLE question (answered_at TEXT);
-    CREATE TABLE needs_owner (id INT);
-    CREATE TABLE review (what TEXT, state TEXT);
-  `);
-  db.prepare("INSERT INTO meta VALUES ('schema_version', ?)").run(options.schemaVersion);
-  db.prepare('INSERT INTO session VALUES (1, ?, ?)').run(options.harness, options.sessionId);
-  db.exec(
-    "INSERT INTO question VALUES (NULL); INSERT INTO review VALUES ('milestone:1', 'pending');",
-  );
-  return db;
-}
-
-function fakePaseo(agents: Record<string, unknown>[], directory: string) {
-  const workspaces = agents.map(({ workspaceId }) => ({
-    id: workspaceId,
-    workspaceDirectory: directory,
-    status: 'running',
-    metadata: {} as Record<string, string>,
-  }));
-  return {
+function fakePaseo(options: {
+  agents?: Record<string, unknown>[];
+  workspaces?: Record<string, unknown>[];
+  setMetadata?: (workspaceId: string, patch: Record<string, unknown>) => Promise<void>;
+}) {
+  const agents = options.agents ?? [];
+  const workspaces = options.workspaces ?? [];
+  const metadataWrites: { workspaceId: string; patch: Record<string, unknown> }[] = [];
+  const paseo = {
     agents: { list: async () => ({ entries: agents.map((agent) => ({ agent })), pageInfo: {} }) },
-    workspaces: { list: async () => ({ entries: workspaces, pageInfo: {} }) },
-  } as unknown as Parameters<typeof workspaceHandoffs>[0];
+    workspaces: {
+      list: async () => ({ entries: workspaces, pageInfo: {} }),
+      ref: (workspaceId: string) => ({
+        refresh: async () => workspaces.find((workspace) => workspace.id === workspaceId) ?? null,
+        setMetadata: async (patch: Record<string, unknown>) => {
+          metadataWrites.push({ workspaceId, patch });
+          if (options.setMetadata) await options.setMetadata(workspaceId, patch);
+        },
+      }),
+    },
+  } as unknown as Parameters<typeof collectWorkspaceHandoffs>[0];
+  return { paseo, metadataWrites };
 }
 
-test('routes PDLC only to the attached chat through passive listings', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-hq-handoffs-'));
-  const db = createPdlcDatabase(directory, {
-    schemaVersion: '17',
-    harness: 'claude',
-    sessionId: 'provider-1',
-  });
+function createFakeServer(notifications: PluginNotifications) {
+  const hooks = new Map<string, (payload: unknown, ctx: PluginHookContext) => Promise<unknown>>();
+  const server = {
+    notifications,
+    addHook(name: string, handler: (payload: unknown, ctx: PluginHookContext) => Promise<unknown>) {
+      hooks.set(name, handler);
+      return () => {
+        if (hooks.get(name) === handler) hooks.delete(name);
+      };
+    },
+  } as unknown as PluginServerContext;
+  return {
+    server,
+    async invokeHook(
+      name: string,
+      payload: unknown,
+      paseo: PluginHookContext['paseo'],
+    ): Promise<unknown> {
+      const handler = hooks.get(name);
+      assert.ok(handler, `expected hook ${name} to be registered`);
+      return handler(payload, { paseo, signal: new AbortController().signal });
+    },
+  };
+}
+
+test('parseLavishPort accepts default and valid ports and fails closed on invalid values', () => {
+  assert.equal(parseLavishPort(undefined), 4387);
+  assert.equal(parseLavishPort(''), 4387);
+  assert.equal(parseLavishPort('  '), 4387);
+  assert.equal(parseLavishPort('4387'), 4387);
+  assert.equal(parseLavishPort('65535'), 65535);
+  assert.equal(parseLavishPort('0'), null);
+  assert.equal(parseLavishPort('65536'), null);
+  assert.equal(parseLavishPort('-1'), null);
+  assert.equal(parseLavishPort('4387abc'), null);
+});
+
+test('parseLavishHealthPayload validates lavish-axi JSON, deduplicates keys, and rejects invalid entries', () => {
+  assert.deepEqual(
+    parseLavishHealthPayload(
+      JSON.stringify({
+        ok: true,
+        app: 'lavish-axi',
+        listeners: [
+          { key: '8aac7ae4268a22a3', label: 'agent' },
+          { key: '8aac7ae4268a22a3', label: 'dup' },
+          { key: '../bad', label: 'invalid' },
+        ],
+      }),
+    ),
+    [{ key: '8aac7ae4268a22a3' }],
+  );
+  assert.deepEqual(
+    parseLavishHealthPayload(JSON.stringify({ ok: true, app: 'lavish-axi', listeners: [] })),
+    [],
+  );
+  assert.equal(
+    parseLavishHealthPayload(
+      JSON.stringify({ ok: true, app: 'something-else', listeners: [{ key: 'abcd1234' }] }),
+    ),
+    null,
+  );
+  assert.equal(parseLavishHealthPayload('{not json'), null);
+});
+
+test('readLavishOpenFiles filters to live open listeners and rejects symlinks or unsafe permissions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-hq-lavish-state-'));
+  const uid = process.getuid!();
   try {
-    const agents = ['owner', 'other', 'cold', 'neon', 'mismatch'].map((id, index) => ({
-      id,
-      workspaceId: id,
-      provider: id === 'neon' ? 'antigravity' : 'claude',
-      cwd: directory,
-      status: 'idle',
-      updatedAt: 's1',
-      runtimeInfo: { provider: 'claude', sessionId: `provider-${index + 1}` },
-      persistence:
-        id === 'cold'
-          ? null
-          : {
-              provider: id === 'neon' || id === 'mismatch' ? 'antigravity' : 'claude',
-              sessionId: `provider-${index + 1}`,
-            },
-    }));
-    const paseo = fakePaseo(agents, directory);
-
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['owner'], suggestions: [] });
-    db.exec("UPDATE question SET answered_at = 'now'");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: [], suggestions: [] });
-    db.exec("INSERT INTO review VALUES ('candidate', 'pending')");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['owner'], suggestions: [] });
-    db.exec("UPDATE review SET state = 'accepted'; INSERT INTO needs_owner VALUES (1)");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['owner'], suggestions: [] });
-    // Schema 22 (PDLC 0.13.0) remains supported for Claude and Codex.
-    db.exec("UPDATE meta SET value = '22' WHERE key = 'schema_version'");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['owner'], suggestions: [] });
-    db.exec("UPDATE session SET session_id = 'PROVIDER-1' WHERE id = 1");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: [], suggestions: [] });
-    db.exec("UPDATE session SET session_id = 'provider-1' WHERE id = 1");
-    // Provider mismatch between runtimeInfo and persistence is rejected even when the session ID matches.
-    const mismatchOnly = fakePaseo(
-      [
-        {
-          id: 'mismatch-owner',
-          workspaceId: 'mismatch-owner',
-          provider: 'claude',
-          cwd: directory,
-          status: 'idle',
-          updatedAt: 's1',
-          runtimeInfo: { provider: 'claude', sessionId: 'provider-1' },
-          persistence: { provider: 'antigravity', sessionId: 'provider-1' },
+    const stateDir = join(root, 'state');
+    mkdirSync(stateDir, { mode: 0o700 });
+    const stateFile = join(stateDir, 'state.json');
+    writeFileSync(
+      stateFile,
+      JSON.stringify({
+        sessions: {
+          liveOpen: {
+            key: 'liveOpen',
+            file: '/Users/test/repo/.lavish/plan.html',
+            status: 'open',
+            chat: [{ role: 'user', text: 'SENTINEL_PRIVATE_CHAT' }],
+          },
+          staleOpen: {
+            key: 'staleOpen',
+            file: '/Users/test/repo/.lavish/old.html',
+            status: 'open',
+          },
+          endedLive: {
+            key: 'endedLive',
+            file: '/Users/test/repo/.lavish/ended.html',
+            status: 'ended',
+          },
+          relativeFile: {
+            key: 'relativeFile',
+            file: 'relative/plan.html',
+            status: 'open',
+          },
         },
-        {
-          id: 'runtime-mismatch',
-          workspaceId: 'runtime-mismatch',
-          provider: 'claude',
-          cwd: directory,
-          status: 'idle',
-          updatedAt: 's1',
-          runtimeInfo: { provider: 'codex', sessionId: 'provider-1' },
-          persistence: { provider: 'claude', sessionId: 'provider-1' },
-        },
-      ],
-      directory,
+      }),
+      { mode: 0o600 },
     );
-    assert.deepEqual(await workspaceHandoffs(mismatchOnly), { pending: [], suggestions: [] });
 
-    // Cold session (runtimeInfo absent, persistence present) still matches.
-    const coldOwner = fakePaseo(
-      [
-        {
-          id: 'cold-owner',
-          workspaceId: 'cold-owner',
-          provider: 'claude',
-          cwd: directory,
-          status: 'idle',
-          updatedAt: 's1',
-          runtimeInfo: null,
-          persistence: { provider: 'claude', sessionId: 'provider-1' },
-        },
-      ],
-      directory,
+    const openFiles = await readLavishOpenFiles(
+      ['liveOpen', 'endedLive', 'relativeFile', 'missing'],
+      stateDir,
+      uid,
     );
-    assert.deepEqual(await workspaceHandoffs(coldOwner), {
-      pending: ['cold-owner'],
-      suggestions: [],
-    });
+    assert.deepEqual(openFiles, [{ key: 'liveOpen', file: '/Users/test/repo/.lavish/plan.html' }]);
+    assert.equal(JSON.stringify(openFiles).includes('SENTINEL_PRIVATE_CHAT'), false);
 
-    const fixed = join(directory, 'unsafe');
-    symlinkSync(directory, fixed);
-    for (const item of agents) item.cwd = fixed;
-    assert.deepEqual(await workspaceHandoffs(fakePaseo(agents, fixed)), {
-      pending: [],
-      suggestions: [],
-    });
+    // Wrong UID fails closed.
+    assert.deepEqual(await readLavishOpenFiles(['liveOpen'], stateDir, uid + 1), []);
+
+    // Symlinked state directory fails closed.
+    const symlinkDir = join(root, 'state-link');
+    symlinkSync(stateDir, symlinkDir);
+    assert.deepEqual(await readLavishOpenFiles(['liveOpen'], symlinkDir, uid), []);
+    assert.deepEqual(await readLavishOpenFiles(['liveOpen'], symlinkDir + '/', uid), []);
+
+    // Group-writable state file fails closed.
+    chmodSync(stateFile, 0o660);
+    assert.deepEqual(await readLavishOpenFiles(['liveOpen'], stateDir, uid), []);
+    chmodSync(stateFile, 0o600);
+
+    // Symlinked state.json fails closed.
+    const linkDir = join(root, 'link-file-dir');
+    mkdirSync(linkDir, { mode: 0o700 });
+    symlinkSync(stateFile, join(linkDir, 'state.json'));
+    assert.deepEqual(await readLavishOpenFiles(['liveOpen'], linkDir, uid), []);
   } finally {
-    db.close();
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('matches Antigravity PDLC sessions on schema 18 through 22 and rejects invalid handles', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-hq-handoffs-agy-'));
-  const conversationId = '59b38758-b44b-4643-978a-469d10d000c9';
-  const wrapped = antigravityHandle(conversationId);
-  const db = createPdlcDatabase(directory, {
-    schemaVersion: '18',
-    harness: 'agy',
-    sessionId: conversationId,
-  });
+test('matches Antigravity brain UUIDs and workspace directory prefixes fail-closed', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-hq-lavish-match-'));
   try {
-    const agents = [
+    const homeDir = join(root, 'home');
+    const agyUuid = '4a08f837-7dbb-41b6-9dd1-3b1ca33ff8e9';
+    const agyFile = join(
+      homeDir,
+      '.gemini',
+      'antigravity-cli',
+      'brain',
+      agyUuid,
+      'scratch',
+      'plan.html',
+    );
+    const unknownAgyFile = join(
+      homeDir,
+      '.gemini',
+      'antigravity-cli',
+      'brain',
+      '11111111-1111-4111-8111-111111111111',
+      'scratch',
+      'other.html',
+    );
+    const parentRepo = join(root, 'work', 'app');
+    const nestedRepo = join(root, 'work', 'app', 'packages', 'sub');
+    const siblingRepo = join(root, 'work', 'app-two');
+    const dupRepo = join(root, 'work', 'shared');
+    const tmpFile = join(root, 'tmp-outside', 'review.html');
+
+    for (const dir of [
+      join(homeDir, '.gemini', 'antigravity-cli', 'brain', agyUuid, 'scratch'),
+      join(parentRepo, '.lavish'),
+      join(nestedRepo, '.lavish'),
+      join(siblingRepo, '.lavish'),
+      join(dupRepo, '.lavish'),
+      join(root, 'tmp-outside'),
+    ]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    const nestedFile = join(nestedRepo, '.lavish', 'sub.html');
+    const siblingFile = join(siblingRepo, '.lavish', 'two.html');
+    const dupFile = join(dupRepo, '.lavish', 'ambiguous.html');
+    for (const file of [agyFile, nestedFile, siblingFile, dupFile, tmpFile]) {
+      writeFileSync(file, '<html/>');
+    }
+
+    const workspaces = [
       {
-        id: 'agy-owner',
-        workspaceId: 'agy-owner',
-        provider: 'antigravity',
-        cwd: directory,
+        id: 'ws-agy',
+        name: 'Neon Fix',
+        workspaceDirectory: join(root, 'work', 'toolkit'),
         status: 'running',
-        updatedAt: 's1',
-        runtimeInfo: { provider: 'antigravity', sessionId: wrapped },
-        persistence: { provider: 'antigravity', sessionId: wrapped },
       },
+      { id: 'ws-parent', name: 'App', workspaceDirectory: parentRepo, status: 'running' },
+      { id: 'ws-nested', name: 'Sub', workspaceDirectory: nestedRepo, status: 'running' },
+      { id: 'ws-sibling', name: 'App Two', workspaceDirectory: siblingRepo, status: 'running' },
+      { id: 'ws-dup-a', name: 'Dup A', workspaceDirectory: dupRepo, status: 'running' },
+      { id: 'ws-dup-b', name: 'Dup B', workspaceDirectory: dupRepo, status: 'running' },
       {
-        id: 'agy-raw',
-        workspaceId: 'agy-raw',
-        provider: 'antigravity',
-        cwd: directory,
-        status: 'running',
-        updatedAt: 's1',
-        runtimeInfo: { provider: 'antigravity', sessionId: conversationId },
-        persistence: { provider: 'antigravity', sessionId: conversationId },
-      },
-      {
-        id: 'agy-bad-runtime',
-        workspaceId: 'agy-bad-runtime',
-        provider: 'antigravity',
-        cwd: directory,
-        status: 'running',
-        updatedAt: 's1',
-        runtimeInfo: {
-          provider: 'antigravity',
-          sessionId: `plugin:${JSON.stringify({ version: 2, data: { sessionId: conversationId } })}`,
-        },
-        persistence: { provider: 'antigravity', sessionId: wrapped },
-      },
-      {
-        id: 'agy-mismatch',
-        workspaceId: 'agy-mismatch',
-        provider: 'antigravity',
-        cwd: directory,
-        status: 'running',
-        updatedAt: 's1',
-        runtimeInfo: { provider: 'claude', sessionId: wrapped },
-        persistence: { provider: 'antigravity', sessionId: wrapped },
-      },
-      {
-        id: 'agy-other',
-        workspaceId: 'agy-other',
-        provider: 'antigravity',
-        cwd: directory,
-        status: 'running',
-        updatedAt: 's1',
-        runtimeInfo: {
-          provider: 'antigravity',
-          sessionId: antigravityHandle('82b4fd3c-8435-444e-a8f5-6bf9e3af4d02'),
-        },
-        persistence: null,
+        id: 'ws-archived',
+        name: 'Archived',
+        workspaceDirectory: join(root, 'tmp-outside'),
+        archivingAt: '2026-12-14T00:00:00Z',
       },
     ];
-    const paseo = fakePaseo(agents, directory);
-
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['agy-owner'], suggestions: [] });
-
-    // Schema 17 predates PDLC Antigravity support and must fail closed for agy.
-    db.exec("UPDATE meta SET value = '17' WHERE key = 'schema_version'");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: [], suggestions: [] });
-
-    // Schema 22 (PDLC 0.13.0) with uppercase UUID stored in PDLC still matches.
-    db.exec("UPDATE meta SET value = '22' WHERE key = 'schema_version'");
-    db.prepare('UPDATE session SET session_id = ? WHERE id = 1').run(conversationId.toUpperCase());
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['agy-owner'], suggestions: [] });
-
-    // Clears once answered, then re-triggers on gating review and needs_owner.
-    db.exec("UPDATE question SET answered_at = 'now'");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: [], suggestions: [] });
-    db.exec("INSERT INTO review VALUES ('spec', 'pending')");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['agy-owner'], suggestions: [] });
-    db.exec("UPDATE review SET state = 'accepted'; INSERT INTO needs_owner VALUES (1)");
-    assert.deepEqual(await workspaceHandoffs(paseo), { pending: ['agy-owner'], suggestions: [] });
-
-    // Cold Antigravity chat (runtimeInfo null, persistence holds wrapped handle) matches.
-    const coldAgy = fakePaseo(
-      [
-        {
-          id: 'agy-cold',
-          workspaceId: 'agy-cold',
+    const agents = [
+      {
+        id: 'agent-agy',
+        workspaceId: 'ws-agy',
+        provider: 'antigravity',
+        status: 'running',
+        updatedAt: '2026-12-14T05:51:29.988Z',
+        runtimeInfo: {
           provider: 'antigravity',
-          cwd: directory,
-          status: 'idle',
-          updatedAt: 's1',
-          runtimeInfo: null,
-          persistence: { provider: 'antigravity', sessionId: wrapped },
+          sessionId: antigravityHandle(agyUuid.toUpperCase()),
         },
-      ],
-      directory,
-    );
-    assert.deepEqual(await workspaceHandoffs(coldAgy), { pending: ['agy-cold'], suggestions: [] });
+        persistence: { provider: 'antigravity', sessionId: antigravityHandle(agyUuid) },
+      },
+      {
+        id: 'agent-agy-mismatch',
+        workspaceId: 'ws-parent',
+        provider: 'antigravity',
+        status: 'running',
+        runtimeInfo: { provider: 'claude', sessionId: antigravityHandle(agyUuid) },
+      },
+      {
+        id: 'agent-nested',
+        workspaceId: 'ws-nested',
+        provider: 'codex',
+        status: 'running',
+      },
+    ];
 
-    // Matches WAL-mode PDLC databases and Codex sessions on schema 22.
-    db.exec('PRAGMA journal_mode = WAL');
-    db.exec("UPDATE session SET harness = 'codex', session_id = 'codex-thread-1' WHERE id = 1");
-    const codexOwner = fakePaseo(
+    const matches = await matchLavishSessionsToWorkspaces(
       [
+        { key: 'key-agy', file: agyFile },
+        { key: 'key-unknown-agy', file: unknownAgyFile },
+        { key: 'key-nested', file: nestedFile },
+        { key: 'key-sibling', file: siblingFile },
+        { key: 'key-dup', file: dupFile },
+        { key: 'key-tmp', file: tmpFile },
+      ],
+      workspaces,
+      agents,
+      { homeDir },
+    );
+
+    assert.deepEqual(matches, [
+      { workspaceId: 'ws-agy', workspaceName: 'Neon Fix', agentId: 'agent-agy', key: 'key-agy' },
+      {
+        workspaceId: 'ws-nested',
+        workspaceName: 'Sub',
+        agentId: 'agent-nested',
+        key: 'key-nested',
+      },
+      { workspaceId: 'ws-sibling', workspaceName: 'App Two', agentId: null, key: 'key-sibling' },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('workspaceHandoffs excludes needs_input and explicit metadata workspaces from pending RPC list', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'agent-hq-ws-rpc-'));
+  try {
+    const fileA = join(directory, 'a', '.lavish', 'plan.html');
+    const fileB = join(directory, 'b', '.lavish', 'plan.html');
+    const fileC = join(directory, 'c', '.lavish', 'plan.html');
+    mkdirSync(join(directory, 'a', '.lavish'), { recursive: true });
+    mkdirSync(join(directory, 'b', '.lavish'), { recursive: true });
+    mkdirSync(join(directory, 'c', '.lavish'), { recursive: true });
+    writeFileSync(fileA, '<html/>');
+    writeFileSync(fileB, '<html/>');
+    writeFileSync(fileC, '<html/>');
+
+    const { paseo } = fakePaseo({
+      workspaces: [
         {
-          id: 'codex-owner',
-          workspaceId: 'codex-owner',
-          provider: 'codex',
-          cwd: directory,
+          id: 'ws-lavish',
+          name: 'Lavish',
+          workspaceDirectory: join(directory, 'a'),
           status: 'running',
-          updatedAt: 's1',
-          runtimeInfo: { provider: 'codex', sessionId: 'codex-thread-1' },
-          persistence: { provider: 'codex', sessionId: 'codex-thread-1' },
+          metadata: {},
+        },
+        {
+          id: 'ws-native',
+          name: 'Native',
+          workspaceDirectory: join(directory, 'b'),
+          status: 'needs_input',
+          metadata: {},
+        },
+        {
+          id: 'ws-explicit',
+          name: 'Explicit',
+          workspaceDirectory: join(directory, 'c'),
+          status: 'running',
+          metadata: { [workflowActionKey]: true },
         },
       ],
-      directory,
-    );
-    assert.deepEqual(await workspaceHandoffs(codexOwner), {
-      pending: ['codex-owner'],
-      suggestions: [],
     });
-    db.exec("UPDATE session SET session_id = 'CODEX-THREAD-1' WHERE id = 1");
-    assert.deepEqual(await workspaceHandoffs(codexOwner), { pending: [], suggestions: [] });
+
+    const result = await workspaceHandoffs(paseo, {
+      port: 4387,
+      probeHealth: async () => [{ key: 'k1' }, { key: 'k2' }, { key: 'k3' }],
+      readOpenFiles: async () => [
+        { key: 'k1', file: fileA },
+        { key: 'k2', file: fileB },
+        { key: 'k3', file: fileC },
+      ],
+    });
+    assert.deepEqual(result, { pending: ['ws-lavish'], suggestions: [] });
+
+    // Empty listeners skips reading state.json entirely.
+    let readCalled = false;
+    const empty = await lavishWorkspaceHandoffs([], [], {
+      port: 4387,
+      probeHealth: async () => [],
+      readOpenFiles: async () => {
+        readCalled = true;
+        return [];
+      },
+    });
+    assert.deepEqual(empty, []);
+    assert.equal(readCalled, false);
   } finally {
-    db.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test('requires canonical PDLC schema versions for every supported harness', async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-hq-handoffs-schema-'));
-  const sessionId = '59b38758-b44b-4643-978a-469d10d000c9';
-  const db = createPdlcDatabase(directory, { schemaVersion: '18', harness: 'agy', sessionId });
+test('registerActionHandoff injects launch-only tool/prompt, authorizes callers, and auto-clears safely', async () => {
+  const sent: PluginNotificationSendInput[] = [];
+  const notifications: PluginNotifications = {
+    async send(input) {
+      sent.push(input);
+      return { status: 'sent', notificationId: `n-${sent.length}` };
+    },
+  };
+  const { server, invokeHook } = createFakeServer(notifications);
+  const { paseo, metadataWrites } = fakePaseo({
+    workspaces: [
+      {
+        id: 'ws-1',
+        name: 'Toolkit',
+        workspaceDirectory: '/tmp/ws-1',
+        status: 'running',
+        metadata: {},
+      },
+    ],
+  });
+  const watcher = createHandoffWatcher({
+    notifications,
+    pollIntervalMs: 60_000,
+    collect: async () => ({
+      pending: [],
+      suggestions: [],
+      lavish: [],
+      explicit: [],
+      nativeNeedsInput: new Set(),
+      workspaceNames: new Map([['ws-1', 'Toolkit']]),
+    }),
+  });
+  const controller = registerActionHandoff(server, watcher);
   try {
-    const attach = db.prepare('UPDATE session SET harness = ? WHERE id = 1');
-    const setVersion = db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'");
-    for (const [provider, harness] of [
-      ['claude', 'claude'],
-      ['codex', 'codex'],
-      ['antigravity', 'agy'],
-    ]) {
-      await t.test(provider, async () => {
-        attach.run(harness);
-        const paseo = fakePaseo(
-          [
-            {
-              id: 'owner',
-              workspaceId: 'owner',
-              provider,
-              cwd: directory,
-              runtimeInfo: {
-                provider,
-                sessionId: harness === 'agy' ? antigravityHandle(sessionId) : sessionId,
-              },
-            },
-          ],
-          directory,
-        );
-        for (const version of ['17', '18', '19', '20', '21', '22']) {
-          setVersion.run(version);
-          const expected = harness === 'agy' && version === '17' ? [] : ['owner'];
-          assert.deepEqual((await workspaceHandoffs(paseo)).pending, expected, version);
-        }
-        // PDLC stores the decimal version text without padding, signs, or exponents.
-        for (const version of ['16', '23', '18.0', '1.8e1', '+18', '22a', '', '018']) {
-          setVersion.run(version);
-          assert.deepEqual((await workspaceHandoffs(paseo)).pending, [], version);
-        }
-      });
-    }
+    // Interactive agent attached to workspace gets tool + launch-only prompt appended cleanly.
+    const existingPrompt = 'Existing plugin prompt';
+    const openReq: PluginSessionOpenRequest = {
+      agentId: 'agent-1',
+      workspaceId: 'ws-1',
+      provider: 'antigravity',
+      cwd: '/tmp/ws-1',
+      reason: 'create',
+      purpose: 'interactive',
+      title: 'Fix',
+      background: false,
+      labels: {},
+      metadata: {},
+      appendSystemPrompt: [existingPrompt],
+      tools: [],
+      env: {},
+      mcpServers: {},
+    };
+    const augmented = (await invokeHook(
+      'agent.open.before',
+      { request: openReq },
+      paseo,
+    )) as PluginSessionOpenRequest;
+    assert.equal(augmented.tools.length, 1);
+    assert.equal(augmented.tools[0]!.name, ACTION_HANDOFF_TOOL_NAME);
+    assert.deepEqual(augmented.appendSystemPrompt, [existingPrompt, ACTION_HANDOFF_PROMPT]);
+
+    // History, background, and workspace-less opens are left untouched.
+    assert.equal(
+      await invokeHook('agent.open.before', { request: { ...openReq, purpose: 'history' } }, paseo),
+      undefined,
+    );
+    assert.equal(
+      await invokeHook('agent.open.before', { request: { ...openReq, background: true } }, paseo),
+      undefined,
+    );
+    assert.equal(
+      await invokeHook('agent.open.before', { request: { ...openReq, workspaceId: null } }, paseo),
+      undefined,
+    );
+
+    // Background or workspace-less caller is denied by the tool itself.
+    const deniedBg = await controller.tool.execute({ state: 'waiting' }, {
+      agent: {
+        id: 'bg-1',
+        workspaceId: 'ws-1',
+        parentAgentId: null,
+        provider: 'codex',
+        cwd: '/tmp',
+        title: null,
+        background: true,
+        metadata: {},
+      },
+      paseo,
+      signal: new AbortController().signal,
+    } as AgentToolContext);
+    assert.equal(deniedBg.isError, true);
+    assert.equal(metadataWrites.length, 0);
+    assert.equal(sent.length, 0);
+
+    // Interactive agent 1 signals waiting -> sets metadata + sends notification immediately.
+    const agent1 = {
+      id: 'agent-1',
+      workspaceId: 'ws-1',
+      parentAgentId: null,
+      provider: 'antigravity',
+      cwd: '/tmp/ws-1',
+      title: 'Fix',
+      background: false,
+      metadata: {},
+    };
+    const agent2 = { ...agent1, id: 'agent-2' };
+    const okWait = await controller.tool.execute(
+      { state: 'waiting', summary: 'Review\n\tpre-code check\u0007' },
+      { agent: agent1, paseo, signal: new AbortController().signal } as AgentToolContext,
+    );
+    assert.equal(okWait.isError, undefined);
+    assert.deepEqual(metadataWrites.at(-1), {
+      workspaceId: 'ws-1',
+      patch: { [workflowActionKey]: true },
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.title, 'Action needed — Toolkit');
+    assert.equal(sent[0]!.body, 'Review pre-code check');
+    assert.deepEqual(sent[0]!.open, { type: 'agent', agentId: 'agent-1' });
+
+    // agent.turn.after deliberately does NOT clear (keeps background poll flagged).
+    await invokeHook(
+      'agent.turn.after',
+      { agent: agent1, turnId: 't1', outcome: { kind: 'completed' } },
+      paseo,
+    );
+    assert.equal(metadataWrites.length, 1);
+
+    // Sibling agent 2 also signals waiting -> agent 1 starting a new turn must NOT clear agent 2's flag.
+    await controller.tool.execute({ state: 'waiting', summary: 'Second review' }, {
+      agent: agent2,
+      paseo,
+      signal: new AbortController().signal,
+    } as AgentToolContext);
+    const writesBeforeTurn = metadataWrites.length;
+    await invokeHook('agent.turn.before', { agent: agent1, turnId: 't2' }, paseo);
+    assert.equal(metadataWrites.length, writesBeforeTurn);
+
+    // When agent 2 closes, last owner is gone -> auto-clears metadata.
+    await invokeHook('agent.close.after', { agent: agent2 }, paseo);
+    assert.deepEqual(metadataWrites.at(-1), {
+      workspaceId: 'ws-1',
+      patch: { [workflowActionKey]: null },
+    });
+
+    // Unowned manual flag is NOT cleared by an unrelated agent's turn.
+    const writesAfterClear = metadataWrites.length;
+    await invokeHook('agent.turn.before', { agent: agent1, turnId: 't3' }, paseo);
+    assert.equal(metadataWrites.length, writesAfterClear);
+
+    // A wait joining an existing manual workflow must not acquire ownership of its flag.
+    const manual = fakePaseo({
+      workspaces: [{ id: 'ws-1', status: 'running', metadata: { [workflowActionKey]: true } }],
+    });
+    await controller.tool.execute({ state: 'waiting' }, {
+      agent: agent1,
+      paseo: manual.paseo,
+      signal: new AbortController().signal,
+    } as AgentToolContext);
+    await invokeHook('agent.turn.before', { agent: agent1, turnId: 't4' }, manual.paseo);
+    assert.ok(!manual.metadataWrites.some(({ patch }) => patch[workflowActionKey] === null));
+
+    // Workspace archive drops tracking without writing metadata to archived workspace.
+    await controller.tool.execute({ state: 'waiting' }, {
+      agent: agent1,
+      paseo,
+      signal: new AbortController().signal,
+    } as AgentToolContext);
+    const writesBeforeArchive = metadataWrites.length;
+    await invokeHook('workspace.archive.after', { workspace: { id: 'ws-1' } }, paseo);
+    await invokeHook('agent.archive.after', { agent: agent1, archivedAt: 'now' }, paseo);
+    assert.equal(metadataWrites.length, writesBeforeArchive);
+
+    assert.equal(sanitizeActionSummary('   \n\t  '), undefined);
+    assert.equal(sanitizeActionSummary('a'.repeat(110))?.length, 100);
   } finally {
-    db.close();
-    rmSync(directory, { recursive: true, force: true });
+    controller.dispose();
+    watcher.stop();
+  }
+});
+
+test('handoff watcher suppresses startup baseline, deduplicates Option 1 + Option 2, and re-notifies on next round', async () => {
+  const sent: PluginNotificationSendInput[] = [];
+  let failNotifications = false;
+  const notifications: PluginNotifications = {
+    async send(input) {
+      if (failNotifications) throw new Error('rate limited');
+      sent.push(input);
+      return { status: 'sent', notificationId: `n-${sent.length}` };
+    },
+  };
+
+  let currentSnapshot: Awaited<ReturnType<typeof collectWorkspaceHandoffs>> = {
+    pending: ['ws-boot'],
+    suggestions: [],
+    lavish: [
+      {
+        workspaceId: 'ws-boot',
+        workspaceName: 'Already Waiting',
+        agentId: 'a-boot',
+        key: 'boot-key',
+      },
+    ],
+    explicit: [],
+    nativeNeedsInput: new Set(),
+    workspaceNames: new Map([
+      ['ws-boot', 'Already Waiting'],
+      ['ws-live', 'Neon Fix'],
+    ]),
+  };
+
+  let clock = 10_000;
+  const watcher = createHandoffWatcher({
+    notifications,
+    pollIntervalMs: 60_000,
+    cacheTtlMs: 2_000,
+    now: () => clock,
+    collect: async () => currentSnapshot,
+  });
+  const { paseo } = fakePaseo({});
+
+  try {
+    // First poll establishes startup baseline: badge returned, ZERO notifications sent.
+    const first = await watcher.readHandoffs(paseo);
+    assert.deepEqual(first, { pending: ['ws-boot'], suggestions: [] });
+    assert.equal(sent.length, 0);
+
+    // Within cache TTL, RPC returns cached result without re-polling.
+    clock += 500;
+    const cached = await watcher.readHandoffs(paseo);
+    assert.deepEqual(cached, { pending: ['ws-boot'], suggestions: [] });
+
+    // Transition: new Lavish review on ws-live -> sends exactly 1 notification.
+    clock += 3_000;
+    currentSnapshot = {
+      pending: ['ws-live'],
+      suggestions: [],
+      lavish: [
+        { workspaceId: 'ws-live', workspaceName: 'Neon Fix', agentId: 'a-live', key: 'k-round-1' },
+      ],
+      explicit: [],
+      nativeNeedsInput: new Set(),
+      workspaceNames: new Map([['ws-live', 'Neon Fix']]),
+    };
+    await watcher.readHandoffs(paseo);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.title, 'Action needed — Neon Fix');
+    assert.equal(sent[0]!.body, 'A Lavish review is waiting for your feedback.');
+    assert.deepEqual(sent[0]!.open, { type: 'agent', agentId: 'a-live' });
+
+    // Steady-state next poll -> 0 duplicate notifications.
+    clock += 3_000;
+    await watcher.readHandoffs(paseo);
+    assert.equal(sent.length, 1);
+
+    // Option 1 explicit call while Lavish is ALREADY active on same workspace -> 0 duplicate notification.
+    await watcher.notifyExplicitWaiting({
+      workspaceId: 'ws-live',
+      agentId: 'a-live',
+      summary: 'Check review',
+    });
+    assert.equal(sent.length, 1);
+
+    // Clear both -> next round notifies again!
+    clock += 3_000;
+    currentSnapshot = {
+      pending: [],
+      suggestions: [],
+      lavish: [],
+      explicit: [],
+      nativeNeedsInput: new Set(),
+      workspaceNames: new Map([['ws-live', 'Neon Fix']]),
+    };
+    await watcher.readHandoffs(paseo);
+
+    // Option 1 fires FIRST, then Option 2 Lavish detects 1 tick later -> only 1 notification total!
+    await watcher.notifyExplicitWaiting({
+      workspaceId: 'ws-live',
+      agentId: 'a-live',
+      summary: 'Round 2 ready',
+    });
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1]!.body, 'Round 2 ready');
+
+    clock += 3_000;
+    currentSnapshot = {
+      pending: [],
+      suggestions: [],
+      lavish: [
+        { workspaceId: 'ws-live', workspaceName: 'Neon Fix', agentId: 'a-live', key: 'k-round-2' },
+      ],
+      explicit: [{ workspaceId: 'ws-live', workspaceName: 'Neon Fix' }],
+      nativeNeedsInput: new Set(),
+      workspaceNames: new Map([['ws-live', 'Neon Fix']]),
+    };
+    await watcher.readHandoffs(paseo);
+    assert.equal(sent.length, 2);
+
+    // Notification errors never crash the watcher.
+    failNotifications = true;
+    clock += 3_000;
+    currentSnapshot = {
+      pending: ['ws-err'],
+      suggestions: [],
+      lavish: [{ workspaceId: 'ws-err', workspaceName: 'Err', agentId: null, key: 'k-err' }],
+      explicit: [],
+      nativeNeedsInput: new Set(),
+      workspaceNames: new Map([['ws-err', 'Err']]),
+    };
+    const res = await watcher.readHandoffs(paseo);
+    assert.deepEqual(res, { pending: ['ws-err'], suggestions: [] });
+  } finally {
+    watcher.stop();
+  }
+});
+
+test('clearExplicit during an in-flight poll prevents stale explicit metadata from re-notifying', async () => {
+  const sent: PluginNotificationSendInput[] = [];
+  const notifications: PluginNotifications = {
+    async send(input) {
+      sent.push(input);
+      return { status: 'sent', notificationId: `n-${sent.length}` };
+    },
+  };
+
+  let pollCount = 0;
+  let releaseSecondPoll: (() => void) | null = null;
+  let clock = 1_000;
+  const watcher = createHandoffWatcher({
+    notifications,
+    pollIntervalMs: 60_000,
+    cacheTtlMs: 2_000,
+    now: () => clock,
+    collect: async () => {
+      pollCount++;
+      if (pollCount === 1) {
+        return {
+          pending: [],
+          suggestions: [],
+          lavish: [],
+          explicit: [],
+          nativeNeedsInput: new Set(),
+          workspaceNames: new Map([['ws-race', 'Race WS']]),
+        };
+      }
+      await new Promise<void>((resolve) => {
+        releaseSecondPoll = resolve;
+      });
+      return {
+        pending: [],
+        suggestions: [],
+        lavish: [],
+        explicit: [{ workspaceId: 'ws-race', workspaceName: 'Race WS' }],
+        nativeNeedsInput: new Set(),
+        workspaceNames: new Map([['ws-race', 'Race WS']]),
+      };
+    },
+  });
+  const { paseo } = fakePaseo({});
+
+  try {
+    // Baseline poll completes.
+    await watcher.readHandoffs(paseo);
+    assert.equal(sent.length, 0);
+
+    // Agent signals waiting -> 1 notification.
+    await watcher.notifyExplicitWaiting({
+      workspaceId: 'ws-race',
+      agentId: 'a1',
+      summary: 'Check',
+    });
+    assert.equal(sent.length, 1);
+
+    // Poll 2 starts while metadata is still true, then clearExplicit runs before Poll 2 resolves.
+    clock += 3_000;
+    const inflight = watcher.readHandoffs(paseo);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    watcher.clearExplicit('ws-race');
+    releaseSecondPoll!();
+    await inflight;
+
+    // Stale poll result must NOT re-notify after clearExplicit.
+    assert.equal(sent.length, 1);
+  } finally {
+    watcher.stop();
+  }
+});
+
+test('unresolved review paths cannot establish workspace containment', async () => {
+  const matches = await matchLavishSessionsToWorkspaces(
+    [{ key: 'missing', file: '/repo/link/missing.html' }],
+    [{ id: 'ws', workspaceDirectory: '/repo' }],
+    [],
+    {
+      realpathFn: async (path) => {
+        if (path.endsWith('missing.html')) throw new Error('missing target');
+        return path;
+      },
+    },
+  );
+  assert.deepEqual(matches, []);
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function recordingNotifications() {
+  const sent: PluginNotificationSendInput[] = [];
+  const notifications: PluginNotifications = {
+    async send(input) {
+      sent.push(input);
+      return { status: 'sent', notificationId: String(sent.length) };
+    },
+  };
+  return { sent, notifications };
+}
+
+const emptySnapshot = () => ({
+  pending: [],
+  suggestions: [],
+  lavish: [],
+  explicit: [],
+  nativeNeedsInput: new Set<string>(),
+  workspaceNames: new Map<string, string>(),
+});
+
+for (const native of [true, false]) {
+  test(
+    native
+      ? 'native input during a tool wait suppresses immediate notification'
+      : 'closing an agent during an in-flight wait removes its flag',
+    async () => {
+      const { sent, notifications } = recordingNotifications();
+      const { server, invokeHook } = createFakeServer(notifications);
+      const started = deferred<void>();
+      const write = deferred<void>();
+      const workspace = { id: 'ws', status: 'running', metadata: {} };
+      const { paseo, metadataWrites } = fakePaseo({
+        workspaces: [workspace],
+        setMetadata: async () => {
+          started.resolve();
+          await write.promise;
+        },
+      });
+      const watcher = createHandoffWatcher({ notifications, collect: async () => emptySnapshot() });
+      const controller = registerActionHandoff(server, watcher);
+      try {
+        await watcher.readHandoffs(paseo);
+        if (native) workspace.status = 'needs_input';
+        const agent = { id: 'a', workspaceId: 'ws', background: false };
+        const waiting = controller.tool.execute({ state: 'waiting' }, {
+          agent,
+          paseo,
+          signal: new AbortController().signal,
+        } as AgentToolContext);
+        await started.promise;
+        const closing = invokeHook('agent.close.after', { agent }, paseo);
+        write.resolve();
+        await Promise.all([waiting, closing]);
+        if (native) assert.equal(sent.length, 0);
+        else assert.deepEqual(metadataWrites.at(-1)?.patch, { [workflowActionKey]: null });
+      } finally {
+        controller.dispose();
+        watcher.stop();
+      }
+    },
+  );
+}
+
+test('same page can notify on a second round inside Paseo’s 60 second dedup window', async () => {
+  const { sent, notifications } = recordingNotifications();
+  const { paseo } = fakePaseo({});
+  let active = false;
+  const watcher = createHandoffWatcher({
+    notifications,
+    cacheTtlMs: 0,
+    collect: async () => ({
+      ...emptySnapshot(),
+      lavish: active
+        ? [{ workspaceId: 'ws', agentId: null, workspaceName: null, key: 'same' }]
+        : [],
+    }),
+  });
+  try {
+    for (const value of [false, true, false, true]) {
+      active = value;
+      await watcher.readHandoffs(paseo);
+    }
+    assert.equal(sent.length, 2);
+    assert.notEqual(sent[0]?.key, sent[1]?.key);
+  } finally {
+    watcher.stop();
+  }
+});
+
+test('an older poll cannot erase a newer tool wait and replay it next tick', async () => {
+  const { sent, notifications } = recordingNotifications();
+  const { paseo } = fakePaseo({});
+  const delayed = deferred<ReturnType<typeof emptySnapshot>>();
+  let count = 0;
+  const watcher = createHandoffWatcher({
+    notifications,
+    cacheTtlMs: 0,
+    collect: async () => {
+      count++;
+      if (count === 1) return emptySnapshot();
+      if (count === 2) return delayed.promise;
+      return { ...emptySnapshot(), explicit: [{ workspaceId: 'ws', workspaceName: null }] };
+    },
+  });
+  try {
+    await watcher.readHandoffs(paseo);
+    const poll = watcher.readHandoffs(paseo);
+    await watcher.notifyExplicitWaiting({ workspaceId: 'ws', agentId: 'a' });
+    delayed.resolve(emptySnapshot());
+    await poll;
+    await watcher.readHandoffs(paseo);
+    assert.equal(sent.length, 1);
+  } finally {
+    watcher.stop();
   }
 });

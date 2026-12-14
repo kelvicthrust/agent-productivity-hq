@@ -233,22 +233,35 @@ If the parent agent is unmapped, the relationship is `unknown` (P-23: no fabrica
 
 **History limits.** The daemon is a live directory, not a ledger (R9; product evidence). The dashboard accumulates snapshots from first install onward. Agents archived before install are covered only if E3 shows they can be listed. Paseo coverage starts at the first successful snapshot ("Paseo agent metadata from <date>").
 
-### Workspace handoff badges
+### Workspace handoff badges and notifications
 
-The Paseo plugin shares a host-level badge request across the visible workspace rows.
-It uses the host's native status and explicit workspace flag first. For PDLC schemas
-17–22 (canonical decimal version text, with Antigravity supported from schema 18), it
-queries the checkout-local project database in read-only mode. The agent's provider,
-`runtimeInfo.provider`, and `persistence.provider` (when present) must agree: Claude
-and Codex require an exact attached harness and session ID match, while Antigravity
-maps to PDLC harness `agy`, decodes a v1 `plugin:` handle via
-`antigravityConversationId`, and matches the normalized lowercase conversation UUID
-case-insensitively. The query returns only whether a question, gating review, or owner
-action is open. Provider mismatches, malformed handles, non-canonical or unsupported
-schema versions, and inaccessible databases supply no confirmed badge.
+The Paseo plugin runs a serialized 5-second background watcher on the daemon host and shares its
+snapshot with the sidebar's `handoffs.read` RPC. It uses Paseo's native `needs_input` status and
+explicit `agent-productivity.action-needed` workspace metadata first.
 
-Handoff badges use the stored and live workspace and agent listings. Timeline
-reads are unavailable for badge inference because a cold read can resume a
+For automatic Lavish review detection (`server/lavish-handoff.ts`), the plugin probes
+`GET http://127.0.0.1:<port>/health` (default port `4387`, overridable via `LAVISH_AXI_PORT`;
+loopback-only, 1 s timeout, 64 KiB cap) and inspects only `listeners[]` from a verified
+`lavish-axi` server. When live pollers exist, it reads only `sessions[key].file` and
+`status === 'open'` from a validated, owner-owned, non-symlink `state.json` under
+`LAVISH_AXI_STATE_DIR` or `~/.lavish-axi` (never reading chat, prompts, or HTML text). Active
+review paths match fail-closed either by Antigravity conversation UUID inside
+`~/.gemini/antigravity-cli/brain/<uuid>/…` (decoded from a v1 `plugin:` handle where provider
+fields agree) or by unique longest-prefix containment inside an active `workspaceDirectory`.
+
+For Paseo-hosted interactive agents attached to a workspace, `agent.open.before`
+(`server/action-handoff.ts`) injects a launch-only `signal_owner_action` tool and one-sentence
+`appendSystemPrompt` hint without modifying external skills or global instructions. Calling
+`signal_owner_action({ state: 'waiting' })` sets `agent-productivity.action-needed: true` on the
+caller's own workspace and dispatches an immediate Paseo notification via
+`server.notifications.send()`. Per-agent ownership tracks explicit waits so `agent.turn.before`,
+`agent.close.after`, and `agent.archive.after` auto-clear only flags owned by that agent (while
+`agent.turn.after` deliberately leaves background waits marked).
+
+The watcher seeds a silent startup baseline on its first poll and fires edge-triggered Paseo
+notifications on transitions into a Lavish or explicit wait, deduplicated across both sources per
+workspace and suppressed when Paseo already reports `needs_input`. Handoff detection uses passive
+workspace and agent listings and never calls cold timeline reads, because a cold read can resume a
 provider session with its own launch context and environment. [Paseo timeline loading](https://github.com/getpaseo/paseo/blob/v0.18.2/packages/server/src/server/agent/agent-loading.ts#L93-L124), [Paseo launch context](https://github.com/getpaseo/paseo/blob/v0.18.2/packages/server/src/server/agent/agent-manager.ts#L1815-L1855).
 
 ## Live roster (HQ)

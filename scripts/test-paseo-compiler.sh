@@ -10,8 +10,8 @@ if [[ $(uname -sm) != 'Darwin arm64' ]]; then
   exit 1
 fi
 
-paseo_version=0.17.4
-paseo_sha256=402399a873ad71725a4ba3a79c012daf5bba2a18d7a87ee6a120139e591ca2fb
+paseo_version=0.20.2
+paseo_sha256=126ab1f1613766ad217f3aef2b0fdb87acf060e76f2d7664d0ef1b8ec2d4f772
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/agent-hq-paseo-compiler.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 

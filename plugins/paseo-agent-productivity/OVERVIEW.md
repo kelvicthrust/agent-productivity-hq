@@ -2,9 +2,9 @@
 
 Open Agent HQ in Paseo to see the illustrated building fill with live coding agents. An owl represents Codex, a fox represents Claude Code, and a rabbit represents Antigravity. The scene includes supported sessions started outside Paseo. The live roster below the drawing shows the same activity in text.
 
-Click **Agent HQ** in Paseo 0.16.1 or later. A fresh installation opens Setup. Use **Overview**, **Trends**, **Delivery**, and **Usage** to explore reports, merged pull requests, and token history. Use **Sources & repos** to manage accounts and choose repositories. HQ runs on the Paseo daemon's Apple Silicon Mac, and clients with daemon management permission can read and manage its HQ data.
+Click **Agent HQ** in Paseo 0.20.0 or later. A fresh installation opens Setup. Use **Overview**, **Trends**, **Delivery**, and **Usage** to explore reports, merged pull requests, and token history. Use **Sources & repos** to manage accounts and choose repositories. HQ runs on the Paseo daemon's Apple Silicon Mac, and clients with daemon management permission can read and manage its HQ data.
 
-In the Paseo sidebar, **Needs your answer** marks native pending input. **Action needed** marks a recorded PDLC owner request or an explicit workflow handoff, even while background work continues. Workflows can set the `agent-productivity.action-needed` workspace metadata key to `true` and remove it when the action is resolved. You can clear that flag in the workspace's Command Center.
+In the Paseo sidebar, **Needs your answer** marks native pending input. **Action needed** marks an active Lavish review waiting for feedback or an explicit workflow handoff, even while Paseo's spinner stays active, and sends a Paseo desktop/mobile notification that opens the waiting agent or workspace. For Paseo-hosted interactive agents, Agent HQ also provides a launch-only `signal_owner_action` tool that sets and auto-clears the `agent-productivity.action-needed` workspace metadata key. You can also clear that flag in the workspace's Command Center.
 
 Read and copy saved Work Reviews from **HQ** or **Overview**. In **Delivery → Work Review**, generate an update with the ChatGPT connection from **Sources & repos**, turn on automatic weekly refresh, or browse saved versions and inspect the linked evidence.
 

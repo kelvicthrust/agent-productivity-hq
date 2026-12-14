@@ -4,7 +4,7 @@
   "description": "Open Agent Productivity HQ from Paseo to review live agents, local usage, and merged pull requests.",
   "icon": "assets/logbook.png",
   "requirements": {
-    "paseo": ">=0.16.1"
+    "paseo": ">=0.20.0"
   },
   "media": ["assets/hq.png", "assets/hq-mobile.png"]
 }
