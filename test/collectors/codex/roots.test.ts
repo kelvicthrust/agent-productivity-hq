@@ -1,5 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Transform } from 'node:stream';
+import { constants, createZstdDecompress } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   ARCHIVED_ID,
@@ -153,27 +155,58 @@ describe('a .zst the adapter cannot decode', () => {
     expect(again.report).toMatchObject({ result: 'partial', unreadable: 1 });
   });
 
-  it('imports what decodes of a cut-off archive and reads it again when it changes (Node’s decoder does not report a truncated stream)', async () => {
-    const t = (s: number): string => `2026-10-20T10:00:${String(s).padStart(2, '0')}.000Z`;
-    const id = '99999999-cccc-4ccc-8ccc-000000000009';
-    const rows = [metaLine(id, t(0))];
-    // every snapshot has its own time: two events with the same time and figures are one event (the oracle's copy rule)
-    for (let i = 1; i <= 3000; i += 1) rows.push(snapshotLine(at(i), [i * 100, 0, i * 10, 0]));
-    const home = tempDir();
-    const path = put(home, `archived_sessions/rollout-x-${id}.jsonl.zst`, lines(...rows));
-    const whole = readFileSync(path);
-    writeFileSync(path, whole.subarray(0, Math.floor(whole.length / 2)));
-    const db = memoryDb();
-    const cut = await refresh(db, [home]);
-    const prefix = totalsOf(db, id)?.events ?? 0;
-    expect(cut.report.result).not.toBe('failed');
-    expect(prefix).toBeGreaterThan(0);
-    expect(prefix).toBeLessThan(3000);
+  it.each(['returns a prefix', 'reports truncation'])(
+    'recovers a cut-off archive when the decoder %s',
+    async (outcome) => {
+      const id = '99999999-cccc-4ccc-8ccc-000000000009';
+      const rows = [metaLine(id, at(0))];
+      // Distinct timestamps keep the snapshots from being treated as copies.
+      for (let i = 1; i <= 3000; i += 1) rows.push(snapshotLine(at(i), [i * 100, 0, i * 10, 0]));
+      const home = tempDir();
+      const path = put(home, `archived_sessions/rollout-x-${id}.jsonl.zst`, lines(...rows));
+      const whole = readFileSync(path);
+      writeFileSync(path, whole.subarray(0, Math.floor(whole.length / 2)));
+      const db = memoryDb();
 
-    writeFileSync(path, whole); // the archive is finished: a new size, so it is read again from the start
-    await refresh(db, [home], {}, NOW + 900_000);
-    expect(totalsOf(db, id)).toMatchObject({ events: 3000, total: 330_000 });
-  });
+      // Node versions differ on whether a truncated stream fails after emitting complete lines.
+      const truncated = outcome === 'reports truncation';
+      const zstd = () =>
+        truncated
+          ? new Transform({
+              transform(_chunk, _encoding, done) {
+                done(null, lines(...rows.slice(0, 2)));
+              },
+              flush(done) {
+                done(new Error('unexpected end of file'));
+              },
+            })
+          : createZstdDecompress({ finishFlush: constants.ZSTD_e_flush });
+      const cut = await refresh(db, [home], { zstd });
+      const prefix = totalsOf(db, id)?.events ?? 0;
+      if (truncated) {
+        expect(cut.report).toMatchObject({ result: 'partial', unreadable: 1, imported: 0 });
+        expect(fileRow(db, path)?.state).toBe('unreadable');
+        expect(totalsOf(db, id)).toBeNull();
+      } else {
+        expect(cut.report).toMatchObject({ result: 'succeeded', unreadable: 0, imported: 1 });
+        expect(fileRow(db, path)?.state).toBe('ok');
+        expect(prefix).toBeGreaterThan(0);
+        expect(prefix).toBeLessThan(3000);
+        expect(totalsOf(db, id)?.total).toBe(prefix * 110);
+      }
+
+      writeFileSync(path, whole);
+      const fixed = await refresh(db, [home], {}, NOW + 900_000);
+      expect(fixed.report).toMatchObject({
+        result: 'succeeded',
+        unreadable: 0,
+        imported: truncated ? 1 : 0,
+        duplicatesSkipped: prefix,
+      });
+      expect(fileRow(db, path)?.state).toBe('ok');
+      expect(totalsOf(db, id)).toMatchObject({ events: 3000, total: 330_000 });
+    },
+  );
 });
 
 describe('when Codex is not there, or cannot be read', () => {
