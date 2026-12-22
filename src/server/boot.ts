@@ -85,6 +85,12 @@ import {
 import { createResetService } from './services/reset.ts';
 import { runRetention } from './services/retention.ts';
 import { delayUntilLocalTime, startScheduler, type Scheduler } from './services/scheduler.ts';
+import {
+  connectionApp,
+  sharedPaseoSource,
+  sharedRoster,
+  type SharedClaims,
+} from './shared-paseo.ts';
 
 // Process lifecycle. Boot order is fixed (TECH › Process lifecycle):
 //   migrate -> mark interrupted runs -> retention -> scheduler -> listen
@@ -207,6 +213,8 @@ export interface BootDeps {
   managed?: boolean;
   /** The packaged Terminal service has a private control channel even before it reports ready. */
   cli?: boolean;
+  /** Dynamic access for the shared service. The socket owner authenticates and updates claims. */
+  shared?: SharedClaims;
   /** Also bind an ephemeral loopback backend for Tailscale Serve, with its own request guards. */
   remote?: TailscaleAccess;
   /** The built SPA; `null` serves the API only. Default: config.staticDir. */
@@ -278,6 +286,11 @@ export interface RunningServer {
   url: string;
   recovery: RecoveryInfo | null;
   app: Hono<HttpEnv>;
+  paseoApp?: Hono<HttpEnv>;
+  /** Call synchronously whenever a shared service claim changes. */
+  claimsChanged?(): void;
+  /** Drain accepted requests, refreshes and reviews before idle shutdown. */
+  idle?(): Promise<void>;
   db: Db | null;
   remotePort?: number;
   attachRemote?(access: TailscaleAccess): Promise<{
@@ -312,6 +325,14 @@ export const packageVersion = (): string | null => {
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms).unref());
 
 export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<RunningServer> {
+  const shared = deps.shared;
+  let sourceGeneration = 0;
+  if (shared) {
+    if (!deps.cli || deps.managed || deps.remote)
+      throw new Error('A shared dashboard requires the packaged service.');
+    deps = { ...deps, ...sharedPaseoSource(shared, deps, () => sourceGeneration) };
+  }
+  const active = () => !shared || shared.active();
   const now = deps.now ?? Date.now;
   const timezone = deps.timezone ?? machineTimeZone();
   const version = deps.version ?? packageVersion() ?? '0.0.0';
@@ -335,6 +356,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
     // and this process says so and exits (TECH › Failure modes). Only when this process's own port is a different one and is free
     // does it serve the already-running page, and it still never opens the database.
     const holder = lock.holder;
+    // A private service lease alone no longer implies browser access, even on another port.
+    if (holder?.cli) throw new AlreadyRunningError(null, config.lockPath);
     if (holder?.managed) throw new AlreadyRunningError(null, config.lockPath, true);
     if (deps.cli || managed || holder === null || holder.port === config.port)
       throw new AlreadyRunningError(holder?.port ?? null, config.lockPath);
@@ -463,7 +486,14 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       }
     }
 
+    const requests = new Set<Promise<unknown>>();
+    function track<T>(request: Promise<T>): Promise<T> {
+      requests.add(request);
+      return request.finally(() => requests.delete(request));
+    }
     let app: Hono<HttpEnv>;
+    let paseoApp: Hono<HttpEnv> | undefined;
+    let onClaimsChanged: (() => void) | undefined;
     let appDeps: AppDeps | undefined;
     const remote = deps.remote;
     if (db && !recovery) {
@@ -669,6 +699,20 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
               ...(deps.hq?.coldWaitMs === undefined ? {} : { coldWaitMs: deps.hq.coldWaitMs }),
             })
           : null;
+      const roster = shared && hq ? sharedRoster(hq, shared, now) : undefined;
+      if (shared) {
+        let connection = shared.paseoRead();
+        onClaimsChanged = () => {
+          const next = shared.paseoRead();
+          if (connection !== next) {
+            sourceGeneration++;
+            connection = next;
+            paseoQuota?.clear();
+            revokeBrowserAccess?.();
+            roster?.stop();
+          } else if (!active()) roster?.stop();
+        };
+      }
       const adapters: readonly SourceAdapter[] = [
         ...(deps.adapters ??
           (deps.local
@@ -817,9 +861,12 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         },
       });
       const runAutomaticReview = async () => {
-        if (closing || reset.running() || !review.getAutomation().enabled) return;
+        if (closing || !active() || reset.running() || !review.getAutomation().enabled) return;
         await activeRunner.idle();
-        if (!closing && !reset.running()) await review.tick();
+        if (!closing && active() && !reset.running()) {
+          const tick = review.tick();
+          await (shared ? track(tick) : tick);
+        }
       };
       const requestAutomaticReview = () => {
         void runAutomaticReview().catch(() => {
@@ -859,7 +906,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
                   name: 'retention',
                   nextDelay: (nowMs) => delayUntilLocalTime(nowMs, timezone, 3, 0),
                   run: () => {
-                    if (reset.running()) return;
+                    if (!active() || reset.running()) return;
                     const r = runRetention(dbForTasks, { nowMs: now(), timezone });
                     logger.info('retention ran', {
                       source: 'retention',
@@ -877,7 +924,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
                         nextDelay: () => REFRESH_INTERVAL_MS,
                         run: () => {
                           // Setup's Finish starts the first run on a machine: until it is pressed the timer reads nothing.
-                          if (reset.running() || waitsForSetup()) return;
+                          if (!active() || reset.running() || waitsForSetup()) return;
                           // A manual run still going is fine: the timer leaves it be and tries again at the next tick.
                           activeRunner.start({ trigger: 'scheduler' });
                         },
@@ -924,7 +971,7 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         chatgpt: chatgpt ?? undefined,
         claude: claude ?? undefined,
         paseoQuota,
-        hq: hq ?? undefined,
+        hq: roster?.managed ?? hq ?? undefined,
         claudeHooks: claudeHooks ?? undefined,
         hookIngest: claudeHooks
           ? {
@@ -945,21 +992,20 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
             ? { net: deps.github.net, auth: github.auth, requestSync: requestGithubSync }
             : undefined,
       };
-      app = createApp(managed ? { ...appDeps, hookIngest: undefined } : appDeps);
+      if (shared) {
+        app = createApp({ ...appDeps, paseoQuota: undefined, hq: roster?.standalone });
+        paseoApp = connectionApp(createApp({ ...appDeps, hookIngest: undefined }), shared);
+      } else {
+        app = createApp(managed ? { ...appDeps, hookIngest: undefined } : appDeps);
+      }
     } else {
       if (managed) throw new DatabaseRecoveryError(recovery!);
       app = createRecoveryApp({ port: config.port, info: recovery!, logger });
       step('recovery', { reason: recovery!.reason });
     }
 
-    const requests = new Set<Promise<unknown>>();
-    function track<T>(request: Promise<T>): Promise<T> {
-      requests.add(request);
-      return request.finally(() => requests.delete(request));
-    }
-    let accepting = !managed;
-    const bind = async (target: Hono<HttpEnv>, port: number) => {
-      const dispatch = target.fetch;
+    let accepting = !managed && !shared;
+    const bind = async (dispatch: Parameters<ListenFn>[0]['fetch'], port: number) => {
       const listener = await (deps.listen ?? nodeListen)({
         fetch: async (request) => {
           if (!accepting)
@@ -975,10 +1021,16 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       return listener;
     };
     try {
-      if (!managed) {
-        await bind(app, config.port);
+      if (shared) {
+        const hooks = appDeps?.hookIngest && createHookIngestApp(appDeps, appDeps.hookIngest);
+        await bind((request) => {
+          if (shared.browserEnabled()) return app.fetch(request);
+          return hooks?.fetch(request) ?? new Response(null, { status: 404 });
+        }, config.port);
+      } else if (!managed) {
+        await bind(app.fetch, config.port);
       } else if (appDeps?.hookIngest) {
-        await bind(createHookIngestApp(appDeps, appDeps.hookIngest), config.port);
+        await bind(createHookIngestApp(appDeps, appDeps.hookIngest).fetch, config.port);
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
@@ -987,7 +1039,9 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
     }
 
     const attachRemote = async (access: TailscaleAccess) => {
-      if (closing || !appDeps) throw new Error('The Agent Productivity HQ service is unavailable.');
+      const connection = shared?.paseoRead();
+      if (closing || !appDeps || (shared && !connection))
+        throw new Error('The Agent Productivity HQ service is unavailable.');
       if (revokeBrowserAccess)
         throw new Error('The Agent Productivity HQ browser share is already open.');
       const owner = createOwnerBrowserAccess({ access, dataDir: config.dataDir, now });
@@ -1009,7 +1063,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
           ...appDeps,
           remote: { ...access, session: owner.middleware, handoff },
         });
-        listener = await bind(remoteApp, 0);
+        const target = shared ? connectionApp(remoteApp, shared, connection) : remoteApp;
+        listener = await bind(target.fetch, 0);
       } catch (error) {
         revoke();
         throw error;
@@ -1026,7 +1081,13 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
         }));
       };
       const address = listener.address?.();
-      if (closing || !address || typeof address === 'string' || !address.port) {
+      if (
+        closing ||
+        revokeBrowserAccess !== revoke ||
+        !address ||
+        typeof address === 'string' ||
+        !address.port
+      ) {
         await close();
         throw new Error(
           'Agent Productivity HQ could not bind a loopback port for Tailscale Serve.',
@@ -1056,7 +1117,16 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       ...(remotePort === undefined ? {} : { remotePort }),
     });
 
-    firstRun?.();
+    const claimsChanged = () => {
+      if (closing) return;
+      onClaimsChanged?.();
+      if (active() && firstRun) {
+        const start = firstRun;
+        firstRun = null;
+        start();
+      }
+    };
+    claimsChanged();
 
     const timeoutMs = deps.shutdownTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
     let stopping: Promise<void> | null = null;
@@ -1109,7 +1179,18 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       app,
       db,
       ...(remotePort === undefined ? {} : { remotePort }),
-      ...(deps.managed
+      ...(paseoApp ? { paseoApp } : {}),
+      ...(shared
+        ? {
+            claimsChanged,
+            async idle() {
+              await Promise.allSettled([...requests]);
+              await runner?.idle();
+              await workReview?.idle();
+            },
+          }
+        : {}),
+      ...(deps.managed || paseoApp
         ? {
             attachRemote,
             trackManagedOperation: (operation: Promise<void>) => {

@@ -32,17 +32,31 @@ function manifest(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
+function checkApp(root, version) {
+  const app = manifest(join(root, 'runtime/app/package.json'));
+  if (app.name !== 'agent-productivity' || app.version !== version || app.type !== 'module') {
+    throw Object.assign(new Error('Invalid Agent Productivity HQ application package.'), {
+      code: 'version-mismatch',
+    });
+  }
+}
+
 export async function packageVersion() {
   const { name, version, bin, type } = manifest(join(source, 'package.json'));
   if (
-    name !== '@kelvicthrust/agent-productivity-hq' ||
+    !(
+      (name === '@kelvicthrust/agent-productivity-hq' &&
+        bin?.['agent-productivity-hq'] === 'bin/agent-productivity-hq.js') ||
+      (name === '@kelvicthrust/paseo-agent-productivity-hq' && bin === undefined)
+    ) ||
     typeof version !== 'string' ||
     !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/.test(version) ||
-    bin?.['agent-productivity-hq'] !== 'bin/agent-productivity-hq.js' ||
     type !== 'module'
   ) {
     throw new Error('Invalid Agent Productivity HQ package.');
   }
+  // Reusing an existing service skips installation and its full tree check.
+  checkApp(source, version);
   return version;
 }
 
@@ -65,10 +79,7 @@ function fingerprint(root, version, fromNpm = false) {
     }
   }
   for (const name of contents) visit(name);
-  const app = manifest(join(root, 'runtime/app/package.json'));
-  if (app.name !== 'agent-productivity' || app.version !== version || app.type !== 'module') {
-    throw new Error('Invalid Agent Productivity HQ application package.');
-  }
+  checkApp(root, version);
   for (const name of [
     service,
     'bin/local-control.js',

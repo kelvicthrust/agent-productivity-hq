@@ -171,7 +171,7 @@ async function publish(intent, mode, path, parentIdentity, socketIdentity, retir
 
 // One exchange per connection. Only random challenges leave either process
 // before authentication. The MAC binds both nonces to the exact ready record,
-// direction and Terminal operation. No reusable bearer credential is sent.
+// direction and operation or plugin role. No reusable bearer credential is sent.
 function proof(control, ...fields) {
   return createHmac('sha256', control.secret)
     .update(JSON.stringify([control.bytes, ...fields]))
@@ -182,61 +182,112 @@ function valid(value, expected) {
   return hex.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
 }
 
+// Keep the stream in readable mode so that a plugin can register its own
+// handlers after authentication without dropping a coalesced application frame.
 function exchange(socket, receive, timeout) {
-  let pending = '';
+  let pending = Buffer.alloc(0);
   const deadline = setTimeout(() => socket.destroy(), timeout);
-  socket.once('close', () => clearTimeout(deadline));
-  socket.on('error', () => socket.destroy());
-  socket.setEncoding('utf8');
-  socket.on('data', (chunk) => {
-    pending += chunk;
-    if (pending.length > 160) return socket.destroy();
-    if (!pending.includes('\n')) return;
-    if (pending.indexOf('\n') !== pending.length - 1) return socket.destroy();
-    const frame = pending.slice(0, -1);
-    pending = '';
-    receive(frame);
-  });
+  const cleanup = () => clearTimeout(deadline);
+  const fail = () => socket.destroy();
+  function read() {
+    const chunk = socket.read();
+    if (!chunk) return;
+    const end = chunk.indexOf(10);
+    const length = end < 0 ? chunk.length : end;
+    if (pending.length + length >= 160) return fail();
+    pending = Buffer.concat([pending, chunk.subarray(0, length)]);
+    if (end < 0) return;
+    const frame = pending.toString('utf8');
+    pending = Buffer.alloc(0);
+    const tail = chunk.subarray(end + 1);
+    const handover = () => {
+      cleanup();
+      socket.off('readable', read);
+      socket.off('close', cleanup);
+      socket.off('error', fail);
+      if (tail.length) socket.unshift(tail);
+    };
+    try {
+      receive(frame, handover, tail.length > 0);
+    } catch {
+      fail();
+    }
+  }
+  socket.once('close', cleanup);
+  socket.on('error', fail);
+  socket.on('readable', read);
 }
 
-function accept(socket, control, stop) {
+export const pluginRole = (action) => action === 'paseo' || action === 'orca';
+const principal = (action) => (pluginRole(action) ? 'plugin' : 'terminal');
+
+function accept(socket, control, stop, { open, attach }) {
   const server = nonce();
   let client;
   let used = false;
   exchange(
     socket,
-    (frame) => {
+    (frame, handover, extra) => {
       if (used || !current(control)) return socket.destroy();
       if (!client) {
-        if (!hex.test(frame)) return socket.destroy();
+        if (extra || !hex.test(frame)) return socket.destroy();
         client = frame;
         socket.write(server + ' ' + proof(control, 'server', client, server) + '\n');
         return;
       }
-      const match = /^(open|stop) ([0-9a-f]{64})$/.exec(frame);
-      if (!match || !valid(match[2], proof(control, 'terminal', client, server, match[1]))) {
+      const match = /^(open|stop|paseo|orca) ([0-9a-f]{64})$/.exec(frame);
+      if (!match) return socket.destroy();
+      const action = match[1];
+      if (!valid(match[2], proof(control, principal(action), client, server, action))) {
         return socket.destroy();
       }
       used = true;
-      const finish = () => socket.end(proof(control, 'done', client, server, match[1]) + '\n');
-      if (match[1] === 'open') finish();
-      else Promise.resolve(stop()).then(finish, () => socket.destroy());
+      const reply = (status) => proof(control, status, client, server, action) + '\n';
+      if (pluginRole(action)) {
+        if (!attach || control.mode !== 'normal') return socket.destroy();
+        // Queue the receipt before any synchronous application writes. On
+        // refusal, destroy the socket without flushing the queued success.
+        socket.cork();
+        socket.write(reply('done'));
+        handover();
+        attach(action, socket);
+        socket.uncork();
+        return;
+      }
+      if (extra) return socket.destroy();
+      if (action === 'open') {
+        open?.();
+        socket.end(reply('done'));
+      } else {
+        Promise.resolve(stop()).then(
+          (stopped) => socket.end(reply(stopped === false ? 'retained' : 'done')),
+          () => socket.destroy(),
+        );
+      }
     },
     7000,
   );
 }
 
 export async function contactControl(control, stop = false) {
+  return contact(control, stop ? 'stop' : 'open');
+}
+
+export async function contactPlugin(control, role) {
+  if (!pluginRole(role)) throw new Error('Unknown HQ plugin role.');
+  return contact(control, role);
+}
+
+async function contact(control, action) {
+  const stop = action === 'stop';
+  const plugin = pluginRole(action);
   const failure = stop ? false : null;
   if (!control || !current(control)) return failure;
   return new Promise((resolve, reject) => {
     const socket = createConnection(control.path);
     const client = nonce();
-    const action = stop ? 'stop' : 'open';
     let server;
-    let confirmed = false;
-    socket.once('close', () => {
-      if (confirmed) return;
+    function closed() {
       if (stop && server) {
         const state = current(control) ? 'is still advertised' : 'is no longer advertised';
         reject(
@@ -244,29 +295,64 @@ export async function contactControl(control, stop = false) {
             `Could not confirm the stop request. The original HQ service ${state}. Check its status before retrying.`,
           ),
         );
+      } else if (plugin && server) {
+        reject(
+          Object.assign(
+            new Error(
+              'Could not attach to HQ. Close any other plugin session and check that both versions match.',
+            ),
+            { code: 'already-running' },
+          ),
+        );
       } else resolve(failure);
-    });
+    }
+    socket.once('close', closed);
     exchange(
       socket,
-      (frame) => {
+      (frame, handover, extra) => {
         if (!server) {
           const match = /^([0-9a-f]{64}) ([0-9a-f]{64})$/.exec(frame);
           if (
+            extra ||
             !match ||
             !valid(match[2], proof(control, 'server', client, match[1])) ||
             !current(control)
           ) {
             return socket.destroy();
           }
+          // A recovery record can outlive its service after a crash. Only a
+          // live, authenticated recovery instance should prevent a restart.
+          if (plugin && control.mode === 'recovery') {
+            reject(
+              Object.assign(
+                new Error(
+                  'HQ is in recovery mode. Open HQ from Terminal to check the data folder.',
+                ),
+                { code: 'database-recovery' },
+              ),
+            );
+            return socket.destroy();
+          }
           server = match[1];
-          socket.write(action + ' ' + proof(control, 'terminal', client, server, action) + '\n');
+          socket.write(
+            action + ' ' + proof(control, principal(action), client, server, action) + '\n',
+          );
           return;
         }
-        if (
+        if (extra && !plugin) return socket.destroy();
+        if (stop && valid(frame, proof(control, 'retained', client, server, action))) {
+          socket.off('close', closed);
+          resolve('retained');
+        } else if (
           valid(frame, proof(control, 'done', client, server, action)) &&
           (stop || current(control))
         ) {
-          confirmed = true;
+          socket.off('close', closed);
+          if (plugin) {
+            handover();
+            resolve(socket);
+            return;
+          }
           resolve(stop ? true : `http://127.0.0.1:${control.port}`);
         }
         socket.destroy();
@@ -279,7 +365,7 @@ export async function contactControl(control, stop = false) {
 
 // Call only while holding the data directory lease. Node unlinks the path
 // passed to listen() on close, so never bind directly to the public name.
-export async function listenControl(intent, mode, stop, beforePublish) {
+export async function listenControl(intent, mode, stop, beforePublish, handlers = {}) {
   const { socketDir, dataDir } = intent;
   requireValid(
     uuid.test(intent.id) &&
@@ -296,7 +382,7 @@ export async function listenControl(intent, mode, stop, beforePublish) {
   const parentIdentity = privateIdentity(socketDir, 'directory');
   const server = createServer((socket) => {
     if (closed || !control) socket.destroy();
-    else accept(socket, control, stop);
+    else accept(socket, control, stop, handlers);
   });
 
   function close() {

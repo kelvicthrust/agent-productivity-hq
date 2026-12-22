@@ -213,6 +213,8 @@ export function packDashboard(kind: 'cli' | 'paseo'): string {
     );
     for (const file of files) cpSync(join(source, file), join(stage, file), { recursive: true });
     if (kind === 'paseo') {
+      // Both distributions can stage the same service, independent of the plugin folder's lifetime.
+      cpSync(join(root, 'packages/cli/bin'), join(stage, 'bin'), { recursive: true });
       copyFileSync(
         join(root, 'src/client/theme/fonts/OFL.txt'),
         join(stage, 'assets/OFL-Nunito.txt'),
@@ -240,7 +242,7 @@ export function packDashboard(kind: 'cli' | 'paseo'): string {
           'runtime',
           'LICENSE',
           thirdPartyNoticesFile,
-          ...(kind === 'paseo' ? ['npm-shrinkwrap.json'] : []),
+          ...(kind === 'paseo' ? ['npm-shrinkwrap.json', 'bin/'] : []),
         ],
         dependencies,
         bundleDependencies: true,

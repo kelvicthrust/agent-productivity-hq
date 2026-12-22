@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createConnection, createServer } from 'node:net';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -23,6 +23,7 @@ const { createLifecycle } = require('../../packages/cli/bin/lifecycle.js');
 const {
   readControl,
   contactControl,
+  contactPlugin,
   listenControl,
 } = require('../../packages/cli/bin/local-control.js');
 const version = '1.0.0';
@@ -76,7 +77,7 @@ it('releases the last Terminal claim immediately and waits for just one drain', 
   expect(drain).toHaveBeenCalledOnce();
 });
 
-async function fixture() {
+async function fixture(handlers = {}, mode = 'normal') {
   const id = randomUUID();
   const socketDir = '/tmp/agent-productivity-' + id;
   const dataDir = await realpath(await mkdtemp(join(tmpdir(), 'terminal-')));
@@ -93,11 +94,78 @@ async function fixture() {
   const file = join(dataDir, record);
   cleanup.push(() => rm(dataDir, { recursive: true, force: true }));
   const stop = vi.fn();
-  const listener = await listenControl(intent, 'normal', stop);
+  const listener = await listenControl(intent, mode, stop, undefined, handlers);
   cleanup.push(() => rm(socketDir, { recursive: true, force: true }));
   cleanup.push(() => listener.close());
   return { ...intent, path, file, stop, listener };
 }
+
+it('acquires the Terminal claim only on authenticated open and reports retained separately', async () => {
+  const open = vi.fn();
+  const f = await fixture({ open });
+  const control = readControl(f.dataDir, version);
+  expect(await contactControl(control)).toBe(url);
+  expect(open).toHaveBeenCalledOnce();
+  f.stop.mockResolvedValueOnce(false);
+  expect(await contactControl(control, true)).toBe('retained');
+  expect(open).toHaveBeenCalledOnce();
+  open.mockImplementationOnce(() => {
+    throw new Error('draining');
+  });
+  expect(await contactControl(control)).toBeNull();
+});
+
+it('hands over the authenticated socket with coalesced application bytes intact', async () => {
+  const open = vi.fn();
+  const welcome = Buffer.alloc(8192, 0xfe);
+  const attach = vi.fn((_role: string, socket: Socket) => {
+    socket.write(welcome);
+    socket.on('data', (chunk) => socket.write(chunk));
+  });
+  const f = await fixture({ open, attach });
+  const client: Socket = await contactPlugin(readControl(f.dataDir, version), 'paseo');
+  cleanup.push(() => {
+    client.destroy();
+  });
+  expect(open).not.toHaveBeenCalled();
+  expect(attach).toHaveBeenCalledWith('paseo', expect.anything());
+  expect(client.listenerCount('data')).toBe(0);
+  expect(client.listenerCount('readable')).toBe(0);
+  const echoed = Buffer.from('first\nsecond\n');
+  const received: Buffer[] = [];
+  const done = new Promise<void>((resolve) => {
+    client.on('data', (chunk) => {
+      received.push(Buffer.from(chunk));
+      if (Buffer.concat(received).length >= welcome.length + echoed.length) resolve();
+    });
+  });
+  client.write(echoed);
+  await done;
+  expect(Buffer.concat(received)).toEqual(Buffer.concat([welcome, echoed]));
+});
+
+it('refuses wrong roles, recovery mode and denied or unauthenticated attachments', async () => {
+  const attach = vi.fn(() => {
+    throw new Error('already attached');
+  });
+  const f = await fixture({ attach });
+  const control = readControl(f.dataDir, version);
+  const connection = createConnection(f.path);
+  const closed = once(connection, 'close');
+  connection.write('0'.repeat(64) + '\n');
+  await once(connection, 'data');
+  connection.write('paseo ' + '0'.repeat(64) + '\n');
+  await closed;
+  await expect(contactPlugin(control, 'stop')).rejects.toThrow(/role/i);
+  const other = await fixture({ attach }, 'recovery');
+  await expect(contactPlugin(readControl(other.dataDir, version), 'paseo')).rejects.toThrow(
+    /recovery/i,
+  );
+  expect(attach).not.toHaveBeenCalled();
+  await expect(contactPlugin(control, 'paseo')).rejects.toThrow(/attach/i);
+  expect(attach).toHaveBeenCalledOnce();
+  expect(f.stop).not.toHaveBeenCalled();
+});
 
 it('requires current version, folder, owner-only socket and record on every contact', async () => {
   const f = await fixture();
