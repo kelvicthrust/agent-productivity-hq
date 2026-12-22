@@ -71,7 +71,7 @@ const dashboardError = z.object({
 
 const startupMessages: Record<z.infer<typeof dashboardError>['code'], string> = {
   'already-running':
-    'Stop the other Agent HQ process on the dashboard host before opening it from Paseo.',
+    'Another Paseo session or an incompatible Agent HQ service is active. Close that session or check the installed versions and try again.',
   'port-in-use':
     'The local dashboard port is already in use. Free the port on the dashboard host or set AGENT_PRODUCTIVITY_PORT to a free port, then try again.',
   'database-recovery':
@@ -102,7 +102,7 @@ export async function runtimePaths(
       'Install the Agent HQ package under its default Paseo plugin ID.',
     );
   }
-  const entry = join(directory, 'runtime', 'app', 'src', 'server', 'managed.js');
+  const entry = join(directory, 'bin', 'paseo-bridge.js');
   const serveSession = join(directory, 'server', 'serve-session.mjs');
   let version: string;
   try {

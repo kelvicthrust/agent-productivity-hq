@@ -2,6 +2,9 @@ import type { ReactElement } from 'react';
 import type { RosterAgent } from './native-types.ts';
 
 export interface SceneCharacter {
+  provider: RosterAgent['provider'];
+  captain: boolean;
+  pose: string;
   caption: string;
 }
 
@@ -9,6 +12,7 @@ export interface SceneRoom {
   id: string;
   slot: number;
   name: string;
+  detail: string;
   characters: SceneCharacter[];
   bench: number;
 }

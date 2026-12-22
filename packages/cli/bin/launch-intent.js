@@ -51,7 +51,7 @@ export async function canonicalDataDir(path) {
   return (await selectedDirectory(path, false)).dataDir;
 }
 
-function pending(id, directory, runtime, version, port, stat) {
+function pending(id, directory, runtime, version, port, terminal, stat) {
   return Object.freeze({
     id,
     state: 'pending',
@@ -59,6 +59,7 @@ function pending(id, directory, runtime, version, port, stat) {
     ...runtime,
     version,
     port,
+    terminal,
     socketDir: `/tmp/agent-productivity-${id}`,
     recordIdentity: identity(stat),
   });
@@ -66,7 +67,8 @@ function pending(id, directory, runtime, version, port, stat) {
 
 const serialize = (intent) => JSON.stringify(intent) + '\n';
 
-export async function createIntent(config, version) {
+export async function createIntent(config, version, terminal = true) {
+  if (typeof terminal !== 'boolean') throw invalid();
   const runtime = await installedService(version);
   const dir = await selectedDirectory(config.dataDir, true);
   const id = randomUUID();
@@ -78,6 +80,7 @@ export async function createIntent(config, version) {
       runtime,
       version,
       config.port,
+      terminal,
       await file.stat({ bigint: true }),
     );
     await file.writeFile(serialize(intent));
@@ -125,11 +128,17 @@ async function verify(dataDir, id, expected) {
 
 export async function readIntent(config, version) {
   const id = process.argv[2];
-  if (!launchId.test(id)) throw invalid();
+  const terminal = process.argv[3] === undefined;
+  if (
+    !launchId.test(id) ||
+    (!terminal && process.argv[3] !== '--plugin') ||
+    process.argv.length > 4
+  )
+    throw invalid();
   const runtime = await runningService(version);
   const dir = await selectedDirectory(config.dataDir, false);
   const intent = await verify(dir.dataDir, id, (stat) =>
-    pending(id, dir, runtime, version, config.port, stat),
+    pending(id, dir, runtime, version, config.port, terminal, stat),
   );
   operations.add(intent);
   return intent;

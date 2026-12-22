@@ -36,10 +36,10 @@ tab leaves the service running. The launcher does not add a login item.
 
 To stop a dashboard started from Terminal, use the same package version and add `stop` at the end of the command. Use
 the same `AGENT_PRODUCTIVITY_DATA_DIR` if you set one at launch. The command preserves your data.
-Stop a server started from source with Ctrl+C in its terminal. For a Paseo-managed server, disable
-the plugin from **Settings → Plugins** on the daemon host.
-When Paseo owns the selected data directory, open **Agent HQ** in Paseo or stop the managed
-instance before starting the standalone dashboard.
+When a plugin is connected, stopping Terminal closes the local browser dashboard and leaves
+the shared service running for that plugin. To reopen the browser, launch the same package again.
+Stop a server started from source with Ctrl+C in its terminal. A source checkout or older exclusive
+service must release the data folder before the packaged service can start.
 
 If the local port is occupied, follow the message printed by the launcher. Stop the app that owns
 the port or set `AGENT_PRODUCTIVITY_PORT` to a free port when launching a separate data directory.
@@ -141,8 +141,10 @@ refresh sources, and manage connections inside Paseo.
 
 Paseo uses the selected daemon's management permission. Other managers of the same host can read
 HQ data and manage reports, PR links, and source connections through Paseo RPC. When the Claude
-Code hook integration is available, the managed loopback listener accepts only hook events
-authenticated by the hook's token.
+Code hook integration is available, the listener requires the hook’s token. Starting Paseo
+alone leaves ordinary browser access closed. The matching Terminal and Paseo packages can
+start in either order under the same macOS account. Use the same private data folder, port and
+source environment for both. The service that starts first supplies the source locations.
 
 The **Weekly subscription quota** card uses Paseo's reports when available. **Check Codex directly**
 and **Check Claude Code directly** use the provider's existing sign-in on the selected Mac. The
@@ -259,7 +261,7 @@ workspace and private URL.
 A launch error names the failed step. Resolve an occupied port or an existing database owner
 on the host, or reconnect Tailscale as indicated. Click **Retry**. For invalid saved plugin
 settings, open **Launcher settings** in Paseo Desktop to review the reset action.
-Disabling or removing the managed plugin ends its service and managed share. History and sign-ins
+Disabling or removing the plugin closes its managed share and detaches Paseo. After the last plugin disconnects, HQ waits 60 seconds for a reconnect before draining accepted work. A Terminal launch keeps HQ running until you stop it. History and sign-ins
 stay on the host. For rollback, disable the plugin, restore the stopped backup if needed,
 start the previous application and restore the previous launcher and share from the recorded
 configuration. Restoring an old share also restores its former access policy.

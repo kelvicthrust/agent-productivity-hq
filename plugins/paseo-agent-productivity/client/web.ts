@@ -39,7 +39,7 @@ export function syncFocusRing(focusColor: string) {
     globalThis as typeof globalThis & {
       document?: {
         head?: { appendChild(node: unknown): void };
-        getElementById?(id: string): { textContent: string | null } | null;
+        getElementById?(id: string): { id: string; textContent: string | null } | null;
         createElement?(tag: string): { id: string; textContent: string | null };
       };
     }

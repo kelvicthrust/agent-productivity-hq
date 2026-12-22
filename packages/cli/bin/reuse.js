@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { childEnvironment } from '../runtime/app/src/server/lib/child-environment.js';
-import { contactControl, readControl } from './local-control.js';
+import { contactControl, contactPlugin, readControl } from './local-control.js';
 import { canonicalDataDir } from './launch-intent.js';
 
 const exec = promisify(execFile);
@@ -73,7 +73,7 @@ async function dashboardFromDirectory(dataDir, expectedVersion) {
   return null;
 }
 
-export async function existingDashboard(path, version) {
+export async function existingService(path, version, role) {
   let dataDir;
   try {
     dataDir = await canonicalDataDir(path);
@@ -81,6 +81,7 @@ export async function existingDashboard(path, version) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
-  const control = await readControl(dataDir, version);
+  const control = readControl(dataDir, version);
+  if (role) return contactPlugin(control, role);
   return control ? contactControl(control) : dashboardFromDirectory(dataDir, version);
 }

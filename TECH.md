@@ -51,7 +51,7 @@ The remaining verification gaps stay open until revision-specific evidence resol
 6. It **links** PRs to sessions using evidence found in the logs (PR URLs and commit SHAs), plus labelled suggestions and Kelvin's own confirmations.
 7. A **React app** served by the same process shows the Design D7 screens (D4 composition with the D5–D7 repairs) using data from a same-origin JSON API.
 
-Dashboard data stays in local SQLite. The optional [Paseo plugin](docs/delivery/setup.md#open-agent-hq-from-paseo-desktop) starts the packaged service on the selected daemon Mac. The native screens use Paseo's daemon management permission and a fixed set of reporting, setup, and management operations over child-process IPC. The plugin borrows the daemon's Paseo SDK connection for passive agent listings. Explicit Codex and Claude checks use their individual sign-ins for weekly limits; HQ reads Claude Code's sign-in with Apple's `security` tool, as Claude Code and Paseo do, so macOS does not ask for Keychain access. The managed loopback listener serves only Claude Code hook ingestion when that integration is available. The browser actions attach a separate loopback listener that verifies the Serve authority and Tailscale owner. The report dashboard receives a scoped browser session through a single-use ticket issued by Paseo's daemon management RPC. The Work Review reads and management operations are available through these existing Paseo permissions. Reset and Claude Code settings still use the legacy owner session. Both interfaces use the same application state and SQLite owner.
+Dashboard data stays in local SQLite. The optional [Paseo plugin](docs/delivery/setup.md#open-agent-hq-from-paseo-desktop) starts the packaged service on the selected daemon Mac. The native screens use Paseo's daemon management permission and a fixed set of reporting, setup, and management operations over child-process IPC. The plugin borrows the daemon's Paseo SDK connection for passive agent listings. Explicit Codex and Claude checks use their individual sign-ins for weekly limits; HQ reads Claude Code's sign-in with Apple's `security` tool, as Claude Code and Paseo do, so macOS does not ask for Keychain access. When no Terminal claim is present, the loopback listener allows only authenticated Claude Code hook ingestion. The browser actions attach a separate loopback listener that verifies the Serve authority and Tailscale owner. The report dashboard receives a scoped browser session through a single-use ticket issued by Paseo's daemon management RPC. The Work Review reads and management operations are available through these existing Paseo permissions. Reset and Claude Code settings still use the legacy owner session. Both interfaces use the same application state and SQLite owner.
 
 ```text
  ┌──────────────────────────── Kelvin's Mac (installation host) ──────────────────────────────┐
@@ -215,11 +215,15 @@ the winner opens the dashboard database. Its diagnostic carries `cli: true` befo
 so a competing launcher waits for [authenticated discovery](docs/tech/local-api.md#terminal-service-control).
 
 The [service](packages/cli/bin/service.js) holds a single persistent Terminal claim across
-repeated opens. An authenticated stop seals the service against new opens, withdraws discovery
-and drains the dashboard before the lease is released. The [lifecycle](packages/cli/bin/lifecycle.js)
-also models temporary client connections and a 60-second idle grace period. Only Terminal uses
-the service control channel today. Paseo retains its managed child and Orca still connects to
-the standalone browser API. A source checkout keeps its foreground process and Ctrl+C lifecycle.
+repeated opens. Its authenticated stop closes local browser access. An attached plugin keeps
+the same data owner running. The [Paseo bridge](packages/cli/bin/paseo-bridge.js) owns only
+its connection to the service. The [lifecycle](packages/cli/bin/lifecycle.js) allows 60 seconds
+for a plugin to reconnect after the final attachment closes. New scheduled work pauses during
+that period. Terminal stop with no plugins drains immediately. Once draining starts, discovery
+closes and accepted work drains before shutdown releases SQLite. If the six-second
+drain deadline expires, the process exits with ownership held until exit. The next
+startup reconciles interrupted runs. The caller reports any missing stop receipt.
+A source checkout keeps its foreground process and Ctrl+C lifecycle.
 
 ### Annotated tree (proposed; nothing exists yet)
 

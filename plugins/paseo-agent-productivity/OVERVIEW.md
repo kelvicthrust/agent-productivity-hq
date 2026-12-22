@@ -4,6 +4,8 @@ Open Agent HQ in Paseo to see the illustrated building fill with live coding age
 
 Click **Agent HQ** in Paseo 0.20.0 or later. A fresh installation opens Setup. Use **Overview**, **Trends**, **Delivery**, and **Usage** to explore reports, merged pull requests, and token history. Use **Sources & repos** to manage accounts and choose repositories. HQ runs on the Paseo daemon's Apple Silicon Mac, and clients with daemon management permission can read and manage its HQ data.
 
+The matching Terminal package and Paseo use one service for the same private data folder on the same Mac. Either can start first. Removing the plugin closes its browser share. A running Terminal dashboard stays available until you stop it.
+
 In the Paseo sidebar, **Needs your answer** marks native pending input. **Action needed** marks an active Lavish review waiting for feedback or an explicit workflow handoff, even while Paseo's spinner stays active, and sends a Paseo desktop/mobile notification that opens the waiting agent or workspace. For Paseo-hosted interactive agents, Agent HQ also provides a launch-only `signal_owner_action` tool that sets and auto-clears the `agent-productivity.action-needed` workspace metadata key. You can also clear that flag in the workspace's Command Center.
 
 Read and copy saved Work Reviews from **HQ** or **Overview**. In **Delivery → Work Review**, generate an update with the ChatGPT connection from **Sources & repos**, turn on automatic weekly refresh, or browse saved versions and inspect the linked evidence.

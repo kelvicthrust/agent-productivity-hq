@@ -51,6 +51,8 @@ beforeEach(async () => {
   await mkdir(join(source, 'bin'));
   for (const file of [
     'runtime.js',
+    'connector.js',
+    'reuse.js',
     'launch-intent.js',
     'service.js',
     'local-control.js',
@@ -74,7 +76,13 @@ interface Intent {
   state: string;
 }
 
-async function invoke(action: string, cwd = source, id = '', port = 4217): Promise<Intent> {
+async function invoke(
+  action: string,
+  cwd = source,
+  id = '',
+  port = 4217,
+  args: string[] = [],
+): Promise<Intent> {
   const { stdout } = await run(
     process.execPath,
     [
@@ -87,6 +95,7 @@ async function invoke(action: string, cwd = source, id = '', port = 4217): Promi
      console.log(JSON.stringify(intent));`,
       'launcher',
       id,
+      ...args,
     ],
     { cwd, env: { HOME: home, DATA: data } },
   );
@@ -96,6 +105,26 @@ async function invoke(action: string, cwd = source, id = '', port = 4217): Promi
 const create = () => invoke('const intent = await createIntent(config, version);');
 const read = 'const intent = await readIntent(config, version);';
 const record = (intent: Intent) => join(data, `agent-productivity-launch-${intent.id}.json`);
+
+it('binds plugin launches to a verified intent without a persistent Terminal claim', async () => {
+  const terminal = await create();
+  expect(terminal).toHaveProperty('terminal', true);
+  await writeFile(
+    join(source, 'package.json'),
+    JSON.stringify({
+      name: '@kelvicthrust/paseo-agent-productivity-hq',
+      version,
+      type: 'module',
+    }),
+  );
+  const intent = await invoke('const intent = await createIntent(config, version, false);');
+  expect(intent).toHaveProperty('terminal', false);
+  const release = resolve(intent.service, '../..');
+  await expect(invoke(read, release, intent.id)).rejects.toThrow(/launch/i);
+  await expect(invoke(read, release, intent.id, 4217, ['--plugin'])).resolves.toEqual(intent);
+  await writeFile(record(intent), JSON.stringify({ ...intent, terminal: true }) + '\n');
+  await expect(invoke(read, release, intent.id, 4217, ['--plugin'])).rejects.toThrow(/launch/i);
+});
 
 it('omits npm-generated executable links from the service runtime', async () => {
   await mkdir(join(source, 'node_modules/.bin'));
@@ -198,3 +227,53 @@ it('retains pending state after a forged cleanup request or unsafe record change
   await expect(invoke(read, release, first.id)).rejects.toThrow(/pending launch/i);
   expect(JSON.parse(await readFile(record(first), 'utf8')).state).toBe('expired');
 });
+
+it.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')(
+  'reuses the service for both plugin roles without opening Terminal or switching folders',
+  async () => {
+    const lib = join(source, 'runtime/app/src/server/lib');
+    await mkdir(lib);
+    await writeFile(
+      join(lib, 'child-environment.js'),
+      'export const childEnvironment = env => env;',
+    );
+    await writeFile(
+      join(lib, 'config.js'),
+      'export const loadConfig = () => ({dataDir: process.env.DATA, port:4217});',
+    );
+    const result = await invoke(`
+      import { connectPlugin, openDashboard } from './bin/connector.js';
+      import { listenControl } from './bin/local-control.js';
+      import { writeFile } from 'node:fs/promises';
+      import assert from 'node:assert/strict';
+      const pending = await createIntent(config, version, false);
+      const roles = [];
+      let opens = 0;
+      const listener = await listenControl(pending, 'normal', () => false,
+        () => finishIntent(pending), {
+          open() { opens++; },
+          attach(role, socket) { roles.push(role); socket.resume(); },
+        });
+      try {
+        await assert.rejects(connectPlugin('open'), /role/);
+        process.env.AGENT_PRODUCTIVITY_DATA_DIR = 'relative';
+        await assert.rejects(connectPlugin('paseo'), {code: 'config-invalid'});
+        delete process.env.AGENT_PRODUCTIVITY_DATA_DIR;
+        const first = await connectPlugin('paseo');
+        const second = await connectPlugin('orca');
+        first.destroy();
+        second.destroy();
+        assert.equal(opens, 0);
+        assert.equal(await openDashboard(config), 'http://127.0.0.1:4217');
+        await writeFile('./runtime/app/package.json', JSON.stringify({
+          name: 'agent-productivity', version: '1.0.0', type: 'module',
+        }));
+        await assert.rejects(connectPlugin('paseo').then(socket => { socket.destroy(); }), {code: 'version-mismatch'});
+      } finally {
+        listener.close();
+      }
+      const intent = {roles, opens};
+    `);
+    expect(result).toEqual({ roles: ['paseo', 'orca'], opens: 1 });
+  },
+);

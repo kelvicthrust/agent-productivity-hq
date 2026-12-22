@@ -222,6 +222,12 @@ Rules:
 
 ## Paseo enrichment
 
+The packaged service uses the [connected plugin](../../src/server/shared-paseo.ts) for
+Paseo listings and quota reads. Disconnect invalidates that connection’s pending responses
+and clears the live roster and quota cache. Without an attached plugin, the ordinary
+local SDK connection can still supply listings where available. There is one collector
+per data folder regardless of the number of open dashboards. Paseo adds no usage events.
+
 On each refresh, if the daemon is reachable, call `agents.list({ filter: { includeBackground: true } })`. Also request archived agents if the SDK supports it (verify E3). For each agent, upsert a `paseo_agent` snapshot: `id`, `title`, normalized `provider` (`codex`, `claude`, exact `antigravity`, else `other`), `provider_session_id`, parent agent id, `workspaceId` (plus a workspace label if exposed), `cwd`, `labels`, `archivedAt`, `first_seen_at` and `last_seen_at`. For `antigravity`, HQ decodes `runtimeInfo.sessionId` as a v1 `plugin:` handle (when `runtimeInfo.provider` is absent, `null`, or matches `antigravity`) and retains only the normalized conversation UUID, never the raw handle; invalid, duplicate-key, ambiguous, or oversized handles, opaque `plugin:` handles on non-Antigravity rows, and `other` providers retain `null`. `lastUsage` (cost) is not stored.
 
 **Identity join (P-22):** `paseo_agent.provider_session_id = session.provider_session_id` within the same provider. If it matches:

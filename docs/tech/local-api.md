@@ -40,7 +40,13 @@ the dashboard API.
 ### Native Paseo reports
 
 The Paseo plugin calls `dashboard.native` on the selected host with daemon management permission.
-The managed process validates each operation's parameters and calls the guarded app in process.
+The plugin's child process attaches to the same-version service through the local control
+protocol with an authenticated Paseo role. It cannot open or stop Terminal access. The
+[Paseo channel](../../src/server/paseo-channel.ts) accepts one active adapter and validates
+its version before enabling daemon reads. The service validates each operation's parameters
+and calls the guarded app in process. Disconnect ends the adapter's borrowed reads, pending
+callbacks and remote browser share. Terminal uses a separate route set without managed quota,
+browser tickets or Paseo navigation identifiers on the live roster.
 Query fields use the same names and filter values as HTTP, with integers sent as JSON numbers and `repos` as a
 comma-separated string. Read operations use the same scope, coverage and cursor semantics.
 

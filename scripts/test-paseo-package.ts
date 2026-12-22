@@ -4,9 +4,11 @@ import {
   PASEO_HANDOFF_PATH,
 } from '../src/shared/contracts/browser-handoff.ts';
 import { PaseoQuotaResponse } from '../src/shared/contracts/paseo-quota.ts';
+import { BootstrapResponse } from '../src/shared/contracts/bootstrap.ts';
 import { SourcesResponse } from '../src/shared/contracts/sources.ts';
 import assert from 'node:assert/strict';
-import { execFileSync, fork } from 'node:child_process';
+import { execFile, execFileSync, fork } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import {
   existsSync,
@@ -155,7 +157,7 @@ async function availablePort(): Promise<number> {
   return address.port;
 }
 
-async function checkPackagedService(plugin: string, scratch: string) {
+async function checkPackagedService(plugin: string, scratch: string, terminalFirst: boolean) {
   // Exercise the installed launcher's discovery against the same PATH Paseo would inherit.
   const { resolveNodeExecutable } = (await import(join(plugin, 'server/node-runtime.ts'))) as {
     resolveNodeExecutable: (
@@ -170,8 +172,8 @@ async function checkPackagedService(plugin: string, scratch: string) {
     plugin,
     'node_modules/@napi-rs/keyring-darwin-arm64/keyring.darwin-arm64.node',
   );
-  const entrypoint = join(app, 'src/server/managed.js');
-  const data = join(scratch, 'data');
+  const entrypoint = join(plugin, 'bin/paseo-bridge.js');
+  const data = join(scratch, terminalFirst ? 'terminal-first' : 'plugin-first');
   const home = join(scratch, 'home');
   mkdirSync(join(home, '.claude'), { recursive: true });
   const port = await availablePort();
@@ -207,6 +209,18 @@ async function checkPackagedService(plugin: string, scratch: string) {
 
   const remoteHost = 'machine.tailnet.ts.net';
   const ownerLogin = 'owner@example.test';
+  const cli = (action: string) =>
+    promisify(execFile)(runtime, [join(plugin, 'bin/agent-productivity-hq.js'), action], {
+      env,
+      cwd: scratch,
+      timeout: 25000,
+    });
+  const local = `http://127.0.0.1:${port}`;
+  const instance = () =>
+    JSON.parse(readFileSync(join(data, 'agent-productivity-service.json'), 'utf8')).instanceId;
+  if (terminalFirst) assert.equal((await cli('--no-open')).stdout.trim(), local);
+  const initial = terminalFirst ? instance() : undefined;
+  const launchedAt = performance.now();
   const child = fork(entrypoint, [], {
     cwd: scratch,
     execPath: runtime,
@@ -216,7 +230,7 @@ async function checkPackagedService(plugin: string, scratch: string) {
   });
   const closed = once(child, 'close');
   const deadline = new AbortController();
-  const timeout = setTimeout(() => deadline.abort(), 15_000);
+  const timeout = setTimeout(() => deadline.abort(), 45_000);
   let diagnostics = '';
   child.stdout?.on('data', (chunk: Buffer) => {
     diagnostics += chunk.toString();
@@ -242,9 +256,23 @@ async function checkPackagedService(plugin: string, scratch: string) {
     child.send({ type: 'start', version });
     const ready = await response;
     assert.equal(ready.type, 'ready', JSON.stringify(ready));
+    assert.ok(performance.now() - launchedAt < 8_000, 'Paseo launcher readiness deadline exceeded');
     assert.equal(ready.version, version);
     assert.equal(ready.port, port);
     assert.equal(ready.remotePort, undefined, 'Native startup must not start a browser share');
+    const shared = instance();
+    assert.ok(shared);
+    if (terminalFirst) assert.equal(initial, shared);
+    else {
+      assert.equal((await fetch(local + '/api/health')).status, 404);
+      assert.equal((await cli('--no-open')).stdout.trim(), local);
+    }
+    assert.equal(instance(), shared);
+    const web = await fetch(local + '/api/bootstrap');
+    assert.equal(web.status, 200);
+    assert.equal(BootstrapResponse.parse(await web.json()).paseoManaged, undefined);
+    assert.match((await cli('stop')).stdout, /connected plugins/);
+    assert.equal(instance(), shared);
     const ownerCodePath = join(data, 'paseo-browser-code.txt');
     assert.ok(!existsSync(ownerCodePath));
     let nextId = 0;
@@ -306,7 +334,6 @@ async function checkPackagedService(plugin: string, scratch: string) {
     const remotePort = share.port;
     assert.ok(remotePort && remotePort !== port);
     const expectedHealth = { status: 'ok', version, schemaVersion: listMigrations().length };
-    const local = `http://127.0.0.1:${port}`;
     const signal = deadline.signal;
     const writeHeaders = {
       'content-type': 'application/json',
@@ -491,6 +518,7 @@ async function checkPackagedService(plugin: string, scratch: string) {
       true,
     );
 
+    assert.equal((await cli('--no-open')).stdout.trim(), local);
     child.send({ type: 'stop' });
     const [code] = await Promise.race([
       closed,
@@ -499,6 +527,9 @@ async function checkPackagedService(plugin: string, scratch: string) {
       }),
     ]);
     assert.equal(code, 0);
+    assert.equal(instance(), shared);
+    assert.equal((await fetch(local + '/api/health')).status, 200);
+    assert.match((await cli('stop')).stdout, /Agent Productivity HQ stopped/);
     assert.ok(existsSync(join(data, 'agent-productivity.db')));
     assert.ok(!existsSync(join(data, 'agent-productivity.lock')));
   } catch (error) {
@@ -507,6 +538,7 @@ async function checkPackagedService(plugin: string, scratch: string) {
     clearTimeout(timeout);
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await closed;
+    if (existsSync(join(data, 'agent-productivity-service.json'))) await cli('stop');
   }
 }
 
@@ -542,7 +574,8 @@ try {
   const unpacked = join(scratch, 'package');
   execFileSync('tar', ['-xzf', tarball, '-C', scratch]);
   checkArchiveNotices(unpacked);
-  await checkPackagedService(unpacked, scratch);
+  await checkPackagedService(unpacked, scratch, false);
+  await checkPackagedService(unpacked, scratch, true);
   console.log(
     `${name}@${version} installed offline, served both protected browser flows and kept native data behind IPC.`,
   );

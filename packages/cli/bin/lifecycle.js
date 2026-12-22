@@ -1,6 +1,16 @@
-// All transitions happen before yielding. Only authenticated host adapters may
-// eventually hold a transient attachment. The Terminal claim survives disconnect.
-export function createLifecycle(drain) {
+// The control socket has a seven-second deadline. A stalled request must not
+// strand an undiscoverable owner. Exit with the lease held for boot recovery.
+export async function boundedDrain(drain, exit = process.exit) {
+  const deadline = setTimeout(() => exit(1), 6_000);
+  try {
+    await drain();
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+// All transitions happen before yielding. The Terminal claim survives disconnect.
+export function createLifecycle(drain, onIdle = () => {}) {
   let terminal = false;
   let connections = 0;
   let timer;
@@ -17,7 +27,21 @@ export function createLifecycle(drain) {
     return (draining ??= Promise.resolve().then(drain));
   }
 
+  function waitForPlugin() {
+    if (terminal || connections || draining) return;
+    clearTimeout(timer);
+    timer = setTimeout(
+      () =>
+        void shutdown().then(
+          () => onIdle(0),
+          () => onIdle(1),
+        ),
+      60_000,
+    );
+  }
+
   return {
+    waitForPlugin,
     get browserEnabled() {
       return terminal;
     },
@@ -41,9 +65,7 @@ export function createLifecycle(drain) {
         if (!attached) return;
         attached = false;
         connections--;
-        if (!terminal && !connections && !draining) {
-          timer = setTimeout(shutdown, 60_000);
-        }
+        waitForPlugin();
       };
     },
     shutdown,
