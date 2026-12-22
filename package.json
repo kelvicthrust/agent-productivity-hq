@@ -16,6 +16,7 @@
     "pack:orca": "NODE_ENV=production node scripts/pack-orca.ts",
     "pack:paseo": "node scripts/pack-paseo.ts",
     "test:cli-package": "node scripts/test-cli-package.ts",
+    "test:orca-package": "node scripts/test-orca-package.ts",
     "test:paseo-package": "node scripts/test-paseo-package.ts",
     "start": "node src/server/main.ts",
     "preview:seed": "node scripts/preview-seed.ts",

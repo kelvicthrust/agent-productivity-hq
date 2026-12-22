@@ -16,6 +16,18 @@ export function isOrcaPanel(): boolean {
   return import.meta.env?.MODE === 'orca';
 }
 
+// Only the packager sets the host. Never infer a destination from a URL or browser storage.
+declare const __HQ_ORCA_HOST__: string;
+
+export function remoteOrcaHost(): string | undefined {
+  if (isOrcaPanel() && typeof __HQ_ORCA_HOST__ === 'string') return __HQ_ORCA_HOST__ || undefined;
+  return undefined;
+}
+
+export function remoteHostDescription(host: string): string {
+  return `In this panel, “this machine” means ${host}. HQ reads records, saves data and applies settings on that Mac.`;
+}
+
 export function orcaFrame() {
   return (globalThis as typeof globalThis & { orca?: OrcaFrame }).orca;
 }

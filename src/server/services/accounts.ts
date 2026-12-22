@@ -11,7 +11,7 @@ import { dateInZone, minDate, rangeBounds } from '../../shared/domain/periods.ts
 import {
   LOGIN_WAIT_MS,
   startChatgptLogin,
-  type LoginFlow,
+  type LoginMode,
   type LoginOutcome,
 } from '../collectors/chatgpt/login.ts';
 import { readObserved, recordObserved, type Observed } from '../collectors/chatgpt/observed.ts';
@@ -36,7 +36,7 @@ import {
 //   chatgptStatus        the card's status, from stored rows (what the last read found, and the owner's Connect and Disconnect)
 //   buildChatgptWeeklyReport  the Codex weekly quota shown on Overview
 //   buildChatgptReport   the account report used for Sources coverage
-//   createChatgptAccounts  Connect (Codex's own browser sign-in, owner choice P4), the poll of it, and Disconnect
+//   createChatgptAccounts  Connect (Codex's own sign-in, owner choice P4), the poll of it, and Disconnect
 //
 // The collector (collectors/chatgpt/collector.ts) is the only writer of what the report shows. Nothing here starts a program: the
 // sign-in goes through the `LaunchAppServer` port it is given.
@@ -327,11 +327,11 @@ export interface ChatgptAccounts {
   /** The card for GET /api/sources. */
   status(): AccountStatus;
   /**
-   * Starts Codex's own browser sign-in and answers with the address to open (`mode: browser`), or `mode: existing` when Codex is
+   * Starts Codex's browser or device sign-in, or answers `mode: existing` when Codex is
    * already signed in with ChatGPT (nothing is asked, P-42). No `codex` is a 422; Codex not answering is a 502. Starting another
    * sign-in ends the one that is waiting.
    */
-  connect(): Promise<ConnectResponse>;
+  connect(mode?: LoginMode): Promise<ConnectResponse>;
   /** One poll of a sign-in this process started; the server watches Codex itself. An unknown id is a 404. */
   poll(loginId: string): ConnectPollResponse;
   /** Ends a sign-in that is waiting. Nothing is stored. */
@@ -368,7 +368,7 @@ interface Flow {
   readonly id: string;
   state: FlowState;
   message: string | null;
-  readonly login: LoginFlow;
+  cancel: (() => void) | null;
 }
 
 /** The designed sentences for the way a sign-in ends or cannot start. Fixed text: nothing the app-server said is in one. */
@@ -380,6 +380,9 @@ export const CHATGPT_FLOW_MESSAGE = {
     'Codex isn’t installed on this computer, so ChatGPT can’t be connected here. Install Codex, then try again.',
   slow: 'Codex didn’t answer in time. Try again in a moment.',
   broken: 'Codex couldn’t start the ChatGPT sign-in. Try again in a moment.',
+  deviceUnavailable:
+    'Codex couldn’t start device sign-in. Update Codex on the data Mac and try again.',
+  deviceAbsent: 'Install Codex on the data Mac, then try connecting ChatGPT again.',
 } as const;
 
 /** Sign-ins kept for `poll` after they end. One runs at a time; the rest are answers still to be read. */
@@ -390,7 +393,8 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
   const flows = new Map<string, Flow>();
   let running: Flow | null = null;
   // One Connect at a time: a second press waits for the first to finish starting, then replaces it.
-  let turn: Promise<unknown> = Promise.resolve();
+  let turn = Promise.resolve();
+  let generation = 0;
 
   const status = (): AccountStatus =>
     chatgptStatus(db, { now: now(), timezone: deps.timezone, connecting: running !== null });
@@ -398,6 +402,7 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
   function finish(flow: Flow, outcome: LoginOutcome): void {
     if (flow.state !== 'pending') return;
     flow.state = outcome;
+    flow.cancel = null;
     flow.message =
       outcome === 'connected'
         ? null
@@ -417,30 +422,51 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
   function cancelRunning(): void {
     if (running === null) return;
     const flow = running;
+    flow.cancel?.();
     finish(flow, 'cancelled');
-    flow.login.cancel();
   }
 
-  async function start(): Promise<ConnectResponse> {
-    // Codex's browser sign-in listens on this computer for the browser's return, so a second one cannot run beside it.
+  function stop() {
+    // Disconnect, reset or shutdown can arrive while a Connect is queued or awaiting Codex.
+    generation++;
+    cancelRunning();
+  }
+
+  async function start(mode: LoginMode, requested: number): Promise<ConnectResponse> {
+    const proceed = () => requested === generation;
+    if (!proceed()) throw new ApiError('invalid_input', CHATGPT_FLOW_MESSAGE.cancelled);
     cancelRunning();
     const started = await startChatgptLogin(deps.launch, {
+      mode,
+      proceed,
       ...(deps.clientVersion === undefined ? {} : { clientVersion: deps.clientVersion }),
       ...(deps.callTimeoutMs === undefined ? {} : { callTimeoutMs: deps.callTimeoutMs }),
       waitMs: deps.loginWaitMs ?? LOGIN_WAIT_MS,
     });
+    if (!proceed()) {
+      if (started.kind === 'started') started.flow.cancel();
+      throw new ApiError('invalid_input', CHATGPT_FLOW_MESSAGE.cancelled);
+    }
 
     switch (started.kind) {
       case 'absent':
         recordObserved(db, 'no_codex', now());
-        throw new ApiError('invalid_input', CHATGPT_FLOW_MESSAGE.noCodex, {
-          status: 422,
-          details: { reason: 'codex_not_found' },
-        });
+        throw new ApiError(
+          'invalid_input',
+          mode === 'device' ? CHATGPT_FLOW_MESSAGE.deviceAbsent : CHATGPT_FLOW_MESSAGE.noCodex,
+          {
+            status: 422,
+            details: { reason: 'codex_not_found' },
+          },
+        );
       case 'failed':
         throw new ApiError(
           'upstream_unavailable',
-          started.why === 'timeout' ? CHATGPT_FLOW_MESSAGE.slow : CHATGPT_FLOW_MESSAGE.broken,
+          started.why === 'timeout'
+            ? CHATGPT_FLOW_MESSAGE.slow
+            : mode === 'device'
+              ? CHATGPT_FLOW_MESSAGE.deviceUnavailable
+              : CHATGPT_FLOW_MESSAGE.broken,
         );
       case 'existing':
         // Already signed in: Connect after Disconnect puts reading back, and nobody is asked for anything (P-42).
@@ -453,7 +479,7 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
           id: randomUUID(),
           state: 'pending',
           message: null,
-          login: started.flow,
+          cancel: started.flow.cancel,
         };
         running = flow;
         flows.set(flow.id, flow);
@@ -463,13 +489,23 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
           (outcome) => finish(flow, outcome),
           () => finish(flow, 'failed'),
         );
+        const expiresAt = iso(now() + (deps.loginWaitMs ?? LOGIN_WAIT_MS));
+        if (started.flow.mode === 'device') {
+          return {
+            loginId: flow.id,
+            mode: 'device',
+            userCode: started.flow.userCode,
+            verificationUri: started.flow.verificationUri,
+            expiresAt,
+          };
+        }
         return {
           loginId: flow.id,
           mode: 'browser',
           authUrl: started.flow.authUrl,
           userCode: null,
           verificationUri: null,
-          expiresAt: iso(now() + (deps.loginWaitMs ?? LOGIN_WAIT_MS)),
+          expiresAt,
         };
       }
     }
@@ -478,9 +514,14 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
   return {
     status,
 
-    connect(): Promise<ConnectResponse> {
-      const next = turn.then(start, start);
-      turn = next.catch(() => undefined);
+    connect(mode = 'browser'): Promise<ConnectResponse> {
+      const requested = generation;
+      const next = turn.then(() => start(mode, requested));
+      // Retain only completion, never the previous caller's sign-in offer.
+      turn = next.then(
+        () => undefined,
+        () => undefined,
+      );
       return next;
     },
 
@@ -495,22 +536,21 @@ export function createChatgptAccounts(deps: ChatgptAccountsDeps): ChatgptAccount
     cancel(loginId: string): void {
       const flow = flows.get(loginId);
       if (!flow || flow.state !== 'pending') return;
-      finish(flow, 'cancelled');
-      flow.login.cancel();
+      cancelRunning();
     },
 
     disconnect(): AccountStatus {
-      cancelRunning();
+      stop();
       // The dashboard stops reading. Codex stays signed in, and what was imported stays.
       markChatgptDisconnected(db);
       deps.onDisconnected?.();
       return status();
     },
 
-    close: cancelRunning,
+    close: stop,
 
     clearFlows() {
-      cancelRunning();
+      stop();
       flows.clear();
     },
   };

@@ -225,6 +225,16 @@ drain deadline expires, the process exits with ownership held until exit. The ne
 startup reconciles interrupted runs. The caller reports any missing stop receipt.
 A source checkout keeps its foreground process and Ctrl+C lifecycle.
 
+### Orca data host
+
+The [Orca worker](plugins/orca-agent-productivity/worker.ts) runs on the viewing desktop. Each build
+uses either a local helper or one pinned SSH destination. The remote build never opens the local
+helper, even if a local workspace is selected or the network fails. The [host installer](packages/cli/bin/install-orca.js)
+pins a matching executable, runtime, data directory and port. SSH forwards only standard input and
+output to the same [connector](packages/cli/bin/orca-host.js) that local Orca uses. The service
+receives [allowlisted Orca operations](docs/tech/local-api.md#orca-panel-connection) on its private
+socket. No additional network listener, passcode, service login or database copy is needed.
+
 ### Annotated tree (proposed; nothing exists yet)
 
 ```text

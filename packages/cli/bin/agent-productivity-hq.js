@@ -7,22 +7,25 @@ import { contactControl, readControl } from './local-control.js';
 import { canonicalDataDir } from './launch-intent.js';
 import { packageVersion } from './runtime.js';
 import { checkPlatform, openDashboard } from './connector.js';
+import { installOrcaHost } from './install-orca.js';
 
 const exec = promisify(execFile);
-const usage = 'Usage: agent-productivity-hq [--no-open | stop]';
+const usage = 'Usage: agent-productivity-hq [--no-open | --install-orca-host | stop]';
 
 try {
   checkPlatform();
   const args = process.argv.slice(2);
   if (
     args.length > 1 ||
-    (args.length === 1 && !['--no-open', 'stop', '--help'].includes(args[0]))
+    (args.length === 1 && !['--no-open', '--install-orca-host', 'stop', '--help'].includes(args[0]))
   ) {
     throw new Error(usage);
   }
   const config = loadConfig();
   if (args[0] === '--help') {
     console.log(usage);
+  } else if (args[0] === '--install-orca-host') {
+    console.log(await installOrcaHost(config));
   } else if (args[0] === 'stop') {
     const dataDir = await canonicalDataDir(config.dataDir).catch((error) => {
       if (error.code !== 'ENOENT') throw error;

@@ -5,7 +5,11 @@ import { ZodError } from 'zod';
 import { ApiError, type ErrorEnvelope } from '../../shared/contracts/errors.ts';
 import type { Logger } from '../lib/logger.ts';
 
-export type HttpEnv = { Variables: { correlationId: string } };
+export type HttpEnv = {
+  Variables: { correlationId: string };
+  /** Set by the authenticated in-process Orca channel only. */
+  Bindings: { remoteOrca?: boolean };
+};
 
 /** Gives each request a correlation id, returned in `details.correlationId` of an internal error and written to the log. */
 export function correlation(): MiddlewareHandler<HttpEnv> {

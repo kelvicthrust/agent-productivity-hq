@@ -1,13 +1,14 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Outlet } from 'react-router';
 import { useBootstrap } from '../lib/bootstrap';
-import { isOrcaPanel } from '../lib/orcaPanel';
+import { isOrcaPanel, remoteOrcaHost } from '../lib/orcaPanel';
 import { isPaseoBrowser } from '../lib/paseoBrowser';
 import { PaseoBrowserStatus } from './PaseoBrowserStatus';
 import { RouteLoading } from './RouteState';
 import { useRouteFocus } from './useRouteFocus';
 
 function OrcaDashboard() {
+  const host = remoteOrcaHost();
   const bootstrap = useBootstrap();
   if (bootstrap.data) return <Outlet />;
   return (
@@ -17,9 +18,10 @@ function OrcaDashboard() {
       ) : (
         <>
           <h1 className="font-display text-title-page text-ink">Couldn’t connect to HQ</h1>
-          <p role="alert" className="text-copy text-ink-muted">
-            Start standalone Agent Productivity HQ on this Mac at 127.0.0.1:4317. Check that its
-            version matches the plugin, then retry.
+          <p role="alert" className="text-copy text-ink-muted [overflow-wrap:anywhere]">
+            {host
+              ? `Check Tailscale and SSH access to ${host}. Make sure the HQ helper and dashboard installed there match this plugin’s version, then retry.`
+              : 'Make sure the HQ helper and dashboard installed on this Mac match this plugin’s version, then retry.'}
           </p>
           <Button label="Retry" variant="secondary" onClick={() => void bootstrap.refetch()} />
         </>

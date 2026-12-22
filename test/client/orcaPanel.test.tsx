@@ -96,29 +96,55 @@ it('leaves browser requests on fetch even if a bridge exists', async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
-it('starts at HQ, explains offline recovery and routes to setup inside the panel', async () => {
-  const original = window.location.href;
-  const router = createAppRouter();
-  expect(router.state.location.pathname).toBe('/hq');
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  request.mockRejectedValueOnce(new Error('offline'));
-  render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByText(/127\.0\.0\.1:4317/)).toBeTruthy();
-  const body = JSON.stringify({
-    setupComplete: false,
-    timezone: 'America/Los_Angeles',
-    today: '2026-11-04',
-    lookbackStart: '2025-11-05',
-    issues: [],
-  });
-  request.mockResolvedValueOnce({ status: 200, body }).mockRejectedValue(new Error('no discovery'));
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByRole('heading', { level: 1, name: /^Setup/ })).toBeTruthy();
-  expect(router.state.location.pathname).toBe('/setup');
-  expect(window.location.href).toBe(original);
-  router.dispose();
-});
+it.each(['', 'sample-host.example.ts.net'])(
+  'explains offline recovery and routes to setup for host "%s"',
+  async (host) => {
+    vi.stubGlobal('__HQ_ORCA_HOST__', host);
+    const original = window.location.href;
+    const router = createAppRouter();
+    expect(router.state.location.pathname).toBe('/hq');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    request.mockRejectedValueOnce(new Error('offline'));
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('HQ helper');
+    expect(alert.textContent).not.toContain('4317');
+    if (host) {
+      expect(alert.textContent).toContain(host);
+      expect(alert.textContent).toContain('SSH');
+      expect(alert.textContent).not.toContain('this Mac');
+    } else {
+      expect(alert.textContent).toContain('this Mac');
+      expect(alert.textContent).not.toContain('SSH');
+    }
+    const body = JSON.stringify({
+      setupComplete: false,
+      timezone: 'America/Los_Angeles',
+      today: '2026-11-04',
+      lookbackStart: '2025-11-05',
+      issues: [],
+    });
+    request
+      .mockResolvedValueOnce({ status: 200, body })
+      .mockRejectedValue(new Error('no discovery'));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { level: 1, name: /^Setup/ })).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/setup');
+    const banner = screen.getByRole('banner');
+    if (host) {
+      expect(banner.textContent).toContain('HQ host');
+      expect(banner.textContent).toContain('sample-host');
+      expect(banner.textContent).not.toContain('This machine');
+      expect(screen.getByText(/“this machine”/).textContent).toContain(host);
+    } else {
+      expect(banner.textContent).toContain('This machine');
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(original);
+    router.dispose();
+  },
+);

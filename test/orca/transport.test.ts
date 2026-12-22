@@ -1,0 +1,258 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createWorkerHandler } from '../../plugins/orca-agent-productivity/worker.ts';
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', () => ({ spawn }));
+const stat = vi.hoisted(() => vi.fn());
+vi.mock('node:fs', () => ({ lstatSync: stat }));
+vi.mock('node:os', () => ({ userInfo: () => ({ uid: 501, homedir: '/Users/HQ Owner' }) }));
+const version = '1.8.0';
+const target = 'owner@mini.tailnet.ts.net';
+const request = { method: 'POST', url: '/api/setup/reset', body: '{"confirmed":true}' };
+const caller = {
+  panel: { id: 'panel-1', surface: 'panel', contributionId: 'hq' },
+  signal: new AbortController().signal,
+};
+const unavailable = /^Agent Productivity HQ is unavailable\.$/;
+
+function helper() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    pid: 721,
+    kill: vi.fn(() => true),
+  });
+  spawn.mockReturnValueOnce(child);
+  return child;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  spawn.mockReset();
+  stat.mockReset();
+});
+
+it('pins the SSH transport and sends validated operations only over stdin', async () => {
+  vi.useFakeTimers();
+  const child = helper();
+  const handle = createWorkerHandler(version, target);
+  const writes = vi.spyOn(child.stdin, 'write');
+  const first = handle(request, caller);
+  const second = handle({ method: 'GET', url: '/api/hq' }, caller);
+  expect(spawn).toHaveBeenCalledTimes(1);
+  const [command, args, options] = spawn.mock.calls[0]!;
+  expect(command).toBe('/usr/bin/ssh');
+  expect(args).toEqual(
+    expect.arrayContaining([
+      '-T',
+      '-F',
+      '/dev/null',
+      '-a',
+      '-x',
+      'BatchMode=yes',
+      'ClearAllForwardings=yes',
+      'StrictHostKeyChecking=yes',
+      'UpdateHostKeys=no',
+      'ConnectTimeout=10',
+    ]),
+  );
+  expect(args.slice(-3)).toEqual([
+    '--',
+    target,
+    'exec "$HOME/Library/Application Support/agent-productivity-cli/orca/1.8.0/connect"',
+  ]);
+  expect(options.stdio).toEqual(['pipe', 'pipe', 'ignore']);
+  expect(options.env.NODE_OPTIONS).toBeUndefined();
+  expect(writes.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    { id: 1, version, remote: true, request },
+    { id: 2, version, remote: true, request: { method: 'GET', url: '/api/hq' } },
+  ]);
+  const reply = Buffer.from(
+    '{"id":2,"status":200,"body":"ü"}\n{"id":1,"status":409,"body":"{}"}\n',
+  );
+  const cut = reply.indexOf('ü') + 1;
+  child.stdout.write(reply.subarray(0, cut));
+  child.stdout.write(reply.subarray(cut));
+  expect(await second).toEqual({ status: 200, body: 'ü' });
+  expect(await first).toEqual({ status: 409, body: '{}' });
+  vi.advanceTimersByTime(19_999);
+  expect(child.kill).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(child.kill).toHaveBeenCalledOnce();
+});
+
+it('denies invalid callers, targets, paths, canceled and oversized frames before spawning', async () => {
+  const handle = createWorkerHandler(version, target);
+  for (const value of [
+    '-oProxyCommand=x',
+    'mini',
+    'owner@host.net',
+    'owner@ts.net',
+    'owner@single.ts.net',
+    'u@host.tail.ts.net\n',
+    'u@host.tail.ts.net;id',
+    'u@host..ts.net',
+    'u@-mini.tail.ts.net',
+  ]) {
+    await expect(createWorkerHandler(version, value)(request, caller)).rejects.toThrow(unavailable);
+  }
+  await expect(createWorkerHandler('1.2.3/$HOME', target)(request, caller)).rejects.toThrow(
+    unavailable,
+  );
+  await expect(
+    handle(request, { ...caller, panel: { ...caller.panel, contributionId: 'other' } }),
+  ).rejects.toThrow(unavailable);
+  await expect(handle(request, { ...caller, signal: AbortSignal.abort() })).rejects.toThrow(
+    unavailable,
+  );
+  for (const input of [
+    { ...request, url: '/api/paseo-handoff' },
+    { ...request, target },
+    { ...request, body: JSON.stringify('ü'.repeat(32750)) },
+  ]) {
+    await expect(handle(input, caller)).rejects.toThrow(unavailable);
+  }
+  expect(spawn).not.toHaveBeenCalled();
+});
+
+it('pins local execution to an owner-private installation with no SSH fallback', async () => {
+  const handle = createWorkerHandler(version, '');
+  const path =
+    '/Users/HQ Owner/Library/Application Support/agent-productivity-cli/orca/1.8.0/connect';
+  function valid(file: string) {
+    return {
+      mode: file.includes('agent-productivity-cli') ? 0o700 : 0o755,
+      uid: 501,
+      isFile: () => file === path,
+      isDirectory: () => file !== path,
+    };
+  }
+  stat.mockImplementation(() => {
+    throw new Error('missing helper');
+  });
+  await expect(handle(request, caller)).rejects.toThrow(unavailable);
+  for (const [suffix, change] of [
+    ['Library', { mode: 0o775 }],
+    ['Application Support', { uid: 502 }],
+    ['agent-productivity-cli', { mode: 0o755 }],
+    ['orca', { isDirectory: () => false }],
+    ['connect', { isFile: () => false }],
+    ['connect', { mode: 0o600 }],
+  ] as const) {
+    stat.mockImplementation((file: string) =>
+      file.endsWith(suffix) ? { ...valid(file), ...change } : valid(file),
+    );
+    await expect(handle(request, caller)).rejects.toThrow(unavailable);
+  }
+  expect(spawn).not.toHaveBeenCalled();
+  stat.mockImplementation(valid);
+  const child = helper();
+  const pending = handle(request, caller);
+  expect(spawn).toHaveBeenCalledExactlyOnceWith(path, [], {
+    cwd: '/Users/HQ Owner',
+    env: { HOME: '/Users/HQ Owner', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  child.emit('exit', 1);
+  await expect(pending).rejects.toThrow(unavailable);
+});
+
+it('closes a stalled process on deadline and never replays a lost write', async () => {
+  vi.useFakeTimers();
+  const handle = createWorkerHandler(version, target);
+  const child = helper();
+  const writes = vi.spyOn(child.stdin, 'write');
+  const pending = handle(request, caller);
+  vi.advanceTimersByTime(115_000);
+  await expect(pending).rejects.toThrow(unavailable);
+  expect(child.kill).toHaveBeenCalledOnce();
+  expect(writes).toHaveBeenCalledOnce();
+  expect(spawn).toHaveBeenCalledOnce();
+  const next = helper();
+  const send = vi.spyOn(next.stdin, 'write');
+  const read = handle({ method: 'GET', url: '/api/hq' }, caller);
+  child.emit('close', 1);
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    JSON.stringify({ id: 2, version, remote: true, request: { method: 'GET', url: '/api/hq' } }) +
+      '\n',
+  );
+  next.stdout.write('{"id":2,"status":200,"body":"{}"}\n');
+  expect(await read).toEqual({ status: 200, body: '{}' });
+  next.emit('exit', 0);
+});
+
+it('discards a canceled reply without disrupting live calls and closes on the last cancellation', async () => {
+  const child = helper();
+  const handle = createWorkerHandler(version, target);
+  const first = new AbortController();
+  const read = handle({ method: 'GET', url: '/api/hq' }, { ...caller, signal: first.signal });
+  const write = handle(request, caller);
+  first.abort();
+  await expect(read).rejects.toThrow(unavailable);
+  expect(child.kill).not.toHaveBeenCalled();
+  child.stdout.write('{"id":1,"error":true}\n{"id":2,"status":204,"body":""}\n');
+  expect(await write).toEqual({ status: 204, body: '' });
+  const second = new AbortController();
+  const pending = handle(request, { ...caller, signal: second.signal });
+  second.abort();
+  await expect(pending).rejects.toThrow(unavailable);
+  expect(child.kill).toHaveBeenCalledOnce();
+});
+
+it('closes without exposing diagnostics on protocol and connection failures', async () => {
+  const handle = createWorkerHandler(version, target);
+  for (const event of [
+    'error',
+    'exit',
+    'stdin',
+    'stdout',
+    'oversize',
+    'invalid',
+    'redirect',
+    'unknown-id',
+    'extra-key',
+    'utf8',
+    'reply-error',
+  ]) {
+    const child = helper();
+    const pending = handle(request, caller);
+    const id = spawn.mock.calls.length;
+    const diagnostic = new Error('private diagnostic');
+    if (event === 'error') child.emit('error', diagnostic);
+    if (event === 'exit') child.emit('exit', 1);
+    if (event === 'stdin' || event === 'stdout') child[event].emit('error', diagnostic);
+    if (event === 'oversize') child.stdout.write(Buffer.alloc(1024 * 1024 + 1));
+    if (event === 'invalid') child.stdout.write('private log\n');
+    if (event === 'utf8') child.stdout.write(Buffer.from([255, 10]));
+    if (event === 'redirect')
+      child.stdout.write(JSON.stringify({ id, status: 302, body: '' }) + '\n');
+    if (event === 'unknown-id')
+      child.stdout.write(JSON.stringify({ id: id + 1, status: 200, body: '' }) + '\n');
+    if (event === 'extra-key')
+      child.stdout.write(JSON.stringify({ id, status: 200, body: '', token: 'secret' }) + '\n');
+    if (event === 'reply-error') child.stdout.write(JSON.stringify({ id, error: true }) + '\n');
+    await expect(pending).rejects.toThrow(unavailable);
+    if (event === 'reply-error') child.emit('exit', 1);
+    expect(child.kill).toHaveBeenCalledTimes(event === 'exit' || event === 'reply-error' ? 0 : 1);
+  }
+});
+
+it('forces a stalled helper to exit only while its original child handle remains live', async () => {
+  vi.useFakeTimers();
+  const handle = createWorkerHandler(version, target);
+  for (const exits of [true, false]) {
+    const child = helper();
+    const controller = new AbortController();
+    const pending = handle(request, { ...caller, signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toThrow(unavailable);
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+    if (exits) child.emit('exit', 0);
+    vi.advanceTimersByTime(1_000);
+    if (exits) expect(child.kill).toHaveBeenCalledOnce();
+    else expect(child.kill).toHaveBeenLastCalledWith('SIGKILL');
+  }
+});

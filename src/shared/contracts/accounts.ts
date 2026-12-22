@@ -7,6 +7,16 @@ export { AccountReport } from './account-report.ts';
 export const AccountParam = z.enum(['github', 'chatgpt', 'claude']);
 export const DisconnectableAccount = z.enum(['github', 'chatgpt']);
 
+/** Both the Codex reply and the remote panel must agree on the only permitted device page. */
+export const ChatgptDeviceOffer = z.object({
+  verificationUri: z.literal('https://auth.openai.com/codex/device'),
+  userCode: z
+    .string()
+    .min(4)
+    .max(32)
+    .regex(/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/),
+});
+
 export const ConnectResponse = z.object({
   loginId: z.string().nullable().optional(),
   mode: z.enum(['existing', 'browser', 'device']).optional(),
