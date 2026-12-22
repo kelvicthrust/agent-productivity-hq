@@ -3,6 +3,7 @@ import { Dialog } from '@astryxdesign/core/Dialog';
 import { useRef, useState } from 'react';
 import { ApiRequestError } from '../../lib/api';
 import { SOURCES_COPY } from '../../lib/copy';
+import { isOrcaPanel } from '../../lib/orcaPanel';
 import { resetSetup } from '../../lib/setup';
 import { clearShown, HQ_HOOKS_PROMPT_KEY } from '../../lib/shownOnce';
 
@@ -36,7 +37,8 @@ export function ResetApp() {
     }
     clearShown(HQ_HOOKS_PROMPT_KEY);
     // A fresh document drops the query cache and reads the reset bootstrap.
-    window.location.replace('/setup');
+    if (isOrcaPanel()) window.location.reload();
+    else window.location.replace('/setup');
   }
 
   return (

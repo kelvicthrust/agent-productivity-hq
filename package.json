@@ -13,6 +13,7 @@
     "dev": "vite",
     "build": "NODE_ENV=production vite build",
     "pack:cli": "node scripts/pack-cli.ts",
+    "pack:orca": "NODE_ENV=production node scripts/pack-orca.ts",
     "pack:paseo": "node scripts/pack-paseo.ts",
     "test:cli-package": "node scripts/test-cli-package.ts",
     "test:paseo-package": "node scripts/test-paseo-package.ts",

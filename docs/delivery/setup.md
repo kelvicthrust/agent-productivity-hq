@@ -75,6 +75,36 @@ the corresponding empty states.
 `pnpm start` serves `dist/client` in the foreground. Stop with Ctrl+C and restart from the same
 checkout with the same settings. Run `pnpm build` again after client changes.
 
+## Try the Orca development panel
+
+Use Orca Desktop 1.4.274 or later on the same trusted, single-user Apple Silicon Mac as
+standalone HQ. This development build uses the standalone dashboard's data and permissions.
+Anyone who can use the panel can also manage HQ, including resetting its data and changing
+Claude Code hooks. Only use it with trusted Orca clients and local processes.
+
+1. [Build and start standalone HQ](#install-and-run) from this checkout. Leave it running on
+   `127.0.0.1:4317`. If Paseo owns the data folder, leave that service alone and use Paseo.
+   Its managed listener cannot serve the Orca panel.
+2. In another terminal at the repository root, run `pnpm pack:orca`, then
+   `orca plugin validate dist/orca` and `orca plugin inspect dist/orca`.
+3. In Orca, choose **Settings → Plugins → Add plugin → From a folder**. Select the generated
+   `dist/orca` folder. Review the access prompt before installing. The Node worker runs with
+   your macOS account's full access. It requests no additional Orca capabilities.
+4. Open **Agent HQ** in the right sidebar. A new data folder opens Setup. Otherwise, HQ shows
+   the same live roster and reports as the standalone dashboard. For provider sign-in, click
+   the link in the panel to open the provider in your browser.
+
+If the panel cannot connect, check the standalone URL and make sure its version matches the
+plugin, then choose **Retry**. The version check detects incompatible services but cannot prove
+which program owns the port. The worker only forwards supported dashboard requests to that fixed
+address. Orca limits requests to 64 KiB and replies to 1 MiB including JSON overhead. If a report
+exceeds the limit, narrow its date range. Closing the panel discards its navigation state.
+
+To remove the panel, uninstall Agent HQ from Orca's plugin settings. The standalone service keeps
+running until you stop it. To check changes, run `pnpm test:e2e test/e2e/orca.spec.ts` with the
+project's Playwright browser installed. This test simulates Orca and loopback transport and uses
+HQ's API with a temporary database. Check the installed panel separately in Orca Desktop.
+
 ## Connect Work Review
 
 Select the **Work Review** card in **Overview** or open **Delivery → Work Review**. Choose the dates you want to cover and select
