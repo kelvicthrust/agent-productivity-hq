@@ -1,7 +1,14 @@
 import type { ComponentType } from 'react';
-import { createBrowserRouter, Navigate, useLocation, type RouteObject } from 'react-router';
+import {
+  createBrowserRouter,
+  createMemoryRouter,
+  Navigate,
+  useLocation,
+  type RouteObject,
+} from 'react-router';
 import { OverviewRoute } from '../features/overview/route';
 import { SetupRoute } from '../features/setup/route';
+import { isOrcaPanel } from '../lib/orcaPanel';
 import { isPaseoBrowser, PASEO_BROWSER_BASENAME } from '../lib/paseoBrowser';
 import { NotFoundRoute } from './NotFoundRoute';
 import { RootLayout } from './RootLayout';
@@ -67,8 +74,10 @@ export const appRoutes: RouteObject[] = [
   },
 ];
 
-export const createAppRouter = () =>
-  createBrowserRouter(
+export function createAppRouter() {
+  if (isOrcaPanel()) return createMemoryRouter(appRoutes, { initialEntries: ['/hq'] });
+  return createBrowserRouter(
     appRoutes,
     isPaseoBrowser() ? { basename: PASEO_BROWSER_BASENAME } : undefined,
   );
+}

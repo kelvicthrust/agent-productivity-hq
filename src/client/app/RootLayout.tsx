@@ -1,8 +1,32 @@
+import { Button } from '@astryxdesign/core/Button';
 import { Outlet } from 'react-router';
 import { useBootstrap } from '../lib/bootstrap';
+import { isOrcaPanel } from '../lib/orcaPanel';
 import { isPaseoBrowser } from '../lib/paseoBrowser';
 import { PaseoBrowserStatus } from './PaseoBrowserStatus';
+import { RouteLoading } from './RouteState';
 import { useRouteFocus } from './useRouteFocus';
+
+function OrcaDashboard() {
+  const bootstrap = useBootstrap();
+  if (bootstrap.data) return <Outlet />;
+  return (
+    <main className="mx-auto flex max-w-[44.5rem] flex-col items-start gap-3 px-4 pt-6">
+      {bootstrap.isFetching ? (
+        <RouteLoading />
+      ) : (
+        <>
+          <h1 className="font-display text-title-page text-ink">Couldn’t connect to HQ</h1>
+          <p role="alert" className="text-copy text-ink-muted">
+            Start standalone Agent Productivity HQ on this Mac at 127.0.0.1:4317. Check that its
+            version matches the plugin, then retry.
+          </p>
+          <Button label="Retry" variant="secondary" onClick={() => void bootstrap.refetch()} />
+        </>
+      )}
+    </main>
+  );
+}
 
 function PaseoDashboard() {
   const bootstrap = useBootstrap();
@@ -15,5 +39,6 @@ function PaseoDashboard() {
 /** The one place the page title and route focus are handled: above the review shell and Setup, so neither layout owns it. */
 export function RootLayout() {
   useRouteFocus();
+  if (isOrcaPanel()) return <OrcaDashboard />;
   return isPaseoBrowser() ? <PaseoDashboard /> : <Outlet />;
 }

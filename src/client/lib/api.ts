@@ -6,6 +6,7 @@ import {
   PASEO_HANDOFF_PATH,
 } from '../../shared/contracts/browser-handoff';
 import { ErrorEnvelope, type ErrorCode } from '../../shared/contracts/errors';
+import { isOrcaPanel, panelRequest } from './orcaPanel';
 
 // The one place the browser talks to the server (ESLint fences `fetch` to this file). Every response is parsed with the
 // shared zod contract, so a server that drifts from docs/tech/local-api.md fails loudly here instead of rendering
@@ -166,15 +167,19 @@ async function request<T>(
     }
   }
   if (options.signal) init.signal = options.signal;
+  const body = method === 'GET' ? undefined : JSON.stringify(options.body ?? {});
   if (method !== 'GET') {
     headers['Content-Type'] = 'application/json';
     headers['X-Agent-Productivity-Request'] = '1';
-    init.body = JSON.stringify(options.body ?? {});
+    init.body = body;
   }
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = isOrcaPanel()
+      ? await panelRequest(method, url, body, options.signal)
+      : await fetch(url, init);
   } catch (error) {
+    if (isOrcaPanel()) options.signal?.throwIfAborted();
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ApiRequestError('network', 'Agent Productivity HQ could not be reached.', {
       retryable: true,

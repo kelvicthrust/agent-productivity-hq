@@ -15,6 +15,7 @@ import {
 import { useBootstrap } from '../../../lib/bootstrap';
 import { SOURCES_COPY, STATUS_TEXT } from '../../../lib/copy';
 import { formatWhen } from '../../../lib/format';
+import { isOrcaPanel } from '../../../lib/orcaPanel';
 import { invalidateServerState } from '../../../lib/queryClient';
 import { ACCOUNTS_COPY } from './copy';
 import { messageOf } from './data';
@@ -191,7 +192,7 @@ export function ChatgptRow({ card }: { card: Account }) {
       });
       // The page the owner asked for opens in its own tab. A browser may refuse a tab opened after a request, so the panel keeps
       // the page's link too.
-      if (authUrl) window.open(authUrl, '_blank', 'noopener,noreferrer');
+      if (authUrl && !isOrcaPanel()) window.open(authUrl, '_blank', 'noopener,noreferrer');
     } else {
       setProblem(ACCOUNTS_COPY.fallback);
     }
