@@ -30,7 +30,11 @@ If the browser cannot open, use the URL printed in the terminal. Add `--no-open`
 The launcher keeps its runtime files under `~/Library/Application Support/agent-productivity-cli/`,
 separate from the [data directory](#data-directory). Clearing the npm cache leaves those files in place.
 
-To stop a dashboard started from Terminal, add `stop` at the end of the command. Use
+Repeated Terminal launches for the same data folder reuse a verified, matching service.
+If two launches start together, both should print the same local address. Closing a browser
+tab leaves the service running. The launcher does not add a login item.
+
+To stop a dashboard started from Terminal, use the same package version and add `stop` at the end of the command. Use
 the same `AGENT_PRODUCTIVITY_DATA_DIR` if you set one at launch. The command preserves your data.
 Stop a server started from source with Ctrl+C in its terminal. For a Paseo-managed server, disable
 the plugin from **Settings → Plugins** on the daemon host.
@@ -313,6 +317,16 @@ Set `AGENT_PRODUCTIVITY_DATA_DIR` to select a different directory. The app creat
 `logs/agent-productivity.log`, the ownership database `agent-productivity-lock.sqlite` and the
 running instance details in `agent-productivity.lock`. Work Review also keeps `work-review-codex/`, a content-free Codex startup cache that is safe to delete (see the [Work Review contract](../tech/data-and-sources.md#work-review)). Keep using the same directory to resume your
 existing setup. Select an empty directory for a fresh start.
+
+For the packaged Terminal launcher, use a private directory owned by your macOS user.
+Specify the real directory instead of a symbolic link. While starting, the launcher writes
+a private `agent-productivity-launch-<id>.json` file. The running service uses
+`agent-productivity-service.json` for [local control](../tech/local-api.md#terminal-service-control).
+It contains a secret. Keep it out of shared diagnostics. If startup is interrupted, retry with
+the same package and folder. If ownership cannot be confirmed, keep the files for inspection.
+Never stop a process based on a port number or delete a lock to force a second start.
+If a stop request cannot be confirmed, HQ checks whether the same service is still advertised.
+Wait for shutdown and check the original dashboard before deciding whether to retry.
 
 After Setup, normal startup reads the installation host's Codex, Claude Code, and Antigravity CLI
 history and starts the configured integrations. GitHub can reuse an existing `gh` sign-in, and

@@ -443,6 +443,30 @@ it('drops the saved preference of the removed Claude background-work switch on s
 });
 
 describe('one instance per data directory', () => {
+  it('marks CLI ownership before listening and preserves a changed diagnostic on shutdown', async () => {
+    const config = tempConfig();
+    let marker;
+    const server = await boot(config, {
+      cli: true,
+      listen: async () => {
+        marker = JSON.parse(readFileSync(config.lockPath, 'utf8'));
+        return { close: (done) => done?.() };
+      },
+    });
+    try {
+      expect(marker).toMatchObject({ cli: true, version: 2, port: config.port });
+      const contender = fakeListen();
+      await expect(
+        boot({ ...config, port: config.port + 1 }, { cli: true, listen: contender.listen }),
+      ).rejects.toBeInstanceOf(AlreadyRunningError);
+      expect(contender.calls).toEqual([]);
+      writeFileSync(config.lockPath, 'replacement');
+    } finally {
+      await server.shutdown();
+    }
+    expect(readFileSync(config.lockPath, 'utf8')).toBe('replacement');
+  });
+
   async function contender(dataDir: string, port: number, children: ChildProcess[]) {
     const child = spawn(
       process.execPath,

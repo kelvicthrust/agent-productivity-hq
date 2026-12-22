@@ -204,6 +204,23 @@ Versions are the current lines found in research (2026-11-06). Exact versions ar
 
 ESLint import boundaries enforce the "may depend on" column. Processes: one Node process, plus a short-lived `codex app-server` child during a ChatGPT read. The Paseo daemon, GitHub and OpenAI are external systems.
 
+### Packaged Terminal service
+
+The [Terminal launcher](packages/cli/bin/agent-productivity-hq.js) starts or reuses one local
+service for the selected data folder. The [runtime installer](packages/cli/bin/runtime.js)
+stages a private copy by version and build digest. The [launch record](packages/cli/bin/launch-intent.js)
+binds a unique operation to that copy, the selected directory, port and planned socket before
+the child starts. Concurrent children compete for the existing SQLite directory lease. Only
+the winner opens the dashboard database. Its diagnostic carries `cli: true` before listening,
+so a competing launcher waits for [authenticated discovery](docs/tech/local-api.md#terminal-service-control).
+
+The [service](packages/cli/bin/service.js) holds a single persistent Terminal claim across
+repeated opens. An authenticated stop seals the service against new opens, withdraws discovery
+and drains the dashboard before the lease is released. The [lifecycle](packages/cli/bin/lifecycle.js)
+also models temporary client connections and a 60-second idle grace period. Only Terminal uses
+the service control channel today. Paseo retains its managed child and Orca still connects to
+the standalone browser API. A source checkout keeps its foreground process and Ctrl+C lifecycle.
+
 ### Annotated tree (proposed; nothing exists yet)
 
 ```text

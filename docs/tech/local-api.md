@@ -20,6 +20,23 @@ to the reading HQ saved: its own scheduled ChatGPT account read for Codex, and t
 Claude plan check. The explicit per-provider action uses the selected Codex or Claude Code sign-in.
 Antigravity has no direct check: its limits come only from Paseo and are otherwise unavailable.
 
+### Terminal service control
+
+The packaged launcher uses a [private Unix socket](../../packages/cli/bin/local-control.js)
+for open and stop. Neither operation is an HTTP endpoint on the browser port. The caller and
+service trust the same local macOS account. The data folder, socket folder and service record
+must belong to that account and be private. Each start has a new launch ID, instance ID and
+secret. The record binds protocol, package version, mode, port, data folder and filesystem
+identities to that instance. Recovery mode keeps the recovery page and stop available.
+
+The service proves its identity before the caller sends an authenticated operation. Each
+connection carries one operation. Challenges and replies are bound to the operation and
+record. A stale or replaced endpoint, missing proof or mismatched version cannot authorize
+a stop. The launcher rechecks discovery after an unconfirmed stop and reports uncertainty
+without repeating the operation. The secret stays in the private record and process memory. Never attach that file
+to a report. Browser and plugin callers have no access to these control operations through
+the dashboard API.
+
 ### Native Paseo reports
 
 The Paseo plugin calls `dashboard.native` on the selected host with daemon management permission.

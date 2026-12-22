@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import { execFile, fork } from 'node:child_process';
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { childEnvironment } from '../runtime/app/src/server/lib/child-environment.js';
 import { loadConfig } from '../runtime/app/src/server/lib/config.js';
 import { contactControl, readControl } from './local-control.js';
 import { existingDashboard } from './reuse.js';
+import { canonicalDataDir, createIntent, finishIntent } from './launch-intent.js';
+import { packageVersion } from './runtime.js';
 
 const exec = promisify(execFile);
 const usage = 'Usage: agent-productivity-hq [--no-open | stop]';
@@ -24,88 +24,39 @@ function checkPlatform() {
   }
 }
 
-async function requirePrivateDirectory(path) {
-  const stat = await lstat(path);
-  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) {
-    throw new Error(
-      `Agent Productivity HQ needs a private directory owned by your account at ${path}.`,
-    );
-  }
-}
-
-async function installedService() {
-  const source = dirname(import.meta.dirname);
-  const { name, version } = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
-  if (
-    name !== '@kelvicthrust/agent-productivity-hq' ||
-    !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/.test(version)
-  ) {
-    throw new Error('Invalid Agent Productivity HQ package.');
-  }
-  const home = await realpath(homedir());
-  const support = join(home, 'Library', 'Application Support');
-  await mkdir(support, { recursive: true });
-  const parent = await realpath(support);
-  if (parent !== support)
-    throw new Error(`Use a local application support directory at ${support}.`);
-  const root = join(parent, 'agent-productivity-cli');
-  await mkdir(root, { mode: 0o700, recursive: true });
-  await requirePrivateDirectory(root);
-  const release = join(root, version);
-  try {
-    await requirePrivateDirectory(release);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    const stage = await mkdtemp(join(root, '.install-'));
-    try {
-      const copy = join(stage, 'package');
-      await mkdir(copy, { mode: 0o700 });
-      for (const name of [
-        'bin',
-        'runtime',
-        'node_modules',
-        'package.json',
-        'LICENSE',
-        'THIRD-PARTY-NOTICES.txt',
-      ]) {
-        await cp(join(source, name), join(copy, name), { recursive: true });
-      }
-      try {
-        await rename(copy, release);
-      } catch (error) {
-        if (!['ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;
-        await requirePrivateDirectory(release);
-      }
-    } finally {
-      await rm(stage, { recursive: true, force: true });
-    }
-  }
-  return join(release, 'bin', 'service.js');
-}
-
-async function launch(service, config) {
+async function launch(intent) {
+  const { service, dataDir, port, id } = intent;
   const env = childEnvironment({
     ...process.env,
-    AGENT_PRODUCTIVITY_DATA_DIR: config.dataDir,
-    AGENT_PRODUCTIVITY_PORT: String(config.port),
+    AGENT_PRODUCTIVITY_DATA_DIR: dataDir,
+    AGENT_PRODUCTIVITY_PORT: String(port),
   });
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
-  const child = fork(service, [], {
-    cwd: dirname(dirname(service)),
-    detached: true,
-    env,
-    execArgv: [],
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-  });
+  let child;
+  try {
+    child = fork(service, [id], {
+      cwd: dirname(dirname(service)),
+      detached: true,
+      env,
+      execArgv: [],
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+  } catch (error) {
+    await finishIntent(intent);
+    throw error;
+  }
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
-      child.kill('SIGTERM');
+      // Cancel only our own startup channel. A ready service can already have other callers.
+      if (child.connected) child.disconnect();
+      child.unref();
       reject(new Error('Agent Productivity HQ did not become ready within 20 seconds.'));
     }, 20_000);
     child.once('error', (error) => {
       clearTimeout(timeout);
-      reject(error);
+      if (child.pid === undefined) void finishIntent(intent).then(() => reject(error), reject);
+      else reject(error);
     });
     child.once('exit', (code) => {
       clearTimeout(timeout);
@@ -121,17 +72,30 @@ async function launch(service, config) {
 }
 
 async function openOrStart(config) {
-  const existing = await existingDashboard(config.dataDir);
+  const version = await packageVersion();
+  const existing = await existingDashboard(config.dataDir, version);
   if (existing) return existing;
 
-  const result = await launch(await installedService(), config);
-  if (result.kind === 'ready') return result.url;
+  const intent = await createIntent(config, version);
+  const result = await launch(intent);
+  if (result.kind === 'ready') {
+    const control = await readControl(intent.dataDir, version);
+    const url =
+      result.launchId === intent.id &&
+      control?.launchId === intent.id &&
+      (await contactControl(control));
+    if (url) return url;
+    throw new Error('Cannot verify the new HQ service. Check its data folder and retry.');
+  }
   if (result.kind === 'busy') {
     for (let deadline = Date.now() + 8000; Date.now() < deadline;) {
-      const url = await existingDashboard(config.dataDir);
+      const url = await existingDashboard(config.dataDir, version);
       if (url) return url;
       await sleep(200);
     }
+    throw new Error(
+      'Another HQ instance is starting or using this folder. Retry or stop it with the version that launched it.',
+    );
   }
   throw new Error(result.message);
 }
@@ -149,10 +113,14 @@ try {
   if (args[0] === '--help') {
     console.log(usage);
   } else if (args[0] === 'stop') {
-    const control = await readControl(config.dataDir);
+    const dataDir = await canonicalDataDir(config.dataDir).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    const control = dataDir && (await readControl(dataDir, await packageVersion()));
     if (!control || !(await contactControl(control, true))) {
       throw new Error(
-        'No running instance started by this command was found for the selected data directory.',
+        'No running instance started by this command was found for the selected data directory. Use the version that started it.',
       );
     }
     console.log('Agent Productivity HQ stopped.');

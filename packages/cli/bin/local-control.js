@@ -1,95 +1,339 @@
-import { createHmac, randomUUID } from 'node:crypto';
-import { lstat, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { createConnection, createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 
-const controlFile = (dataDir) => join(dataDir, 'agent-productivity-cli.json');
+const controlFile = (dataDir) => join(dataDir, 'agent-productivity-service.json');
+const nonce = () => randomBytes(32).toString('hex');
+const hex = /^[a-f0-9]{64}$/;
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const identity = (stat) => `${stat.dev}:${stat.ino}`;
+const stat = (path) => lstatSync(path, { bigint: true });
 
-// A control record copied with the database cannot authenticate for the original data directory.
-export async function controlToken(dataDir, secret) {
-  return createHmac('sha256', secret)
-    .update(await realpath(dataDir))
+function requireValid(ok) {
+  if (!ok) throw new Error('Agent Productivity HQ service identity could not be verified.');
+}
+
+function privateIdentity(path, kind) {
+  const item = stat(path);
+  requireValid(item.uid === BigInt(process.getuid()));
+  if (kind === 'directory') {
+    requireValid(item.isDirectory() && (item.mode & 0o777n) === 0o700n);
+  } else {
+    requireValid(kind === 'socket' ? item.isSocket() : item.isFile() && item.size <= 8192n);
+    requireValid(item.nlink === 1n && (item.mode & 0o777n) === 0o600n);
+  }
+  return identity(item);
+}
+
+// Open no-follow and check the descriptor too. A replacement record with the
+// same contents must not authorize a stop or be removed by an older process.
+function readRecord(dataDir) {
+  const directoryIdentity = privateIdentity(dataDir, 'directory');
+  const file = controlFile(dataDir);
+  const recordIdentity = privateIdentity(file, 'file');
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    requireValid(identity(fstatSync(fd, { bigint: true })) === recordIdentity);
+    const bytes = readFileSync(fd, 'utf8');
+    let item;
+    try {
+      item = JSON.parse(bytes);
+    } catch {
+      throw new Error('Invalid private HQ service record. Check the data folder before retrying.');
+    }
+    requireValid(
+      item.protocol === 1 &&
+        item.state === 'ready' &&
+        (item.mode === 'normal' || item.mode === 'recovery') &&
+        typeof item.version === 'string' &&
+        item.version.length > 0 &&
+        typeof item.launchId === 'string' &&
+        uuid.test(item.launchId) &&
+        typeof item.instanceId === 'string' &&
+        uuid.test(item.instanceId) &&
+        item.path === `/tmp/agent-productivity-${item.launchId}/control.sock` &&
+        typeof item.secret === 'string' &&
+        hex.test(item.secret) &&
+        Number.isInteger(item.port) &&
+        item.port > 0 &&
+        item.port <= 65535 &&
+        item.dataDir === dataDir &&
+        item.directoryIdentity === directoryIdentity &&
+        item.recordIdentity === recordIdentity,
+    );
+    return { item, bytes };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function readControl(dataDir, version) {
+  try {
+    const folder = realpathSync(dataDir);
+    requireValid(
+      folder === dataDir ||
+        (process.platform === 'darwin' &&
+          folder === dataDir.replace(/^\/(tmp|var)\//, '/private/$1/')),
+    );
+    const { item, bytes } = readRecord(folder);
+    requireValid(
+      item.version === version &&
+        item.parentIdentity === privateIdentity(dirname(item.path), 'directory') &&
+        item.socketIdentity === privateIdentity(item.path, 'socket'),
+    );
+    return Object.freeze({ ...item, bytes });
+  } catch {
+    return null;
+  }
+}
+
+function current(control) {
+  const latest = readControl(control.dataDir, control.version);
+  return (
+    latest !== null &&
+    latest.bytes === control.bytes &&
+    latest.path === control.path &&
+    latest.port === control.port
+  );
+}
+
+async function publish(intent, mode, path, parentIdentity, socketIdentity, retirePending) {
+  const checkOwnership = () =>
+    requireValid(
+      privateIdentity(intent.dataDir, 'directory') === intent.directoryIdentity &&
+        realpathSync(intent.dataDir) === intent.dataDir &&
+        privateIdentity(dirname(path), 'directory') === parentIdentity &&
+        privateIdentity(path, 'socket') === socketIdentity,
+    );
+  checkOwnership();
+  const file = controlFile(intent.dataDir);
+  const temporary = file + '.' + intent.id;
+  const fd = openSync(temporary, 'wx', 0o600);
+  const recordIdentity = identity(fstatSync(fd, { bigint: true }));
+  try {
+    const item = {
+      protocol: 1,
+      state: 'ready',
+      mode,
+      launchId: intent.id,
+      instanceId: randomUUID(),
+      version: intent.version,
+      dataDir: intent.dataDir,
+      directoryIdentity: intent.directoryIdentity,
+      path,
+      parentIdentity,
+      socketIdentity,
+      recordIdentity,
+      port: intent.port,
+      secret: nonce(),
+    };
+    const bytes = JSON.stringify(item) + '\n';
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+    // Keep the operation-bound staging file private until pending-state cleanup succeeds.
+    // If interrupted here, only the canonical record can be discovered.
+    await retirePending?.();
+    checkOwnership();
+    requireValid(privateIdentity(temporary, 'file') === recordIdentity);
+    // Only the lease holder reaches publication. A crashed predecessor can
+    // leave a record behind, but a foreign or malformed file stays untouched.
+    try {
+      readRecord(intent.dataDir);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    renameSync(temporary, file);
+    return Object.freeze({ ...item, bytes });
+  } catch (error) {
+    if (privateIdentity(temporary, 'file') === recordIdentity) unlinkSync(temporary);
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// One exchange per connection. Only random challenges leave either process
+// before authentication. The MAC binds both nonces to the exact ready record,
+// direction and Terminal operation. No reusable bearer credential is sent.
+function proof(control, ...fields) {
+  return createHmac('sha256', control.secret)
+    .update(JSON.stringify([control.bytes, ...fields]))
     .digest('hex');
 }
 
-export async function readControl(dataDir) {
-  try {
-    const path = controlFile(dataDir);
-    const stat = await lstat(path);
-    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) return null;
-    const control = JSON.parse(await readFile(path, 'utf8'));
-    if (
-      typeof control.path !== 'string' ||
-      !/^\/tmp\/agent-productivity-[a-z\d]{6}\/control\.sock$/i.test(control.path) ||
-      typeof control.secret !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(control.secret)
-    ) {
-      return null;
-    }
-    const folder = await lstat(dirname(control.path));
-    const socket = await lstat(control.path);
-    if (
-      folder.isDirectory() &&
-      folder.uid === process.getuid() &&
-      (folder.mode & 0o077) === 0 &&
-      socket.isSocket() &&
-      socket.uid === process.getuid()
-    ) {
-      return { path: control.path, token: await controlToken(dataDir, control.secret) };
-    }
-  } catch {
-    // Before first launch or after a stopped instance, there is no control socket.
-  }
-  return null;
+function valid(value, expected) {
+  return hex.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
 }
 
-export async function publishControl(dataDir, control) {
-  const path = controlFile(dataDir);
-  const temporary = `${path}.${randomUUID()}`;
-  try {
-    await writeFile(temporary, `${JSON.stringify(control)}\n`, { flag: 'wx', mode: 0o600 });
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+function exchange(socket, receive, timeout) {
+  let pending = '';
+  const deadline = setTimeout(() => socket.destroy(), timeout);
+  socket.once('close', () => clearTimeout(deadline));
+  socket.on('error', () => socket.destroy());
+  socket.setEncoding('utf8');
+  socket.on('data', (chunk) => {
+    pending += chunk;
+    if (pending.length > 160) return socket.destroy();
+    if (!pending.includes('\n')) return;
+    if (pending.indexOf('\n') !== pending.length - 1) return socket.destroy();
+    const frame = pending.slice(0, -1);
+    pending = '';
+    receive(frame);
+  });
 }
 
-export async function removeControl(dataDir) {
-  await rm(controlFile(dataDir), { force: true });
+function accept(socket, control, stop) {
+  const server = nonce();
+  let client;
+  let used = false;
+  exchange(
+    socket,
+    (frame) => {
+      if (used || !current(control)) return socket.destroy();
+      if (!client) {
+        if (!hex.test(frame)) return socket.destroy();
+        client = frame;
+        socket.write(server + ' ' + proof(control, 'server', client, server) + '\n');
+        return;
+      }
+      const match = /^(open|stop) ([0-9a-f]{64})$/.exec(frame);
+      if (!match || !valid(match[2], proof(control, 'terminal', client, server, match[1]))) {
+        return socket.destroy();
+      }
+      used = true;
+      const finish = () => socket.end(proof(control, 'done', client, server, match[1]) + '\n');
+      if (match[1] === 'open') finish();
+      else Promise.resolve(stop()).then(finish, () => socket.destroy());
+    },
+    7000,
+  );
 }
 
 export async function contactControl(control, stop = false) {
-  if (!control) return null;
-  return new Promise((resolve) => {
-    const action = request(
-      {
-        socketPath: control.path,
-        method: stop ? 'POST' : 'GET',
-        path: '/',
-        headers: { authorization: `Bearer ${control.token}` },
-        signal: AbortSignal.timeout(stop ? 7000 : 1000),
-      },
-      (response) => {
-        if (stop || response.statusCode !== 200) {
-          response.resume();
-          resolve(stop ? response.statusCode === 204 : null);
+  const failure = stop ? false : null;
+  if (!control || !current(control)) return failure;
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(control.path);
+    const client = nonce();
+    const action = stop ? 'stop' : 'open';
+    let server;
+    let confirmed = false;
+    socket.once('close', () => {
+      if (confirmed) return;
+      if (stop && server) {
+        const state = current(control) ? 'is still advertised' : 'is no longer advertised';
+        reject(
+          new Error(
+            `Could not confirm the stop request. The original HQ service ${state}. Check its status before retrying.`,
+          ),
+        );
+      } else resolve(failure);
+    });
+    exchange(
+      socket,
+      (frame) => {
+        if (!server) {
+          const match = /^([0-9a-f]{64}) ([0-9a-f]{64})$/.exec(frame);
+          if (
+            !match ||
+            !valid(match[2], proof(control, 'server', client, match[1])) ||
+            !current(control)
+          ) {
+            return socket.destroy();
+          }
+          server = match[1];
+          socket.write(action + ' ' + proof(control, 'terminal', client, server, action) + '\n');
           return;
         }
-        let body = '';
-        response.setEncoding('utf8');
-        response.on('error', () => resolve(null));
-        response.on('close', () => resolve(null));
-        response.on('data', (chunk) => {
-          body += chunk;
-          if (body.length > 128) action.destroy();
-        });
-        response.on('end', () => {
-          const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(body);
-          resolve(match && Number(match[1]) <= 65535 ? body : null);
-        });
+        if (
+          valid(frame, proof(control, 'done', client, server, action)) &&
+          (stop || current(control))
+        ) {
+          confirmed = true;
+          resolve(stop ? true : `http://127.0.0.1:${control.port}`);
+        }
+        socket.destroy();
       },
+      stop ? 7000 : 1000,
     );
-    action.on('error', () => resolve(null));
-    action.end();
+    socket.write(client + '\n');
   });
+}
+
+// Call only while holding the data directory lease. Node unlinks the path
+// passed to listen() on close, so never bind directly to the public name.
+export async function listenControl(intent, mode, stop, beforePublish) {
+  const { socketDir, dataDir } = intent;
+  requireValid(
+    uuid.test(intent.id) &&
+      socketDir === '/tmp/agent-productivity-' + intent.id &&
+      realpathSync(dataDir) === dataDir &&
+      privateIdentity(dataDir, 'directory') === intent.directoryIdentity,
+  );
+  const path = join(socketDir, 'control.sock');
+  const staging = join(socketDir, randomBytes(12).toString('hex'));
+  let control;
+  let socketIdentity;
+  let closed = false;
+  mkdirSync(socketDir, { mode: 0o700 });
+  const parentIdentity = privateIdentity(socketDir, 'directory');
+  const server = createServer((socket) => {
+    if (closed || !control) socket.destroy();
+    else accept(socket, control, stop);
+  });
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    server.close();
+    const owned = control && current(control);
+    if (owned) unlinkSync(controlFile(dataDir));
+    try {
+      if (privateIdentity(socketDir, 'directory') !== parentIdentity) return false;
+      if (socketIdentity) {
+        if (privateIdentity(path, 'socket') !== socketIdentity) return false;
+        unlinkSync(path);
+      }
+      rmdirSync(socketDir);
+      return !control || owned;
+    } catch (error) {
+      if (error.code && !['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error;
+      return false;
+    }
+  }
+
+  try {
+    server.listen(staging);
+    await once(server, 'listening');
+    chmodSync(staging, 0o600);
+    socketIdentity = privateIdentity(staging, 'socket');
+    renameSync(staging, path);
+    control = await publish(intent, mode, path, parentIdentity, socketIdentity, beforePublish);
+    requireValid(current(control));
+    return {
+      close,
+      launchId: intent.id,
+      closed: new Promise((resolve) => server.once('close', resolve)),
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
 }
