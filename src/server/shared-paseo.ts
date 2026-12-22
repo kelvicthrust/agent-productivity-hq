@@ -113,7 +113,7 @@ export function connectionApp(app: Hono<HttpEnv>, claims: SharedClaims, owner?: 
   guarded.all('*', async (c) => {
     const read = claims.paseoRead();
     if (!read || (owner && owner !== read)) return c.body(null, 503);
-    const response = await app.fetch(c.req.raw);
+    const response = await app.request(c.req.raw);
     return claims.paseoRead() === read ? response : c.body(null, 503);
   });
   return guarded;

@@ -28,13 +28,17 @@ describe('the preview command and this machine', () => {
     expect(preview).toMatch(/scriptedAdapter\(/);
   });
 
-  it('passes the real host through the two production startup paths', () => {
+  it('passes the real host through source, packaged and legacy managed startup', () => {
     const live = code(read('src/server/live.ts'));
     expect(live).toMatch(/const home = homedir\(\)/);
     expect(live).toMatch(/const env = process\.env/);
     expect(live).toMatch(/local:\s*\{\s*env,\s*home\s*\}/);
     const main = code(read('src/server/main.ts'));
     expect(main).toMatch(/\bboot\(config,\s*liveBootDeps\(\)\)/);
+    const service = code(read('packages/cli/bin/service.js'));
+    expect(service).toMatch(
+      /\bboot\(config,\s*\{\s*\.\.\.liveBootDeps\(\),\s*cli:\s*true,\s*shared/,
+    );
     const managed = code(read('src/server/managed.ts'));
     expect(managed).toMatch(
       /\bboot\(config,\s*\{\s*\.\.\.liveBootDeps\(\),\s*\.\.\.\(startup\.remote\s*\?\s*\{\}\s*:\s*paseoBootDeps\(readPaseo\)\),\s*version,\s*managed:\s*true,\s*remote:\s*startup\.remote/,

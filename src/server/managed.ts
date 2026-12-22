@@ -60,7 +60,7 @@ const reply = (message: Parameters<NonNullable<typeof process.send>>[0]) =>
 
 const stop = new AbortController();
 const requestStop = () => stop.abort();
-const reads = paseoReads(stop.signal, reply);
+const { read: readPaseo, receive } = paseoReads(stop.signal, reply);
 process.once('SIGINT', requestStop);
 process.once('SIGTERM', requestStop);
 process.once('disconnect', requestStop);
@@ -68,7 +68,7 @@ process.on('message', (message: unknown) => {
   if (message && typeof message === 'object' && 'type' in message && message.type === 'stop') {
     requestStop();
   } else {
-    reads.receive(message);
+    receive(message);
   }
 });
 
@@ -88,7 +88,7 @@ try {
   const config = loadConfig();
   const server = await boot(config, {
     ...liveBootDeps(),
-    ...(startup.remote ? {} : paseoBootDeps(reads.read)),
+    ...(startup.remote ? {} : paseoBootDeps(readPaseo)),
     version,
     managed: true,
     remote: startup.remote,

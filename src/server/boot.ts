@@ -1024,8 +1024,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
       if (shared) {
         const hooks = appDeps?.hookIngest && createHookIngestApp(appDeps, appDeps.hookIngest);
         await bind((request) => {
-          if (shared.browserEnabled()) return app.fetch(request);
-          return hooks?.fetch(request) ?? new Response(null, { status: 404 });
+          if (shared.browserEnabled()) return app.request(request);
+          return hooks?.request(request) ?? new Response(null, { status: 404 });
         }, config.port);
       } else if (!managed) {
         await bind(app.fetch, config.port);
