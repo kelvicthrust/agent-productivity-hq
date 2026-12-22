@@ -14,8 +14,8 @@ export function orcaSignIns() {
       if (reply.status < 200 || reply.status >= 300) return;
       const { method, url } = request as { method: string; url: string };
       if (method === 'POST' && url === '/api/setup/reset') return pending.clear();
-      const match = /^\/api\/accounts\/(chatgpt|github)\/(connect|disconnect)(?:\/([\w-]+))?$/.exec(
-        url,
+      const match = url.match(
+        /^\/api\/accounts\/(chatgpt|github)\/(connect|disconnect)(?:\/([\w-]+))?$/,
       );
       if (!match) return;
       const account = match[1]!;
