@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile, fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+  symlink,
+} from 'node:fs/promises';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -92,9 +103,26 @@ try {
   await getHealth(url);
   print('npx launches from an unrelated directory, coalesces ownership, and serves the dashboard');
 
+  const state = 'agent-productivity-service.json';
+  const ready = JSON.parse(await readFile(join(data, state), 'utf8'));
+  assert.equal(ready.state, 'ready');
+  assert.equal(ready.mode, 'normal');
+  assert.equal(ready.version, version);
+  assert.equal(ready.port, port);
+  assert.equal(
+    (await readdir(data)).some((name) => name.startsWith('agent-productivity-launch-')),
+    false,
+  );
+  const alias = join(scratch, 'redirected-data');
+  await symlink(data, alias);
+  env['AGENT_PRODUCTIVITY_DATA_DIR'] = alias;
+  await assert.rejects(stop(), /directory|folder/i);
+  await assert.rejects(npx('--no-open'), /directory|folder/i);
+  await getHealth(url);
+  print('redirected data paths cannot open or stop the service');
+
   const clone = join(scratch, 'cloned-data');
-  await mkdir(clone);
-  const state = 'agent-productivity-cli.json';
+  await mkdir(clone, { mode: 0o700 });
   await copyFile(join(data, state), join(clone, state));
   await chmod(join(clone, state), 0o600);
   env['AGENT_PRODUCTIVITY_DATA_DIR'] = clone;
@@ -124,7 +152,10 @@ require('node:module').syncBuiltinESMExports();`,
   print('browser launch failure keeps the usable URL in stdout');
 
   await rm(cache, { recursive: true, force: true });
-  const installed = join(home, 'Library', 'Application Support', 'agent-productivity-cli', version);
+  const installs = join(home, 'Library', 'Application Support', 'agent-productivity-cli');
+  const builds = (await readdir(installs)).filter((name) => name.startsWith(version + '-'));
+  assert.equal(builds.length, 1);
+  const installed = join(installs, builds[0]!);
   const stylesheet = /href="([^"]+\.css)"/.exec(page)?.[1];
   assert.ok(stylesheet, 'Dashboard links to a CSS bundle');
   const asset = await fetch(new URL(stylesheet, url));
@@ -135,7 +166,12 @@ require('node:module').syncBuiltinESMExports();`,
   await getHealth(url);
   assert.match((await stop()).stdout, /Agent Productivity HQ stopped/);
   await assertStopped(url);
+  assert.ok(!(await readdir(data)).includes(state));
+  await assert.rejects(lstat('/tmp/agent-productivity-' + ready.launchId), { code: 'ENOENT' });
   assert.equal((await npx('--no-open')).stdout.trim(), url);
+  const restarted = JSON.parse(await readFile(join(data, state), 'utf8'));
+  assert.notEqual(restarted.instanceId, ready.instanceId);
+  assert.notEqual(restarted.launchId, ready.launchId);
   await getHealth(url);
   await stop();
   print('dashboard survives caller exit and cache removal, then stops and restarts cleanly');
@@ -161,9 +197,9 @@ require('node:module').syncBuiltinESMExports();`,
   });
   managedClosed = once(managed, 'close');
   const deadline = AbortSignal.timeout(15_000);
-  const ready = once(managed, 'message', { signal: deadline });
+  const managedReady = once(managed, 'message', { signal: deadline });
   managed.send({ type: 'start', version });
-  assert.equal((await ready)[0].type, 'ready');
+  assert.equal((await managedReady)[0].type, 'ready');
   assert.equal(
     JSON.parse(await readFile(join(data, 'agent-productivity.lock'), 'utf8')).managed,
     true,

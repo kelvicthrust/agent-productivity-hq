@@ -1,12 +1,10 @@
-import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { createServer } from 'node:http';
 import { AlreadyRunningError, boot } from '../runtime/app/src/server/boot.js';
 import { loadConfig } from '../runtime/app/src/server/lib/config.js';
 import { liveBootDeps } from '../runtime/app/src/server/live.js';
-import { controlToken, publishControl, removeControl } from './local-control.js';
+import { readIntent, finishIntent } from './launch-intent.js';
+import { createLifecycle } from './lifecycle.js';
+import { listenControl } from './local-control.js';
+import { packageVersion } from './runtime.js';
 
 const reply = (message) =>
   new Promise((resolve) => {
@@ -14,79 +12,75 @@ const reply = (message) =>
     else resolve();
   });
 
+function requireLauncher() {
+  if (!process.connected) throw new Error('HQ startup was cancelled.');
+}
+
+let intent;
 let dashboard;
 let control;
-let ownsControl = false;
-let socketDirectory;
-const removeSocketDirectory = () =>
-  socketDirectory && rm(socketDirectory, { recursive: true, force: true });
-let shutdown;
-const secret = randomBytes(32).toString('hex');
+const lifecycle = createLifecycle(async () => {
+  try {
+    // Unpublish while holding the lease, before boot shuts down the browser,
+    // drains accepted work and releases SQLite. Keep the stop reply writable.
+    if (control?.close() === false) throw new Error('HQ left changed service files in place.');
+  } finally {
+    await dashboard?.shutdown();
+  }
+});
+
+// The existing shutdown deadline can leave unfinished writers holding the
+// lease until process exit. Let the authenticated reply flush before exiting.
+function shutdown(signal = false) {
+  const done = signal ? lifecycle.shutdown() : lifecycle.stopTerminal();
+  if (lifecycle.phase === 'draining') {
+    const exit = async (code) => {
+      await control?.closed;
+      process.exit(code);
+    };
+    void done.then(
+      () => exit(0),
+      () => exit(1),
+    );
+  }
+  return done;
+}
 
 try {
   const config = loadConfig();
-  dashboard = await boot(config, liveBootDeps());
+  intent = await readIntent(config, await packageVersion());
+  requireLauncher();
+  lifecycle.acquireTerminal();
+  dashboard = await boot(config, { ...liveBootDeps(), cli: true });
   if (dashboard.mode === 'already_running') throw new AlreadyRunningError(null, config.lockPath);
-
-  const stop = () =>
-    (shutdown ??= (async () => {
-      // Remove our record while the application still owns its data-directory lease.
-      try {
-        await removeControl(config.dataDir);
-      } finally {
-        ownsControl = false;
-        await dashboard.shutdown();
-      }
-    })());
-
-  const token = await controlToken(config.dataDir, secret);
-  control = createServer((request, response) => {
-    if (request.url !== '/' || request.headers.authorization !== `Bearer ${token}`) {
-      response.writeHead(403).end();
-      return;
-    }
-    if (request.method === 'POST') {
-      void stop().then(
-        () => response.writeHead(204).end(() => control.close()),
-        () => response.writeHead(500).end(() => control.close()),
-      );
-    } else if (request.method === 'GET' && !shutdown) {
-      response.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
-      response.end(dashboard.url);
-    } else {
-      response.writeHead(405).end();
-    }
-  });
-  // macOS limits Unix socket paths to 103 bytes, so use a short private directory.
-  socketDirectory = await mkdtemp('/tmp/agent-productivity-');
-  const path = join(socketDirectory, 'control.sock');
-  control.once('close', () => {
-    void removeSocketDirectory().catch(() => {
-      process.exitCode = 1;
-    });
-  });
-  control.listen(path);
-  await once(control, 'listening');
-  await publishControl(config.dataDir, { path, secret });
-  ownsControl = true;
+  requireLauncher();
+  control = await listenControl(
+    intent,
+    dashboard.mode,
+    () => shutdown(),
+    async () => {
+      const pending = intent;
+      intent = undefined;
+      await finishIntent(pending);
+      requireLauncher();
+    },
+  );
   for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => {
-      control.close();
-      control.closeAllConnections();
-      void stop().catch(() => {
-        process.exitCode = 1;
-      });
-    });
+    process.once(signal, () => shutdown(true));
   }
-  await reply({ kind: 'ready', url: dashboard.url });
+  await reply({ kind: 'ready', url: dashboard.url, launchId: control.launchId });
 } catch (error) {
-  control?.close();
-  await removeSocketDirectory();
-  if (ownsControl) await removeControl(loadConfig().dataDir);
-  await dashboard?.shutdown();
+  // Always settle both resources. A failed cleanup must not hide a boot error
+  // or strand a lease holder when startup failed.
+  const cleanup = await Promise.allSettled([
+    lifecycle.shutdown(),
+    ...(intent ? [finishIntent(intent)] : []),
+  ]);
+  const failed = cleanup.some((result) => result.status === 'rejected');
+  const message = error instanceof Error ? error.message : String(error);
   await reply({
-    kind: error instanceof AlreadyRunningError && !error.managed ? 'busy' : 'error',
-    message: error instanceof Error ? error.message : String(error),
+    kind: !failed && error instanceof AlreadyRunningError && !error.managed ? 'busy' : 'error',
+    message: failed ? message + ' Check the private service files before retrying.' : message,
   });
   process.exitCode = 1;
 } finally {

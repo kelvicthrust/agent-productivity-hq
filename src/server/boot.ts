@@ -205,6 +205,8 @@ export interface BootDeps {
   version?: string;
   /** A managed child must own the data and finish normal startup before reporting readiness. */
   managed?: boolean;
+  /** The packaged Terminal service has a private control channel even before it reports ready. */
+  cli?: boolean;
   /** Also bind an ephemeral loopback backend for Tailscale Serve, with its own request guards. */
   remote?: TailscaleAccess;
   /** The built SPA; `null` serves the API only. Default: config.staticDir. */
@@ -322,14 +324,19 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
 
   const lock =
     deps.directoryLease ??
-    acquireInstanceLock(config.lockPath, { port: config.port, now, managed });
+    acquireInstanceLock(config.lockPath, {
+      port: config.port,
+      now,
+      managed,
+      cli: deps.cli === true,
+    });
   if (!lock.ok) {
     // Another copy holds this data folder. The common case is the same port: that copy is bound to it, so there is nothing to serve
     // and this process says so and exits (TECH › Failure modes). Only when this process's own port is a different one and is free
     // does it serve the already-running page, and it still never opens the database.
     const holder = lock.holder;
     if (holder?.managed) throw new AlreadyRunningError(null, config.lockPath, true);
-    if (managed || holder === null || holder.port === config.port)
+    if (deps.cli || managed || holder === null || holder.port === config.port)
       throw new AlreadyRunningError(holder?.port ?? null, config.lockPath);
     const pointer = createAlreadyRunningApp({
       port: config.port,

@@ -11,6 +11,7 @@ export interface LockInfo {
   startedAt: string;
   version?: 2;
   managed?: true;
+  cli?: true;
 }
 
 export interface InstanceLease {
@@ -34,7 +35,7 @@ function readLock(path: string): LockInfo | null {
     const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
     if (parsed && typeof parsed === 'object') {
       const item = parsed as Partial<LockInfo>;
-      const { pid, port, startedAt, version, managed } = item;
+      const { pid, port, startedAt, version, managed, cli } = item;
       if (
         typeof pid === 'number' &&
         Number.isSafeInteger(pid) &&
@@ -49,7 +50,9 @@ function readLock(path: string): LockInfo | null {
           pid,
           port,
           startedAt,
-          ...(version === 2 ? { version, ...(managed === true ? { managed } : {}) } : {}),
+          ...(version === 2
+            ? { version, ...(managed === true ? { managed } : cli === true ? { cli } : {}) }
+            : {}),
         };
       }
     }
@@ -100,7 +103,7 @@ function publish(
 
 export function acquireInstanceLock(
   path: string,
-  info: { port: number; now?: () => number; managed?: boolean },
+  info: { port: number; now?: () => number; managed?: boolean; cli?: boolean },
 ): LockResult {
   const lease = tryDirectoryLock(join(dirname(path), 'agent-productivity-lock.sqlite'));
   if (lease === null) {
@@ -108,18 +111,20 @@ export function acquireInstanceLock(
     return { ok: false, holder: holder?.version === 2 && isAlive(holder.pid) ? holder : null };
   }
 
+  let diagnostic: string | null;
   try {
     const result = publish(path, {
       pid: process.pid,
       port: info.port,
       startedAt: new Date((info.now ?? Date.now)()).toISOString(),
       version: 2,
-      ...(info.managed ? { managed: true } : {}),
+      ...(info.managed ? { managed: true } : info.cli ? { cli: true } : {}),
     });
     if (!result.published) {
       lease.close();
       return { ok: false, holder: result.holder };
     }
+    diagnostic = diagnosticInode(path);
   } catch (error) {
     lease.close();
     throw error;
@@ -130,7 +135,8 @@ export function acquireInstanceLock(
     release: () => {
       if (!lease.isOpen) return;
       try {
-        rmSync(path, { force: true });
+        // Another actor may have changed the diagnostic while we held the SQLite lease.
+        if (diagnostic && diagnosticInode(path) === diagnostic) rmSync(path, { force: true });
       } finally {
         lease.close();
       }
