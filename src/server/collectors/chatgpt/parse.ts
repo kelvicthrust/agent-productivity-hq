@@ -1,3 +1,4 @@
+import { ChatgptDeviceOffer } from '../../../shared/contracts/accounts.ts';
 import type { DailyBucket, RateLimitInput } from '../../db/queries/accounts.ts';
 
 // What the Codex app-server's answers become. Synthetic fixtures exercise the supported field shapes.
@@ -179,6 +180,15 @@ export interface LoginOffer {
   loginId: string;
   /** The ChatGPT sign-in address the browser opens. Always an https address. */
   authUrl: string;
+}
+
+/** Remote sign-in has no browser callback. Never forward the provider reply itself. */
+export function parseDeviceLoginOffer(result: unknown) {
+  if (!isRecord(result) || result['type'] !== 'chatgptDeviceCode') return null;
+  const { loginId, userCode, verificationUrl } = result;
+  if (typeof loginId !== 'string' || loginId.trim() === '' || loginId.length > 200) return null;
+  const checked = ChatgptDeviceOffer.safeParse({ userCode, verificationUri: verificationUrl });
+  return checked.success ? { loginId, ...checked.data } : null;
 }
 
 /**

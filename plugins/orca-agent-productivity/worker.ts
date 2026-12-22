@@ -1,146 +1,227 @@
-// Copied into the plugin without the app's dependency tree. The packager pins this version.
+import { spawn } from 'node:child_process';
+import { lstatSync } from 'node:fs';
+import { userInfo } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import {
+  type Caller,
+  DEADLINE_MS,
+  operation,
+  REPLY_LIMIT,
+  REQUEST_LIMIT,
+  validateSshTarget,
+} from '../../src/shared/orca-request.ts';
+
+export { createHqHandler } from '../../src/shared/orca-request.ts';
+
+// Both values are pinned at packaging time. Only the local build uses an empty target.
 const VERSION = '__HQ_VERSION__';
-const ORIGIN = 'http://127.0.0.1:4317';
-const MAX_BYTES = 1024 * 1024 - 4096; // Leave room for Orca's JSON envelope.
-const encoder = new TextEncoder();
+const TARGET = '__HQ_SSH_TARGET__';
 
-type Caller = {
-  panel: { id: string; surface: string; contributionId: string };
+type Reply = { status: number; body: string };
+type Pending = {
   signal: AbortSignal;
-};
-type Operation = { method: string; url: string; body?: string };
-type Send = (url: string, init: RequestInit) => Promise<Response>;
-
-// The standalone dashboard only. Usage group keys encode owner/name as one segment,
-// and GitHub's opaque PR node ids may contain base64 punctuation.
-const link = /^\/api\/prs\/(?:[\w-]|%2[BbFf]|%3[Dd])+\/links\/[1-9]\d*$/;
-const routes: Record<string, RegExp[]> = {
-  GET: [
-    /^\/api\/(?:bootstrap|hq|overview|series|year|models|records|sources)$/,
-    /^\/api\/hq\/claude-hooks$/,
-    /^\/api\/work-review(?:\/(?:account|automation))?$/,
-    /^\/api\/prs(?:\/(?:[\w-]|%2[BbFf]|%3[Dd])+)?$/,
-    /^\/api\/usage\/(?:categories|groups)$/,
-    /^\/api\/usage\/groups\/(?:__unknown|__untracked|[\w-]+%2[Ff][\w.-]+)\/roots$/,
-    /^\/api\/repos(?:\/discover)?$/,
-    /^\/api\/refresh\/[1-9]\d*$/,
-    /^\/api\/accounts\/(?:github|chatgpt)\/connect\/[\w-]+$/,
-    /^\/api\/accounts\/claude\/usage-capture\/preview$/,
-  ],
-  POST: [
-    /^\/api\/(?:refresh|repos)$/,
-    /^\/api\/repos\/[\w-]+\/[\w.-]+\/recheck$/,
-    /^\/api\/accounts\/(?:github|chatgpt)\/(?:connect|disconnect)$/,
-    /^\/api\/accounts\/claude\/plan-limits\/check$/,
-    /^\/api\/work-review\/(?:account\/disconnect|automation|generate)$/,
-    /^\/api\/setup\/(?:discover|complete|reset)$/,
-  ],
-  PUT: [
-    link,
-    /^\/api\/(?:hq\/claude-hooks|accounts\/github\/app|accounts\/claude\/usage-capture)$/,
-  ],
-  DELETE: [link, /^\/api\/repos\/[\w-]+\/[\w.-]+$/],
+  finish(reply?: Reply): void;
 };
 
-const fits = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength <= MAX_BYTES;
-
-function operation(input: unknown): Operation {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error();
-  if (Object.keys(input).some((key) => !['method', 'url', 'body'].includes(key))) throw new Error();
-  const { method, url, body } = input as Operation;
-  if (
-    typeof method !== 'string' ||
-    !Object.hasOwn(routes, method) ||
-    typeof url !== 'string' ||
-    url.includes('#') ||
-    !fits({ method, url, body })
-  )
-    throw new Error();
-  if (body !== undefined) {
-    if (method === 'GET' || typeof body !== 'string') throw new Error();
-    JSON.parse(body);
+function connect(version: string, target: string) {
+  if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw new Error();
+  const { uid, homedir } = userInfo();
+  if (!isAbsolute(homedir)) throw new Error();
+  const path = [
+    'Library',
+    'Application Support',
+    'agent-productivity-cli',
+    'orca',
+    version,
+    'connect',
+  ];
+  const env = { HOME: homedir, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+  const stdio = ['pipe', 'pipe', 'ignore'] as const;
+  if (target !== '') {
+    return spawn(
+      '/usr/bin/ssh',
+      [
+        '-T',
+        '-a',
+        '-x',
+        '-F',
+        '/dev/null',
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ClearAllForwardings=yes',
+        '-o',
+        'StrictHostKeyChecking=yes',
+        '-o',
+        'UpdateHostKeys=no',
+        '-o',
+        'ConnectTimeout=10',
+        '--',
+        validateSshTarget(target),
+        `exec "$HOME/${path.join('/')}"`,
+      ],
+      {
+        cwd: homedir,
+        env: { ...env, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK },
+        stdio: [...stdio],
+      },
+    );
   }
-  const target = new URL(ORIGIN + url);
-  // Never authorize a path after normalization (dot segments, backslashes, controls).
-  if (
-    target.origin !== ORIGIN ||
-    target.pathname + target.search !== url ||
-    !routes[method]?.some((route) => route.test(target.pathname))
-  )
-    throw new Error();
-  return { method, url, body };
+
+  // Reject redirected or writable components before executing anything as the user.
+  let file = homedir;
+  for (const component of ['', ...path]) {
+    file = join(file, component);
+    const stat = lstatSync(file);
+    const privatePath =
+      component !== '' && component !== 'Library' && component !== 'Application Support';
+    if (
+      stat.uid !== uid ||
+      (stat.mode & (privatePath ? 0o077 : 0o022)) !== 0 ||
+      (component === 'connect' ? !stat.isFile() || !(stat.mode & 0o100) : !stat.isDirectory())
+    )
+      throw new Error();
+  }
+  return spawn(file, [], { cwd: homedir, env, stdio: [...stdio] });
 }
 
-async function call(send: Send, { method, url, body }: Operation, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (method !== 'GET') {
-    headers['Content-Type'] = 'application/json';
-    headers['X-Agent-Productivity-Request'] = '1';
-  }
-  const response = await send(ORIGIN + url, {
-    method,
-    body,
-    headers,
-    signal,
-    redirect: 'error',
-    credentials: 'omit',
-  });
-  if (response.redirected || (response.status >= 300 && response.status < 400)) throw new Error();
-  const result = { status: response.status, body: '' };
-  if (!response.body) return result;
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let bytes = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > MAX_BYTES) throw new Error();
-    result.body += decoder.decode(value, { stream: true });
-  }
-  result.body += decoder.decode();
-  if (!fits(result)) throw new Error();
-  return result;
+function replyFrom(line: Buffer) {
+  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line));
+  const { id, status, body, error } = value;
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error();
+  const fields = Object.keys(value).length;
+  if (error === true && fields === 2) return { id };
+  if (
+    fields !== 3 ||
+    !Number.isInteger(status) ||
+    status < 200 ||
+    status >= 600 ||
+    (status >= 300 && status < 400) ||
+    typeof body !== 'string' ||
+    Buffer.byteLength(JSON.stringify({ status, body })) > REPLY_LIMIT - 4096
+  )
+    throw new Error();
+  return { id, reply: { status, body } };
 }
 
-export function createHqHandler(version: string, send: Send = fetch) {
-  return async (input: unknown, { panel, signal }: Caller) => {
-    const controller = new AbortController();
+function session(version: string, target: string, detach: () => void) {
+  const child = connect(version, target);
+  const pending = new Map<number, Pending>();
+  let idle: NodeJS.Timeout | undefined;
+  let closed = false;
+  let exited = false;
+  let killTimer: NodeJS.Timeout | undefined;
+
+  function onExit() {
+    exited = true;
+    clearTimeout(killTimer);
+    close();
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    detach();
+    clearTimeout(idle);
+    for (const call of pending.values()) call.finish();
+    pending.clear();
+    child.stdin.destroy();
+    child.stdout.destroy();
+    // Signal only our own still-live process. Never signal the separate HQ service.
+    if (!exited && child.pid !== undefined && child.kill('SIGTERM')) {
+      killTimer = setTimeout(() => {
+        if (!exited) child.kill('SIGKILL');
+      }, 1_000).unref();
+    }
+  }
+
+  function checkDemand() {
+    if (pending.size === 0) idle = setTimeout(close, 20_000);
+    else if ([...pending.values()].every(({ signal }) => signal.aborted)) close();
+  }
+
+  child.on('error', close);
+  child.once('exit', onExit);
+  child.once('close', onExit);
+  child.stdin.on('error', close);
+  child.stdout.on('error', close);
+  child.stdout.once('end', close);
+  const frame = Buffer.alloc(REPLY_LIMIT);
+  let used = 0;
+  child.stdout.on('data', (chunk: Buffer) => {
     try {
-      if (panel?.surface !== 'panel' || panel.contributionId !== 'hq') {
-        throw new Error();
+      let start = 0;
+      while (start < chunk.length && !closed) {
+        const newline = chunk.indexOf(10, start);
+        const end = newline < 0 ? chunk.length : newline;
+        if (used + end - start > REPLY_LIMIT) throw new Error();
+        used += chunk.copy(frame, used, start, end);
+        if (newline < 0) return;
+        const { id, reply } = replyFrom(frame.subarray(0, used));
+        used = 0;
+        start = end + 1;
+        const call = pending.get(id);
+        if (!call) throw new Error();
+        pending.delete(id);
+        call.finish(reply);
+        checkDemand();
       }
-      const request = operation(input);
-      const deadline = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(115_000)]);
-      // A compatibility check on a trusted Mac, not authentication of the process on this port.
-      const probe = await call(send, { method: 'GET', url: '/api/health' }, deadline);
-      const health = JSON.parse(probe.body);
-      if (
-        probe.status !== 200 ||
-        health.status !== 'ok' ||
-        health.version !== version ||
-        !Number.isSafeInteger(health.schemaVersion)
-      )
-        throw new Error();
-      const result = await call(send, request, deadline);
-      if (
-        result.status === 200 &&
-        request.url.split('?')[0] === '/api/bootstrap' &&
-        JSON.parse(result.body).paseoManaged
-      )
-        throw new Error();
-      return result;
     } catch {
-      // Stop any unread stream. Never echo URLs, payloads or transport errors, or retry writes.
-      controller.abort();
+      close();
+    }
+  });
+
+  return (id: number, line: string, signal: AbortSignal) =>
+    new Promise<Reply>((resolve, reject) => {
+      if (closed || pending.size >= 64) return reject(new Error());
+      clearTimeout(idle);
+      const deadline = setTimeout(close, DEADLINE_MS);
+      // Keep a canceled id until its reply arrives if other calls still own this session.
+      function abort() {
+        reject(new Error());
+        checkDemand();
+      }
+      signal.addEventListener('abort', abort, { once: true });
+      pending.set(id, {
+        signal,
+        finish(reply) {
+          clearTimeout(deadline);
+          signal.removeEventListener('abort', abort);
+          if (reply) resolve(reply);
+          else reject(new Error());
+        },
+      });
+      try {
+        child.stdin.write(line);
+      } catch {
+        close();
+      }
+    });
+}
+
+export function createWorkerHandler(version: string, target: string) {
+  let active: ReturnType<typeof session> | undefined;
+  let sequence = 0;
+  return async (input: unknown, caller: Caller) => {
+    try {
+      const request = operation(input, caller);
+      const id = ++sequence;
+      const line = JSON.stringify({ id, version, remote: target !== '', request }) + '\n';
+      if (!Number.isSafeInteger(id) || Buffer.byteLength(line) > REQUEST_LIMIT) throw new Error();
+      active ??= session(version, target, () => {
+        active = undefined;
+      });
+      return await active(id, line, caller.signal);
+    } catch {
       throw new Error('Agent Productivity HQ is unavailable.');
     }
   };
 }
 
-type Orca = { panels: { handle(name: string, handler: ReturnType<typeof createHqHandler>): void } };
+type Orca = {
+  panels: { handle(name: string, handler: ReturnType<typeof createWorkerHandler>): void };
+};
 
 export default function activate(orca: Orca) {
-  orca.panels.handle('hq.request', createHqHandler(VERSION));
+  orca.panels.handle('hq.request', createWorkerHandler(VERSION, TARGET));
 }

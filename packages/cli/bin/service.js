@@ -7,6 +7,7 @@ import {
 import { loadConfig } from '../runtime/app/src/server/lib/config.js';
 import { liveBootDeps } from '../runtime/app/src/server/live.js';
 import { createPaseoChannel } from '../runtime/app/src/server/paseo-channel.js';
+import { createOrcaChannel, orcaSignIns } from '../runtime/app/src/server/orca-channel.js';
 import { readIntent, finishIntent } from './launch-intent.js';
 import { boundedDrain, createLifecycle } from './lifecycle.js';
 import { listenControl } from './local-control.js';
@@ -27,6 +28,7 @@ let dashboard;
 let control;
 let paseo;
 const clients = new Set();
+const signIns = orcaSignIns();
 const lifecycle = createLifecycle(
   () =>
     boundedDrain(async () => {
@@ -43,6 +45,7 @@ const lifecycle = createLifecycle(
       }
     }),
   (code) => process.exit(code),
+  signIns.deadline,
 );
 
 const shared = {
@@ -56,12 +59,23 @@ function open() {
   dashboard.claimsChanged?.();
 }
 
-function attach(config, role, socket) {
-  if (dashboard.mode !== 'normal' || role !== 'paseo' || paseo) {
+function attach(config, version, role, socket) {
+  if (dashboard.mode !== 'normal' || (role !== 'orca' && (role !== 'paseo' || paseo))) {
     throw new Error('HQ cannot attach this plugin.');
   }
   const release = lifecycle.attach();
   try {
+    if (role === 'orca') {
+      createOrcaChannel(dashboard, socket, config.port, version, signIns);
+      clients.add(socket);
+      socket.once('close', () => {
+        clients.delete(socket);
+        release();
+        dashboard.claimsChanged?.();
+      });
+      dashboard.claimsChanged?.();
+      return;
+    }
     const channel = createPaseoChannel({
       server: dashboard,
       config,
@@ -109,7 +123,8 @@ async function shutdown(signal = false) {
 
 try {
   const config = loadConfig();
-  intent = await readIntent(config, await packageVersion());
+  const version = await packageVersion();
+  intent = await readIntent(config, version);
   requireLauncher();
   if (intent.terminal) lifecycle.acquireTerminal();
   dashboard = await boot(config, { ...liveBootDeps(), cli: true, shared });
@@ -126,7 +141,7 @@ try {
       await finishIntent(pending);
       requireLauncher();
     },
-    { open, attach: (role, socket) => attach(config, role, socket) },
+    { open, attach: (role, socket) => attach(config, version, role, socket) },
   );
   // Also handles the gap between reporting ready and the first plugin attaching.
   lifecycle.waitForPlugin();

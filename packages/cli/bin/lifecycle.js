@@ -10,7 +10,7 @@ export async function boundedDrain(drain, exit = process.exit) {
 }
 
 // All transitions happen before yielding. The Terminal claim survives disconnect.
-export function createLifecycle(drain, onIdle = () => {}) {
+export function createLifecycle(drain, onIdle = () => {}, loginDeadline = () => 0) {
   let terminal = false;
   let connections = 0;
   let timer;
@@ -36,7 +36,7 @@ export function createLifecycle(drain, onIdle = () => {}) {
           () => onIdle(0),
           () => onIdle(1),
         ),
-      60_000,
+      60_000 + Math.max(0, loginDeadline() - Date.now()),
     );
   }
 
@@ -55,7 +55,10 @@ export function createLifecycle(drain, onIdle = () => {}) {
     },
     stopTerminal() {
       terminal = false;
-      if (!connections) return shutdown();
+      if (!connections) {
+        if (loginDeadline() > Date.now()) waitForPlugin();
+        else return shutdown();
+      }
     },
     attach() {
       activate();

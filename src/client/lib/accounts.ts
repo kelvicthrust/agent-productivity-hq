@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
+  ChatgptDeviceOffer,
   ClaudePlanLimitsCheckResponse,
   type CaptureRequest,
   type ClaudePlanLimitsCheckRequest,
@@ -9,8 +10,10 @@ import {
   UsageCapturePreview,
   UsageCaptureResponse,
 } from '../../shared/contracts/accounts';
+import { Instant } from '../../shared/contracts/common';
 import { AccountStatus, type SourcesResponse } from '../../shared/contracts/sources';
 import { ApiRequestError, apiGet, apiSend } from './api';
+import { remoteOrcaHost } from './orcaPanel';
 import { invalidateServerState, queryKeys } from './queryClient';
 
 // Server state for ChatGPT connect, Claude plan checks and legacy Claude capture removal.
@@ -18,8 +21,8 @@ import { invalidateServerState, queryKeys } from './queryClient';
 // and hooks live here.
 //
 // What the screens may rely on:
-//   - ChatGPT: Connect starts Codex's own sign-in (it also signs Codex in on this computer, which the Connect button says) and
-//     answers with a browser address and a login id; the page polls the login id until it is no longer pending. Disconnect only
+//   - ChatGPT: Connect starts Codex's own sign-in on the data Mac and answers with a browser address or remote device code
+//     and a login id; the page polls the login id until it is no longer pending. Disconnect only
 //     stops the dashboard reading; it does not sign Codex out and deletes nothing that was imported.
 //   - Claude: checks limits on demand. Owners with a recorded hook can preview and verify manual removal.
 //   - Every write reads the sources again afterwards (the account cards, the issue count and every number), because a connection
@@ -43,8 +46,24 @@ export const CAPTURE_PATH = '/api/accounts/claude/usage-capture';
 export const chatgptPollPath = (loginId: string): string =>
   `${CHATGPT_CONNECT_PATH}/${encodeURIComponent(loginId)}`;
 
+// Validate the untouched remote response before the generic URL schema can normalize it.
+const RemoteChatgptResponse = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('existing'), loginId: z.null().optional() }),
+  z.strictObject({
+    ...ChatgptDeviceOffer.shape,
+    mode: z.literal('device'),
+    loginId: z.string().regex(/^[A-Za-z0-9_-]+$/),
+    expiresAt: Instant,
+  }),
+]);
+
 export const connectChatgpt = (): Promise<Connected> =>
-  apiSend('POST', CHATGPT_CONNECT_PATH, ConnectResponse, {});
+  apiSend<Connected>(
+    'POST',
+    CHATGPT_CONNECT_PATH,
+    remoteOrcaHost() ? RemoteChatgptResponse : ConnectResponse,
+    {},
+  );
 
 export const disconnectChatgpt = (): Promise<Account> =>
   apiSend('POST', CHATGPT_DISCONNECT_PATH, AccountStatus, {});
@@ -102,6 +121,8 @@ export function useChatgptConnect() {
   const client = useQueryClient();
   return useMutation<Connected, unknown, void>({
     mutationFn: connectChatgpt,
+    // Remote device codes belong to the active row only. Release them on reset or unmount.
+    ...(remoteOrcaHost() && { gcTime: 0 }),
     onSuccess: () => void refresh(client),
     onError: () => void refresh(client),
   });

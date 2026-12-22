@@ -1,43 +1,25 @@
 import { Button } from '@astryxdesign/core/Button';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { accountTag } from '../../components/AccountCard';
 import { Icon } from '../../components/Icon';
 import { StatusTag } from '../../components/StatusTag';
+import { useChatgptDisconnect, type Account } from '../../lib/accounts';
 import {
-  useChatgptConnect,
-  useChatgptDisconnect,
-  useChatgptPoll,
-  type Account,
-  type Connected,
-} from '../../lib/accounts';
-import { useBootstrap } from '../../lib/bootstrap';
+  onDataMac,
+  signInCaption,
+  SignInInstructions,
+  useChatgptSignIn,
+} from '../../lib/chatgptSignIn';
 import { STATUS_TEXT } from '../../lib/copy';
-import { formatWhen } from '../../lib/format';
-import { isOrcaPanel } from '../../lib/orcaPanel';
+import { remoteOrcaHost } from '../../lib/orcaPanel';
 import { invalidateServerState } from '../../lib/queryClient';
 import { SETUP_COPY } from './copy';
 import { messageOf } from './data';
 import { ACTIONS, Alert, BUTTON, ROW } from './parts';
 import { WRAPPING_LABEL } from '../../lib/wrapLabel';
 
-// The ChatGPT row of step 2: Connect starts Codex's own browser sign-in (the caption beside the button says it signs Codex in on this
-// computer too), the page opens the sign-in address in its own tab and asks the server about the login id every two seconds until it is
-// no longer pending. Nothing shows as connected before the server says so. When discovery found no `codex` on the PATH the card is
-// Unavailable and offers no Connect, only "Check again", which looks again.
-
 const COPY = SETUP_COPY.accounts;
-
-/** The sign-in this page started: where its page is, and when it stops working. */
-interface Flow {
-  loginId: string;
-  authUrl: string | null;
-  expires: string | null;
-}
-
-/** Only an https page is ever opened: the address comes from Codex, but nothing else is a sign-in page. */
-const httpsOnly = (url: string | null | undefined): string | null =>
-  url != null && url.startsWith('https://') ? url : null;
 
 export function ChatgptRow({
   card,
@@ -53,16 +35,22 @@ export function ChatgptRow({
   checking: boolean;
 }) {
   const client = useQueryClient();
-  const bootstrap = useBootstrap().data;
-  const connect = useChatgptConnect();
+  const host = remoteOrcaHost();
   const disconnect = useChatgptDisconnect();
   const captionId = useId();
-  const [flow, setFlow] = useState<Flow | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-
-  const poll = useChatgptPoll(flow?.loginId ?? null);
-  const pollState = flow === null ? null : poll.isError ? 'error' : (poll.data?.state ?? 'pending');
-  const outcome = pollState === null || pollState === 'pending' ? null : pollState;
+  const {
+    flow,
+    lost,
+    code,
+    poll,
+    pollState,
+    outcome,
+    problem,
+    setProblem,
+    connecting,
+    connectNow,
+    clearFlow,
+  } = useChatgptSignIn(SETUP_COPY.fallback);
   const endedMessage =
     outcome === 'error'
       ? messageOf(poll.error, SETUP_COPY.fallback)
@@ -77,39 +65,10 @@ export function ChatgptRow({
     void invalidateServerState(client).catch(() => undefined);
   }, [flow, outcome, client]);
 
-  const when = (instant: string): string =>
-    formatWhen(instant, bootstrap ? { timeZone: bootstrap.timezone, today: bootstrap.today } : {});
-
-  function started(answer: Connected) {
-    if (answer.mode === 'existing') return;
-    if (answer.mode === 'browser' && answer.loginId) {
-      const authUrl = httpsOnly(answer.authUrl);
-      setFlow({
-        loginId: answer.loginId,
-        authUrl,
-        expires: answer.expiresAt ? when(answer.expiresAt) : null,
-      });
-      // The page the owner asked for opens in its own tab. A browser may refuse a tab opened after a request, so the panel keeps its link.
-      if (authUrl && !isOrcaPanel()) window.open(authUrl, '_blank', 'noopener,noreferrer');
-    } else {
-      setProblem(SETUP_COPY.fallback);
-    }
-  }
-
-  function connectNow() {
-    if (connect.isPending) return;
-    setProblem(null);
-    setFlow(null);
-    connect.mutate(undefined, {
-      onSuccess: started,
-      onError: (error) => setProblem(messageOf(error, SETUP_COPY.fallback)),
-    });
-  }
-
   function cancelSignIn() {
     if (disconnect.isPending) return;
     disconnect.mutate(undefined, {
-      onSuccess: () => setFlow(null),
+      onSuccess: () => clearFlow(),
       onError: (error) => setProblem(messageOf(error, SETUP_COPY.fallback)),
     });
   }
@@ -132,8 +91,7 @@ export function ChatgptRow({
   const showPanel = signingIn || (flow !== null && pollState === 'pending');
   const connected = card.status === 'existing' || card.status === 'connected';
   const canConnect = card.status === 'notconnected' || card.status === 'reconnect';
-  const lost = flow === null || pollState !== 'pending';
-  const href = httpsOnly(flow?.authUrl);
+  const href = flow?.authUrl;
 
   return (
     <li className={ROW}>
@@ -146,34 +104,34 @@ export function ChatgptRow({
       <div className="flex min-w-0 flex-col gap-1 text-caption text-ink-muted">
         <span>{COPY.chatgptPurpose}</span>
         {sentence && <span>{sentence}</span>}
-        {connected && noLocalCodex && <span>{COPY.noLocalCodex}</span>}
+        {connected && noLocalCodex && <span>{onDataMac(COPY.noLocalCodex)}</span>}
       </div>
       <div className="flex flex-col items-end gap-1.5 max-[719px]:items-start">
         {canConnect && !showPanel && (
           <>
             <Button
               label={
-                connect.isPending
+                connecting
                   ? COPY.connecting
                   : card.status === 'reconnect'
                     ? COPY.reconnect
                     : COPY.connect('ChatGPT')
               }
-              icon={connect.isPending ? <Icon name="spinner" /> : undefined}
+              icon={connecting ? <Icon name="spinner" /> : undefined}
               size="sm"
               variant="primary"
               aria-describedby={captionId}
-              aria-busy={connect.isPending || undefined}
-              aria-disabled={connect.isPending || undefined}
+              aria-busy={connecting || undefined}
+              aria-disabled={connecting || undefined}
               className={BUTTON}
               onClick={connectNow}
             />
             {/* The disclosure, beside the button that causes it and read with it. */}
             <p
               id={captionId}
-              className="max-w-[26ch] text-right text-caption text-ink-muted max-[719px]:text-left"
+              className="max-w-[26ch] wrap-anywhere text-right text-caption text-ink-muted max-[719px]:text-left"
             >
-              {COPY.chatgpt.signInCaption}
+              {signInCaption(COPY.chatgpt.signInCaption)}
             </p>
           </>
         )}
@@ -206,9 +164,12 @@ export function ChatgptRow({
             <h3 id={`${captionId}-waiting`} className="text-label font-semibold text-ink">
               {COPY.chatgpt.waiting.heading}
             </h3>
-            <p className="text-caption text-ink-muted">
-              {lost ? COPY.chatgpt.waiting.lost : COPY.chatgpt.waiting.body}
-            </p>
+            <SignInInstructions
+              waiting={COPY.chatgpt.waiting}
+              id={captionId}
+              code={code}
+              lost={lost}
+            />
           </div>
           <p role="status" className="flex items-start gap-1.5 text-caption text-ink-muted">
             <Icon name="spinner" className="mt-px" />
@@ -229,11 +190,12 @@ export function ChatgptRow({
             />
             {lost ? (
               <Button
-                label={connect.isPending ? COPY.connecting : COPY.startAgain}
+                label={connecting ? COPY.connecting : COPY.startAgain}
+                aria-describedby={host ? captionId : undefined}
                 size="sm"
                 variant="primary"
-                aria-busy={connect.isPending || undefined}
-                aria-disabled={connect.isPending || undefined}
+                aria-busy={connecting || undefined}
+                aria-disabled={connecting || undefined}
                 className={BUTTON}
                 onClick={connectNow}
               />

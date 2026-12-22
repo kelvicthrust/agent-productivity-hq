@@ -5,6 +5,7 @@ import { useNavigate, useOutletContext } from 'react-router';
 import { CrewArt } from '../../components/CrewArt';
 import { useSources } from '../../components/RefreshBanner';
 import { cx } from '../../lib/cx';
+import { remoteHostDescription, remoteOrcaHost } from '../../lib/orcaPanel';
 import { githubRepoAccount } from '../../lib/repos';
 import { useCompleteSetup, useSetupDiscovery, type Discovery } from '../../lib/setup';
 import { AccountsStep } from './AccountsStep';
@@ -32,6 +33,7 @@ const SECONDARY = 'max-[719px]:flex-[1_1_40%]';
 const PRIMARY = 'max-[719px]:basis-full';
 
 export function SetupRoute() {
+  const host = remoteOrcaHost();
   const [step, setStep] = useState(0);
   const [answer, setAnswer] = useState<Discovery | null>(null);
   // D7 draws "Step N of 3" at the right of the app bar. The bar belongs to the layout, which hands its actions slot down the outlet.
@@ -116,7 +118,9 @@ export function SetupRoute() {
             <span className="sr-only">{SETUP_COPY.title}: </span>
             {SETUP_COPY.lead}
           </h1>
-          <p className="mt-1 max-w-[60ch] text-copy text-ink-muted">{SETUP_COPY.intro}</p>
+          <p className="mt-1 max-w-[60ch] text-copy text-ink-muted [overflow-wrap:anywhere]">
+            {host ? remoteHostDescription(host) : SETUP_COPY.intro}
+          </p>
         </div>
       </div>
 

@@ -10,10 +10,12 @@ import {
 } from '../../../plugins/paseo-agent-productivity/shared/about';
 import { BrandMark } from '../components/BrandMark';
 import { Icon } from '../components/Icon';
+import { remoteHostDescription, remoteOrcaHost } from '../lib/orcaPanel';
 import { useDashboardAppearance } from '../theme/appearance';
 import { APPBAR_BUTTON } from './appBarButton';
 
 export function AboutButton() {
+  const host = remoteOrcaHost();
   const [open, setOpen] = useState(false);
   const { dark, setDark } = useDashboardAppearance();
 
@@ -42,7 +44,9 @@ export function AboutButton() {
               className="max-[719px]:[&_button]:min-h-11 max-[719px]:[&_button]:min-w-11"
             />
             <div className="min-h-0 overflow-y-auto text-copy">
-              <p className="pb-3 text-ink-muted">{aboutDescription}</p>
+              <p className="pb-3 text-ink-muted [overflow-wrap:anywhere]">
+                {host ? remoteHostDescription(host) : aboutDescription}
+              </p>
               <dl className="flex justify-between gap-2 border-t border-border py-2">
                 <dt className="text-ink-muted">App version</dt>
                 <dd className="font-semibold tabular-nums">{manifest.version}</dd>

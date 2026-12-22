@@ -81,33 +81,84 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 ## Try the Orca development panel
 
-Use Orca Desktop 1.4.274 or later on the same trusted, single-user Apple Silicon Mac as
-standalone HQ. This development build uses the standalone dashboard's data and permissions.
-Anyone who can use the panel can also manage HQ, including resetting its data and changing
-Claude Code hooks. Only use it with trusted Orca clients and local processes.
+Install the **host helper** on the Apple Silicon Mac that holds the agent history. Install the
+**panel** in Orca Desktop 1.4.274 or later on the Mac where you look at HQ. For example, a
+Mac mini can hold the data while a MacBook shows the panel. Selecting a paired workspace in
+Orca does not move an installed panel's worker to that workspace. See
+[Orca's worker documentation](https://github.com/stablyai/orca/blob/v1.4.316/docs/reference/plugin-authoring.md).
 
-1. [Build and start standalone HQ](#install-and-run) from this checkout. Leave it running on
-   `127.0.0.1:4317`. If Paseo owns the data folder, leave that service alone and use Paseo.
-   Its managed listener cannot serve the Orca panel.
-2. In another terminal at the repository root, run `pnpm pack:orca`, then
-   `orca plugin validate dist/orca` and `orca plugin inspect dist/orca`.
-3. In Orca, choose **Settings → Plugins → Add plugin → From a folder**. Select the generated
-   `dist/orca` folder. Review the access prompt before installing. The Node worker runs with
-   your macOS account's full access. It requests no additional Orca capabilities.
-4. Open **Agent HQ** in the right sidebar. A new data folder opens Setup. Otherwise, HQ shows
-   the same live roster and reports as the standalone dashboard. For provider sign-in, click
-   the link in the panel to open the provider in your browser.
+### Prepare the data Mac
 
-If the panel cannot connect, check the standalone URL and make sure its version matches the
-plugin, then choose **Retry**. The version check detects incompatible services but cannot prove
-which program owns the port. The worker only forwards supported dashboard requests to that fixed
-address. Orca limits requests to 64 KiB and replies to 1 MiB including JSON overhead. If a report
-exceeds the limit, narrow its date range. Closing the panel discards its navigation state.
+Use the account that runs the agents. Stop a foreground checkout or older exclusive dashboard
+using its own controls. Use matching builds for all installed clients. From the repository root
+with the [source requirements](#requirements), run the following commands.
 
-To remove the panel, uninstall Agent HQ from Orca's plugin settings. The standalone service keeps
-running until you stop it. To check changes, run `pnpm test:e2e test/e2e/orca.spec.ts` with the
-project's Playwright browser installed. This test simulates Orca and loopback transport and uses
-HQ's API with a temporary database. Check the installed panel separately in Orca Desktop.
+```sh
+pnpm install --frozen-lockfile
+pnpm pack:cli
+version=$(node -p "require('./packages/cli/package.json').version")
+archive="$PWD/dist/cli/kelvicthrust-agent-productivity-hq-$version.tgz"
+npx --yes --package="$archive" agent-productivity-hq --install-orca-host
+```
+
+This installs a private, versioned runtime and prints the path of its connector. It records the
+Node executable, the selected data folder and the port at installation. If you use a custom
+`AGENT_PRODUCTIVITY_DATA_DIR`, set it to the same absolute directory as the other clients.
+Rerun the installation after moving Node or changing these settings. Opening the panel now
+starts or reuses the service on demand. No Terminal window needs to stay open.
+
+### Choose the right panel
+
+- **Viewing HQ on the data Mac** — Run `pnpm pack:orca` and install `dist/orca`.
+- **Viewing HQ from another Mac** — On the data Mac, run
+  `pnpm pack:orca --ssh owner@mac-mini.example.ts.net` with your actual macOS short username and
+  full [Tailscale MagicDNS name](https://tailscale.com/kb/1081/magicdns). Transfer the complete
+  `dist/orca-remote` folder privately to the viewing Mac. Do not install the local build on the viewing
+  Mac. The remote bundle contains the destination and username. Keep it private.
+
+For remote access both Macs need Tailscale. Use an existing SSH login to the data Mac.
+On the viewing Mac, first confirm the server's host key against a trusted fingerprint on the data
+Mac and make sure a normal key-based login works. Test the same noninteractive path the panel uses,
+substituting your destination.
+
+```sh
+ssh -F /dev/null -T -a -x -o BatchMode=yes -o StrictHostKeyChecking=yes -o ClearAllForwardings=yes owner@mac-mini.example.ts.net 'scutil --get ComputerName'
+```
+
+The response should identify the data Mac. The worker uses the default SSH identities or an
+available SSH agent. It ignores SSH configuration files and cannot answer a password or host-key
+prompt. Keep the SSH keys on the viewing Mac. Do not forward port 4317, expose it through
+Tailscale Serve, or copy the database. An unreachable host produces an error without a local fallback.
+
+### Install and verify in Orca
+
+1. In Orca Desktop, open **Settings → Plugins → Add plugin → From a folder**. Choose the built
+   folder containing `orca-plugin.json`. Review the destination in the description. The Node worker
+   runs with your account's full access and requests no extra Orca capabilities. Only install a
+   build you trust. Anyone able to use it can manage HQ on the selected Mac.
+2. Open **Agent HQ** in the right sidebar. On the remote build, check the **HQ host** name.
+   Open **About** to see the full host. All references to “this machine” in that panel mean the
+   data Mac. Setup, refresh, reset and settings changes apply there.
+3. Compare a known active agent or a saved report with the same view on the data Mac. If Setup
+   appears unexpectedly, check the username, folder and version before continuing. For ChatGPT,
+   HQ checks the data Mac's existing Codex sign-in. A fresh remote connection uses
+   [Codex device sign-in](https://developers.openai.com/codex/auth/#login-on-headless-devices).
+   Open the provider link, confirm the data Mac and enter the displayed code yourself. Never
+   share it. Your account or workspace must allow device login. Local usage works without it.
+4. If the connection fails, check the SSH test above, matching helper version, Node path and
+   selected folder. Use **Retry** when the host is available. Closing the panel discards navigation
+   state. For a report exceeding the 1 MiB reply limit, narrow the period.
+
+Uninstall the panel in Orca's plugin settings. It cannot stop other clients. When no requests
+remain, the worker closes its connection after 20 seconds. The service observes a further
+60-second grace period when no other clients need it. An in-progress Orca sign-in can extend
+this window until the provider deadline (up to 20 minutes) while new scheduled work stays paused.
+A Terminal launch keeps it running.
+
+Developers can run `pnpm test:e2e test/e2e/orca.spec.ts` with the project browser installed.
+The browser test simulates Orca and the helper transport. After building both archives with
+`pnpm pack:cli` and `pnpm pack:paseo`, run `pnpm test:orca-package` on the data Mac to check
+all six local startup orders with isolated data. Verify the remote SSH connection separately.
 
 ## Connect Work Review
 

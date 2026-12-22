@@ -1,41 +1,39 @@
-import { parseAccount, parseLoginOffer } from './parse.ts';
+import { parseAccount, parseDeviceLoginOffer, parseLoginOffer } from './parse.ts';
 import type { LaunchAppServer } from './ports.ts';
-import { failureOf, openSession, type Failure, type SessionOptions } from './rpc.ts';
+import {
+  failureOf,
+  openSession,
+  type Failure,
+  type RpcSession,
+  type SessionOptions,
+} from './rpc.ts';
 
-// ChatGPT sign-in through Codex's own flow (owner choice P4; local-api › POST /api/accounts/{account}/connect). The dashboard asks the
-// app-server to start the browser sign-in (`account/login/start`, type `chatgpt`), hands the owner's browser the address it returns,
-// and waits for the app-server's `account/login/completed`. Codex saves and refreshes the tokens itself: nothing of the sign-in is
-// ever read, stored or logged here, and the only thing kept of it is whether it succeeded.
-//
-// This is the one place a child lives longer than a read. The app-server listens for the browser's return while the owner signs in,
-// so the child stays until the sign-in ends (success, refusal, timeout or Cancel) and is killed then, whichever way it ends.
-// The disclosure in the UI ("This signs Codex in on this computer too.") is the owner's notice that the sign-in is Codex's.
-
-/** How long the owner has to finish in the browser. */
+// Codex owns the browser callback or device polling and token storage. HQ keeps the child
+// until sign-in ends (success, refusal, timeout or cancellation) and closes it in each case.
 export const LOGIN_WAIT_MS = 10 * 60_000;
 
 export type LoginOutcome = 'connected' | 'failed' | 'expired' | 'cancelled';
+export type LoginMode = 'browser' | 'device';
 
-export interface LoginFlow {
-  readonly loginId: string;
-  /** The ChatGPT sign-in page. Always an https address. */
-  readonly authUrl: string;
-  /** Resolves once, when the sign-in has ended. The child has been killed by then. */
+interface LoginHandle {
   readonly done: Promise<LoginOutcome>;
-  /** Ends a sign-in that is still waiting. `done` then resolves `cancelled`. */
   cancel(): void;
 }
 
+export type LoginFlow = LoginHandle &
+  (
+    | { mode: 'browser'; authUrl: string }
+    | { mode: 'device'; authUrl: null; userCode: string; verificationUri: string }
+  );
+
 export type LoginStart =
   | { kind: 'started'; flow: LoginFlow }
-  /** Codex is already signed in with ChatGPT: there is nothing to sign in to, and nobody is asked for anything (P-42). */
   | { kind: 'existing' }
-  /** There is no `codex` on this machine. */
   | { kind: 'absent' }
   | { kind: 'failed'; why: Failure };
 
 export interface LoginOptions extends SessionOptions {
-  /** How long to wait for the browser sign-in to finish; LOGIN_WAIT_MS unless a test shortens it. */
+  mode?: LoginMode;
   waitMs?: number;
 }
 
@@ -47,63 +45,77 @@ export async function startChatgptLogin(
   if (opened.kind === 'absent') return { kind: 'absent' };
   if (opened.kind === 'failed') return { kind: 'failed', why: opened.why };
   const { session } = opened;
-
+  let waiting = false;
   try {
-    // Already signed in with ChatGPT: say so rather than start a second sign-in. A read that fails here is not decisive; starting
-    // the sign-in below fails the same way if the app-server is not answering.
     const account = await session.call('account/read', { refreshToken: false });
-    if (account.kind === 'result' && parseAccount(account.result) === 'chatgpt') {
-      session.close();
-      return { kind: 'existing' };
-    }
+    if (options.proceed?.() === false) return { kind: 'failed', why: 'closed' };
+    const current = account.kind === 'result' ? parseAccount(account.result) : null;
+    if (current === 'chatgpt') return { kind: 'existing' };
+    const mode = options.mode ?? 'browser';
+    // Never initiate a remote login when the check for an existing sign-in failed.
+    if (mode === 'device' && current === null)
+      return { kind: 'failed', why: failureOf(account) ?? 'error' };
 
-    const started = await session.call('account/login/start', { type: 'chatgpt' });
+    const started = await session.call('account/login/start', {
+      type: mode === 'device' ? 'chatgptDeviceCode' : 'chatgpt',
+    });
     if (started.kind !== 'result') {
-      session.close();
       return { kind: 'failed', why: failureOf(started) ?? 'error' };
     }
-    const offer = parseLoginOffer(started.result);
-    if (offer === null) {
-      session.close();
-      return { kind: 'failed', why: 'error' };
-    }
+    const offer =
+      mode === 'device' ? parseDeviceLoginOffer(started.result) : parseLoginOffer(started.result);
+    if (offer === null) return { kind: 'failed', why: 'error' };
 
-    let cancelled = false;
-    const done = (async (): Promise<LoginOutcome> => {
-      try {
-        const ended = await session.waitForNotification(
-          'account/login/completed',
-          // One sign-in runs on this child, so a completion with no id is ours too.
-          (params) =>
-            params['loginId'] === undefined ||
-            params['loginId'] === null ||
-            params['loginId'] === offer.loginId,
-          options.waitMs ?? LOGIN_WAIT_MS,
-        );
-        if (cancelled) return 'cancelled';
-        if (ended.kind === 'notification')
-          return ended.params['success'] === true ? 'connected' : 'failed';
-        return ended.kind === 'timeout' ? 'expired' : 'failed';
-      } finally {
-        session.close();
-      }
-    })();
-
+    const handle = waitForLogin(session, offer.loginId, mode, options.waitMs ?? LOGIN_WAIT_MS);
+    waiting = true;
     return {
       kind: 'started',
-      flow: {
-        loginId: offer.loginId,
-        authUrl: offer.authUrl,
-        done,
-        cancel: () => {
-          cancelled = true;
-          // Killing the child closes the app-server's listener for the browser's return, which is all cancelling a sign-in is.
-          session.close();
-        },
-      },
+      flow:
+        'userCode' in offer
+          ? {
+              ...handle,
+              mode: 'device',
+              authUrl: null,
+              userCode: offer.userCode,
+              verificationUri: offer.verificationUri,
+            }
+          : { ...handle, mode: 'browser', authUrl: offer.authUrl },
     };
-  } catch (error) {
-    session.close();
-    throw error;
+  } finally {
+    if (!waiting) session.close();
   }
+}
+
+// Keep the offer (including a device code) out of the long-lived notification and cancellation handlers.
+function waitForLogin(
+  session: RpcSession,
+  loginId: string,
+  mode: LoginMode,
+  waitMs: number,
+): LoginHandle {
+  let cancelled = false;
+  const done = (async (): Promise<LoginOutcome> => {
+    try {
+      const ended = await session.waitForNotification(
+        'account/login/completed',
+        // Older browser flows can finish without an id. Device completions must identify this login.
+        (params) =>
+          params['loginId'] === loginId || (mode === 'browser' && params['loginId'] == null),
+        waitMs,
+      );
+      if (cancelled) return 'cancelled';
+      if (ended.kind === 'notification')
+        return ended.params['success'] === true ? 'connected' : 'failed';
+      return ended.kind === 'timeout' ? 'expired' : 'failed';
+    } finally {
+      session.close();
+    }
+  })();
+  return {
+    done,
+    cancel() {
+      cancelled = true;
+      session.close();
+    },
+  };
 }

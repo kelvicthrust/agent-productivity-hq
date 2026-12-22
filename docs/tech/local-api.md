@@ -37,6 +37,27 @@ without repeating the operation. The secret stays in the private record and proc
 to a report. Browser and plugin callers have no access to these control operations through
 the dashboard API.
 
+### Orca panel connection
+
+The normal-mode service accepts the authenticated Orca role over the private control socket.
+The local helper and SSH session relay newline-delimited JSON. Each request pairs a positive,
+increasing `id` with the build's `version`, a `remote` boolean and a `request` containing
+the method, relative URL and optional serialized JSON body. A missing or mismatched version closes
+the connection before dispatch. Only the worker chooses the mode from the packaged destination.
+Success pairs the ID with status and body. An invalid operation returns only its ID and an error flag.
+Malformed frames, repeated IDs, too many in-flight operations or oversized frames close the connection.
+
+The [worker and data host](../../src/shared/orca-request.ts) enforce the same standalone route list,
+64 KiB request and 1 MiB response bounds. The worker checks the calling contribution. The
+[host handler](../../src/server/orca-channel.ts) supplies the request headers and dispatches in
+process with browser access still closed unless Terminal opens it. The Orca channel cannot request
+a Paseo ticket, attach a remote share, ingest hook events or send service control commands.
+An interrupted write may already have been accepted. Read the resulting state before trying again.
+The remote host is selected at build time, never from a message, client storage or active workspace.
+On a remote ChatGPT connect the service reuses an existing Codex sign-in or requests
+`chatgptDeviceCode` through the data Mac’s Codex app server. A fresh offer uses the existing
+`device` response shape. Browser input and headers cannot select the remote path.
+
 ### Native Paseo reports
 
 The Paseo plugin calls `dashboard.native` on the selected host with daemon management permission.
@@ -1223,7 +1244,8 @@ paths:
         Starts a provider-owned flow. github: if `gh` is signed in, returns {mode: existing}; else if a GitHub App client ID
         is saved, starts the device flow and returns userCode + verificationUri (server polls GitHub at its interval);
         else 422 github_app_required. chatgpt (owner choice P4): Codex app-server account/login/start returns authUrl
-        (browser) — the UI states "This signs Codex in on this computer too." claude: 422. Use POST /api/accounts/claude/plan-limits/check to check limits with the current Claude Code sign-in.
+        (browser) for local login. Remote Orca requests a device code on the named data Mac.
+        claude: 422. Use POST /api/accounts/claude/plan-limits/check to check limits with the current Claude Code sign-in.
       parameters: [ { name: account, in: path, required: true, schema: { type: string, enum: [github, chatgpt, claude] } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       responses:
         "200": { description: Flow started or already connected, content: { application/json: { schema: { type: object, properties: { loginId: { type: [string, "null"] }, mode: { type: string, enum: [existing, browser, device] }, authUrl: { type: [string, "null"], format: uri }, userCode: { type: [string, "null"] }, verificationUri: { type: [string, "null"], format: uri }, expiresAt: { type: [string, "null"], format: date-time } } } } } }

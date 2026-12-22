@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-productivity-hq",
   "name": "Agent HQ",
-  "description": "Open the standalone Agent Productivity HQ dashboard running on this Mac at 127.0.0.1:4317.",
+  "description": "Open Agent Productivity HQ through the HQ helper installed on this Mac.",
   "license": "MIT",
   "engines": { "orca": ">=1.4.274" },
   "execution": "trusted-worker",

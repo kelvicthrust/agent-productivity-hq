@@ -11,7 +11,7 @@ import type { ClaudeAccounts } from '../../services/claude-account.ts';
 import type { HttpEnv } from '../errors.ts';
 
 // The account routes (local-api › Accounts). M6 serves GitHub: connect (gh, or the App device flow), poll, disconnect, and the
-// App's client ID. M9 serves ChatGPT: connect (Codex's own browser sign-in), poll and disconnect, over services/accounts.ts, and the Claude
+// App's client ID. M9 serves ChatGPT: connect (Codex's own sign-in), poll and disconnect, over services/accounts.ts, and the Claude
 // plan-usage capture (preview and the manual setup and removal actions). A process that was given no ChatGPT service (the integration is not there) answers
 // with a plain 422, not a guess, and Claude has no sign-in at all. None of these routes takes, returns or logs a token: GitHub's live in the Keychain, and ChatGPT's are Codex's own.
 
@@ -65,7 +65,9 @@ export function accountRoutes(deps: {
         return c.json(await githubOf(deps.github).connect());
       case 'chatgpt':
         if (!deps.chatgpt) throw notYet('ChatGPT');
-        return c.json(await deps.chatgpt.connect());
+        return c.json(
+          await deps.chatgpt.connect(c.env?.remoteOrca === true ? 'device' : 'browser'),
+        );
       case 'claude':
         throw new ApiError(
           'invalid_input',

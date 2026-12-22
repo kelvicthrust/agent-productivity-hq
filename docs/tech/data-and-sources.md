@@ -91,7 +91,10 @@ The optional `hasRetainedData` field reports whether the database currently has 
 that source.
 
 Provider-side effects happen only on an explicit owner action:
-- the ChatGPT sign-in signs Codex in on this machine (owner choice P4);
+- the ChatGPT sign-in signs Codex in on the data Mac (owner choice P4). Remote Orca uses
+  [Codex's device-code flow](https://developers.openai.com/codex/app-server/) when there is
+  no eligible existing sign-in. The panel shows the code during the active login only.
+  Codex owns the provider exchange and credential storage on that Mac.
 - the GitHub App token lives in the Keychain (P2);
 - the Claude plan button authorizes one credential read and one request to Anthropic. The owner restores any previously installed status line.
 

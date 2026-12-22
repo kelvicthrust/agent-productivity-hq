@@ -1,4 +1,6 @@
 import { BrandMark } from '../components/BrandMark';
+import { cx } from '../lib/cx';
+import { remoteOrcaHost } from '../lib/orcaPanel';
 import { AboutButton } from './AboutButton';
 import { AppBarLinks } from './AppBarLinks';
 import { RefreshButton } from './RefreshButton';
@@ -16,16 +18,38 @@ export function AppBar({
   /** Gives the actions slot to a screen that draws into it (Setup's step caption). */
   actionsRef?: (element: HTMLElement | null) => void;
 }) {
+  const host = remoteOrcaHost();
   return (
     <header className="sticky top-0 z-30 col-span-full row-start-1 flex h-[var(--appbar-h)] items-center justify-between gap-4 bg-canvas pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] min-[720px]:pl-[max(1.5rem,env(safe-area-inset-left))] min-[720px]:pr-[max(1.5rem,env(safe-area-inset-right))]">
       <div className="flex min-w-0 items-center gap-2">
         <BrandMark className="flex-none" />
-        <span className="min-w-0 truncate font-display text-[15px] font-bold text-ink min-[720px]:text-[17px]">
+        <span
+          className={cx(
+            'min-w-0 truncate font-display text-[15px] font-bold text-ink min-[720px]:text-[17px]',
+            host && 'max-[719px]:sr-only',
+          )}
+        >
           {PRODUCT_NAME}
         </span>
-        <span className="hidden whitespace-nowrap rounded-full bg-sunken px-2.5 py-0.5 text-caption text-ink-muted min-[1024px]:inline">
-          This machine
-        </span>
+        {host ? (
+          <span
+            title={host}
+            className="min-w-0 text-caption text-ink-muted min-[720px]:truncate min-[720px]:rounded-full min-[720px]:bg-sunken min-[720px]:px-2.5 min-[720px]:py-0.5"
+          >
+            HQ host
+            <span aria-hidden="true" className="max-[719px]:hidden">
+              {' '}
+              ·{' '}
+            </span>
+            <span className="font-semibold text-ink max-[719px]:block max-[719px]:truncate">
+              {host.split('.')[0]}
+            </span>
+          </span>
+        ) : (
+          <span className="hidden whitespace-nowrap rounded-full bg-sunken px-2.5 py-0.5 text-caption text-ink-muted min-[1024px]:inline">
+            This machine
+          </span>
+        )}
       </div>
       <div id="appbar-actions" className="flex shrink-0 items-center gap-2">
         {setup ? (
