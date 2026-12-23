@@ -1,21 +1,34 @@
-import { createPublicKey } from 'node:crypto';
+import { createPublicKey, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isIPv4 } from 'node:net';
 import { DEADLINE_MS, REQUEST_LIMIT, type Operation } from '../../src/shared/orca-request.ts';
 import { listViewers, verifyViewer, viewerTicket, type ViewerTicket } from './device.ts';
+import { enrollmentLine, isUuid, verifyEnrollment, type Enrollment } from './enrollment.ts';
 import { batchReads, checkedReply } from './remote-session.ts';
 import { createRequestGrant, validBootstrap } from './request-grant.ts';
 import { accessStore, sameDevice, type Grant, type HostStore } from './remembered-access.ts';
 import { fingerprint } from './viewer-identity.ts';
 
-// A proxy header cannot authorize a key. Until the owner approves the matching
-// fingerprint, even a signed read only registers a candidate for comparison.
+// Proxy headers never authorize a key. Require manual approval or a verified
+// return probe signed with the nonce read over the paired Orca connection.
 const PORT = 44691;
 const WINDOW_MS = 15 * 60_000;
+const ATTEMPT_MS = 60_000;
 type Route = { close: () => Promise<void> };
 type Ports = {
   version: string;
+  automatic?: {
+    eligible: (signal: AbortSignal) => Promise<string | null>;
+    publish: (line: string) => void;
+    confirm: (
+      ip: string,
+      dnsName: string,
+      attempt: string,
+      probe: string,
+      signal: AbortSignal,
+    ) => Promise<string>;
+  };
   dispatch: (
     operation: Operation,
     signal: AbortSignal,
@@ -40,29 +53,38 @@ function identity(status: unknown, viewerId: string) {
   if (!ticket) return null;
   // viewerTicket validated the row shape, same-owner peer and unique IPv4 assignment.
   const { Self, Peer, User } = status as {
-    Self: { DNSName: string };
-    Peer: Record<string, { ID: string; TailscaleIPs: string[] }>;
+    Self: { DNSName: string; NodeID: number };
+    Peer: Record<string, { ID: string; TailscaleIPs: string[]; DNSName: string; NodeID: number }>;
     User: Record<string, { LoginName: string }>;
   };
   const peer = Object.values(Peer).find((row) => row.ID === viewerId)!;
+  const viewers = listViewers(status, now);
   return {
     ticket,
-    label: listViewers(status, now).find((device) => device.id === viewerId)!.label,
+    label: viewers.find((device) => device.id === viewerId)!.label,
+    exclusive: viewers.length === 1,
     ip: peer.TailscaleIPs.find(isIPv4)!,
+    dnsName: peer.DNSName.slice(0, -1).toLowerCase(),
+    hostNode: Self.NodeID,
+    viewerNode: peer.NodeID,
     login: User[String(ticket.userId)]!.LoginName,
     authority: Self.DNSName.slice(0, -1).toLowerCase() + ':' + PORT,
   };
 }
 type Identity = NonNullable<ReturnType<typeof identity>>;
+type Hello = NonNullable<ReturnType<typeof checkedHello>>;
+type Attempt = { hello: Hello; input: Enrollment; expires: number };
 type Session = {
   controller: AbortController;
   opening?: Promise<void>;
+  saving?: Promise<void>;
   server?: Server;
   route?: Route;
   deadline: number;
   timer?: NodeJS.Timeout;
   approved?: Grant;
   pending?: Grant;
+  attempts?: Map<string, Attempt>;
   expected?: Identity;
   ready?: boolean;
   pinned?: { key: string; grant: ReturnType<typeof createRequestGrant> };
@@ -77,7 +99,7 @@ async function readFrame(req: IncomingMessage, expected: Identity) {
   const length = Number(one('content-length'));
   if (
     req.method !== 'POST' ||
-    (req.url !== '/challenge' && req.url !== '/operation') ||
+    (req.url !== '/challenge' && req.url !== '/operation' && req.url !== '/enroll') ||
     req.socket.remoteAddress !== '127.0.0.1' ||
     one('x-forwarded-host') !== expected.authority ||
     one('x-forwarded-proto') !== 'https' ||
@@ -109,12 +131,7 @@ async function readFrame(req: IncomingMessage, expected: Identity) {
   return frame as Record<string, unknown>;
 }
 
-function challenge(
-  session: Session,
-  ticket: ViewerTicket,
-  build: string,
-  frame: Record<string, unknown>,
-) {
+function checkedHello(ticket: ViewerTicket, build: string, frame: Record<string, unknown>) {
   const { version, hostId, viewerId, publicKey } = frame;
   if (
     Object.keys(frame).length !== 4 ||
@@ -133,11 +150,15 @@ function challenge(
     key.export({ type: 'spki', format: 'der' }).toString('base64url') !== publicKey
   )
     throw new Error();
+  return { target: { hostId, viewerId, version }, publicKey, key };
+}
+
+function challenge(session: Session, { target, publicKey, key }: Hello) {
   if (session.approved && session.approved.publicKey !== publicKey) return null;
   if (session.pinned && session.pinned.key !== publicKey) return null;
   session.pinned ??= {
     key: publicKey,
-    grant: createRequestGrant({ hostId, viewerId, version }, key),
+    grant: createRequestGrant(target, key),
   };
   return { challenge: session.pinned.grant.challenge() };
 }
@@ -152,7 +173,7 @@ function sameRoute(a: Identity, b: Identity) {
 }
 
 export function createDataHost(ports: Ports) {
-  const { version } = ports;
+  const { version, automatic } = ports;
   if (typeof version !== 'string' || !version.trim()) throw Error();
   const access = accessStore(ports.store);
   let remembered: Grant | null = null;
@@ -162,6 +183,7 @@ export function createDataHost(ports: Ports) {
   let canRetry = false;
   let approving = false;
   let restoring = false;
+  let discovery: AbortController | undefined;
   let current: Session | undefined;
   let quarantine: Session | undefined;
   let closing: Promise<void> | undefined;
@@ -181,6 +203,17 @@ export function createDataHost(ports: Ports) {
         if (!sameRoute(fresh, expected)) return 409;
         const whois = await ports.whois(expected.ip);
         if (signal.aborted || !active(session) || approved !== session.approved) return 503;
+        if (session.attempts) {
+          if (
+            !fresh.exclusive ||
+            fresh.dnsName !== expected.dnsName ||
+            fresh.hostNode !== expected.hostNode ||
+            fresh.viewerNode !== expected.viewerNode ||
+            (await automatic?.eligible(signal)) !== expected.ticket.viewerId
+          )
+            return 403;
+          if (signal.aborted || !active(session) || approved !== session.approved) return 503;
+        }
         if (approved) {
           const saved = await access.read();
           if (
@@ -197,6 +230,43 @@ export function createDataHost(ports: Ports) {
     });
   }
 
+  function issue(attempts: Map<string, Attempt>, hello: Hello) {
+    const now = Date.now();
+    for (const [id, entry] of attempts) if (entry.expires <= now) attempts.delete(id);
+    if (!automatic || attempts.size >= 8) throw Error();
+    const attempt = randomUUID();
+    const nonce = randomUUID();
+    const input = { ...hello.target, publicKey: hello.publicKey, attempt, nonce };
+    automatic.publish(enrollmentLine(attempt, nonce));
+    attempts.set(attempt, { hello, input, expires: now + ATTEMPT_MS });
+    return { attempt };
+  }
+
+  // Both approval paths hold the single writer until the durable marker is
+  // verified, or until a canceled or partial write has been withdrawn.
+  async function commit(session: Session, grant: Grant, valid: () => boolean) {
+    try {
+      await access.approve(grant, valid);
+      if (!valid()) throw Error();
+    } catch {
+      // No other probe from before an interrupted write may commit later.
+      if (session.attempts) session.attempts = new Map();
+      try {
+        await access.revoke();
+      } catch {
+        blocked = true;
+      }
+      throw Error();
+    }
+    session.pinned?.grant.revoke();
+    session.pinned = undefined;
+    remembered = session.approved = grant;
+    session.pending = undefined;
+    session.attempts = undefined;
+    session.deadline = Infinity;
+    clearTimeout(session.timer);
+  }
+
   async function serve(
     session: Session,
     expected: Identity,
@@ -207,10 +277,11 @@ export function createDataHost(ports: Ports) {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, session.controller.signal]);
     let ended = false;
-    const timer = setTimeout(() => {
+    function timeout() {
       controller.abort();
       reply(503);
-    }, DEADLINE_MS).unref();
+    }
+    let timer = setTimeout(timeout, DEADLINE_MS).unref();
     function reply(code: number, data: unknown = {}) {
       if (ended) return;
       ended = true;
@@ -232,12 +303,65 @@ export function createDataHost(ports: Ports) {
     try {
       const frame = await readFrame(req, expected);
       if (signal.aborted || !active(session)) return reply(503);
+      const attempts = session.attempts;
+      if (attempts && (blocked || approving || req.url === '/operation')) return reply(403);
+      if (!attempts && req.url === '/enroll') return reply(403);
       const before = await verify(signal);
       if (signal.aborted || !active(session)) return reply(503);
       if (before !== 200) return reply(before);
+      if (attempts && (attempts !== session.attempts || blocked || approving)) return reply(403);
       if (req.url === '/challenge') {
-        const result = challenge(session, expected.ticket, version, frame);
+        const hello = checkedHello(expected.ticket, version, frame);
+        if (!hello) return reply(409);
+        if (attempts) return reply(200, issue(attempts, hello));
+        const result = challenge(session, hello);
         return result ? reply(200, result) : reply(409);
+      }
+      if (req.url === '/enroll') {
+        const { attempt } = frame;
+        if (!automatic || !attempts || Object.keys(frame).length !== 1 || !isUuid(attempt))
+          return reply(403);
+        const entry = attempts.get(attempt);
+        if (!entry || !attempts.delete(attempt) || entry.expires <= Date.now()) return reply(403);
+        const { hello, input, expires } = entry;
+        clearTimeout(timer);
+        timer = setTimeout(timeout, expires - Date.now()).unref();
+        const probe = randomUUID();
+        const signature = await automatic.confirm(
+          expected.ip,
+          expected.dnsName,
+          attempt,
+          probe,
+          signal,
+        );
+        const valid = () =>
+          active(session) &&
+          !signal.aborted &&
+          session.attempts === attempts &&
+          !blocked &&
+          Date.now() < expires;
+        if (!valid() || !verifyEnrollment(input, probe, signature)) return reply(403);
+        if ((await verify(signal)) !== 200 || !valid() || approving) return reply(403);
+        approving = true;
+        try {
+          const grant = { ticket: expected.ticket, publicKey: hello.publicKey };
+          session.saving = commit(session, grant, valid);
+          try {
+            await session.saving;
+          } catch {
+            // Rollback has disabled automatic access. Retire this listener only
+            // after the write settles, since shutdown also drains the writer.
+            if (current === session) {
+              interrupt();
+              await stop();
+            }
+            throw Error();
+          }
+          if (signal.aborted || !active(session)) return reply(503);
+          return reply(200, challenge(session, hello));
+        } finally {
+          approving = false;
+        }
       }
       const pinned = session.pinned;
       if (!pinned) return reply(403);
@@ -271,6 +395,7 @@ export function createDataHost(ports: Ports) {
 
   async function shutdown(session: Session) {
     clearTimeout(session.timer);
+    session.attempts?.clear();
     session.pinned?.grant.revoke();
     session.pinned = undefined;
     session.controller.abort();
@@ -293,6 +418,8 @@ export function createDataHost(ports: Ports) {
     current = undefined;
     quarantine = session;
     closing = shutdown(session)
+      // Withdraw immediately, but drain any canceled enrollment before disposal.
+      .finally(() => session.saving?.catch(() => {}))
       .then(() => {
         quarantine = undefined;
       })
@@ -305,7 +432,11 @@ export function createDataHost(ports: Ports) {
     const expected = identity(await ports.status(), viewerId);
     const { signal } = session.controller;
     signal.throwIfAborted();
-    if (!expected || (session.approved && !sameDevice(expected.ticket, session.approved.ticket)))
+    if (
+      !expected ||
+      (session.attempts && !expected.exclusive) ||
+      (session.approved && !sameDevice(expected.ticket, session.approved.ticket))
+    )
       throw new Error();
     session.expected = expected;
     const verify = verifier(session, expected);
@@ -339,16 +470,16 @@ export function createDataHost(ports: Ports) {
       },
     );
     signal.throwIfAborted();
-    if (session.approved) {
+    if (session.approved || session.attempts) {
       session.deadline = Infinity;
       return;
     }
     session.deadline = Date.now() + WINDOW_MS;
     session.timer = setTimeout(exit, WINDOW_MS).unref();
   }
-  async function start(viewerId: string, approved?: Grant) {
+  async function start(viewerId: string, approved?: Grant, attempts?: Map<string, Attempt>) {
     if (current || closing || quarantine) throw new Error('Host already running.');
-    const session: Session = { controller: new AbortController(), deadline: 0, approved };
+    const session: Session = { controller: new AbortController(), deadline: 0, approved, attempts };
     current = session;
     session.opening = open(session, viewerId);
     try {
@@ -359,8 +490,45 @@ export function createDataHost(ports: Ports) {
       throw new Error('Host unavailable.');
     }
   }
+  // A manual start, withdrawal or disposal retires automatic discovery for
+  // this worker. An unexpected foreground route exit alone can be retried.
+  function interrupt() {
+    generation++;
+    discovery?.abort();
+  }
+  function idle() {
+    return !blocked && !current && !closing && !quarantine && !approving && !restoring;
+  }
+  async function autoStart() {
+    if (!automatic || generation || remembered || discovery || approving) return;
+    // A Mac may have been installed before it acquired an outgoing Orca
+    // pairing. Release the verification port before it becomes the viewer.
+    const waiting = current;
+    if (waiting ? !waiting.attempts || !active(waiting) : !idle()) return;
+    discovery = new AbortController();
+    const { signal } = discovery;
+    try {
+      const id = await automatic.eligible(signal);
+      if (waiting) {
+        if (
+          current === waiting &&
+          waiting.attempts &&
+          !approving &&
+          id !== waiting.expected?.ticket.viewerId
+        )
+          await stop();
+        return;
+      }
+      if (!id || signal.aborted || remembered || !idle()) return;
+      await start(id, undefined, new Map());
+    } catch {
+      // No proof or unavailable route. Leave manual access available.
+    } finally {
+      discovery = undefined;
+    }
+  }
   async function restore() {
-    if (blocked || current || closing || quarantine || approving || restoring) return;
+    if (!idle() || discovery) return;
     const turn = generation;
     restoring = true;
     let record: Grant | null;
@@ -380,8 +548,9 @@ export function createDataHost(ports: Ports) {
     if (record) await start(record.ticket.viewerId, record).catch(() => {});
   }
   async function revoke() {
-    generation++;
-    const clear = !!remembered || blocked || approving || restoring;
+    interrupt();
+    // Turning off an unclaimed listener must survive a worker restart too.
+    const clear = !!automatic || !!remembered || blocked || approving || restoring;
     remembered = null;
     canRetry = false;
     blocked = clear;
@@ -391,9 +560,10 @@ export function createDataHost(ports: Ports) {
     if (blocked || a.status === 'rejected') throw Error('Could not confirm removal.');
   }
   return {
+    autoStart,
     async start(id: string) {
-      if (blocked || remembered || approving || restoring) throw Error();
-      generation++;
+      if (remembered || !idle()) throw Error();
+      interrupt();
       await start(id);
     },
     async approve(displayed: string) {
@@ -413,24 +583,7 @@ export function createDataHost(ports: Ports) {
         const fresh = identity(await ports.status(), pending.ticket.viewerId);
         if (!fresh || !session.expected || !sameRoute(fresh, session.expected) || !active(session))
           throw Error();
-        try {
-          await access.approve(pending, () => active(session));
-          if (!active(session)) throw Error();
-        } catch {
-          try {
-            await access.revoke();
-          } catch {
-            blocked = true;
-          }
-          throw Error();
-        }
-        // A challenge issued before consent cannot authorize a later write.
-        session.pinned?.grant.revoke();
-        session.pinned = undefined;
-        remembered = session.approved = pending;
-        session.pending = undefined;
-        session.deadline = Infinity;
-        clearTimeout(session.timer);
+        await commit(session, pending, () => active(session));
       } finally {
         approving = false;
       }
@@ -445,11 +598,12 @@ export function createDataHost(ports: Ports) {
     },
     revoke,
     stop: () => {
-      generation++;
+      interrupt();
       return stop();
     },
     state: () => ({
       active: !!current && active(current),
+      automatic: !!current?.attempts,
       viewerLabel: current?.expected?.label ?? null,
       // Orca validates nested fields as JSON before delivering a panel reply.
       pending: current?.pending ? fingerprint(current.pending.publicKey) : null,

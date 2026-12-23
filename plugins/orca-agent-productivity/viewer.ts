@@ -1,5 +1,5 @@
 import { viewerIdentity, fingerprint, type SecretStore } from './viewer-identity.ts';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, type KeyObject } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { request } from 'node:https';
 import { isDeepStrictEqual } from 'node:util';
@@ -10,8 +10,9 @@ import {
   type Caller,
   type Operation,
 } from '../../src/shared/orca-request.ts';
-import { resolveDataMac, viewerTicket } from './device.ts';
-import type { OrcaInventory } from './discovery.ts';
+import { listViewers, resolveDataMac, viewerTicket } from './device.ts';
+import { readEnrollmentNonce, type OrcaInventory } from './discovery.ts';
+import { isUuid, signEnrollment, type Enrollment } from './enrollment.ts';
 import { batchReads, cancellable, checkedReply, createRemoteSession } from './remote-session.ts';
 import { signOperation, validBootstrap } from './request-grant.ts';
 import { candidateOrcaHost, type OrcaBinding } from './selection.ts';
@@ -23,6 +24,13 @@ type Ports = {
   status(): Promise<unknown>;
   read(): Promise<unknown>;
   save(binding: OrcaBinding): Promise<void>;
+  readNonce?: (id: string, attempt: string, signal: AbortSignal) => Promise<string>;
+  enroll?: (
+    input: Enrollment,
+    answer: (probe: string) => Promise<string>,
+    confirm: (signal: AbortSignal) => Promise<unknown>,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
 };
 type Route = NonNullable<ReturnType<typeof resolveDataMac>>;
 type Choice = { binding: OrcaBinding; route: Route; label: string; owner: number };
@@ -44,7 +52,7 @@ function record(data: unknown): data is Record<string, unknown> {
 // name for SNI, certificate verification and Host. Never follow a redirect.
 async function post(
   route: Route,
-  path: '/challenge' | '/operation',
+  path: '/challenge' | '/enroll' | '/operation',
   body: unknown,
   signal: AbortSignal,
 ) {
@@ -107,6 +115,70 @@ async function post(
     return { state: 'ok', data } as const;
   } finally {
     response.destroy();
+  }
+}
+
+async function enroll(
+  ports: Ports,
+  choice: Choice,
+  offer: Omit<Enrollment, 'nonce'>,
+  check: (signal: AbortSignal) => Promise<{ privateKey: KeyObject }>,
+  signal: AbortSignal,
+) {
+  const { attempt } = offer;
+  const { id } = choice.binding;
+  if (!ports.enroll || !isUuid(id)) throw Error();
+  const lifetime = new AbortController();
+  const stop = AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(60_000)]);
+  try {
+    await check(stop);
+    const read = ports.readNonce ?? readEnrollmentNonce;
+    const nonce = await cancellable(read(id, attempt, stop), stop);
+    if (!isUuid(nonce) || nonce === attempt) throw Error();
+    await check(stop);
+    const input = Object.freeze({ ...offer, nonce });
+    // Claim each callback before its first await. A timeout or a late second
+    // request must never sign another probe or repeat the enrollment write.
+    let answering = false;
+    let signed = false;
+    let confirming = false;
+    let confirmation: unknown;
+    async function answer(probe: string) {
+      if (answering || confirmation || !isUuid(probe) || probe === attempt || probe === nonce)
+        throw Error();
+      answering = true;
+      const keys = await check(stop);
+      stop.throwIfAborted();
+      const signature = signEnrollment(input, probe, keys.privateKey);
+      signed = true;
+      return signature;
+    }
+    async function confirm(caller: AbortSignal) {
+      if (confirming) throw Error();
+      confirming = true;
+      const requestSignal = AbortSignal.any([stop, caller]);
+      await check(requestSignal);
+      confirmation = await post(choice.route, '/enroll', { attempt }, requestSignal);
+      requestSignal.throwIfAborted();
+      return confirmation;
+    }
+    const result = await cancellable(ports.enroll(input, answer, confirm, stop), stop);
+    stop.throwIfAborted();
+    if (
+      !signed ||
+      result !== confirmation ||
+      !record(result) ||
+      result.state !== 'ok' ||
+      !record(result.data) ||
+      Object.keys(result.data).length !== 1 ||
+      !isUuid(result.data.challenge) ||
+      result.data.challenge === attempt ||
+      result.data.challenge === nonce
+    )
+      throw Error();
+    return result.data.challenge;
+  } finally {
+    lifetime.abort();
   }
 }
 
@@ -240,14 +312,19 @@ export function createViewer(ports: Ports) {
       if (action === 'list') return { state: 'choose', hosts };
       const selected = preflight(inventory, status, expected?.binding ?? saved);
       if (selected.state !== 'candidate') return { state: selected.state, hosts };
-      const { choice } = selected;
+      const { choice, host } = selected;
       if (expected && !sameChoice(expected, choice)) return { state: 'changed', hosts };
       const key = [...nextOffers].find(([, candidate]) => sameChoice(candidate, choice))?.[0];
       if (!key) return { state: 'changed', hosts };
       const { route, binding, label } = choice;
       const target = { version, hostId: route.identity, viewerId: route.viewerId };
       const publicKey = await cancellable(
-        viewerIdentity(ports.store).then(
+        // A lost pinned key needs an explicit choice and manual approval.
+        // Background reconnects must never silently generate a replacement.
+        (saved === null || (action === 'choose' && !resuming)
+          ? viewerIdentity(ports.store)
+          : loadKey(signal)
+        ).then(
           (keys) => keys.publicKey,
           () => null,
         ),
@@ -255,7 +332,20 @@ export function createViewer(ports: Ports) {
       );
       signal.throwIfAborted();
       if (!publicKey) return { state: 'locked', hosts };
+      const helloBody = { ...target, publicKey };
       let preference = saved;
+      let enrolling = false;
+
+      function uniquePairing(devices: OrcaInventory, network: unknown) {
+        const only = candidateOrcaHost(devices, null);
+        return (
+          only.state === 'candidate' &&
+          only.host.id === binding.id &&
+          only.host.runtimeId === host.runtimeId &&
+          only.host.tailnetHost === host.tailnetHost &&
+          listViewers(network, Date.now()).length === 1
+        );
+      }
 
       async function check(stop: AbortSignal) {
         stop.throwIfAborted();
@@ -266,6 +356,7 @@ export function createViewer(ports: Ports) {
         const now = preflight(fresh.inventory, fresh.status, binding);
         if (now.state !== 'candidate') deny(now.state);
         if (!sameChoice(now.choice, choice)) deny('changed');
+        if (enrolling && !uniquePairing(fresh.inventory, fresh.status)) deny('unverified');
         return {
           inventory: fresh.inventory,
           proofs: new Map([[now.host, { state: 'verified' as const, identity: route.identity }]]),
@@ -276,27 +367,46 @@ export function createViewer(ports: Ports) {
       async function exchange(
         op: Operation,
         stop: AbortSignal,
-        retryPending = false,
+        mode: 'initial' | 'resume' | 'operation' = 'operation',
       ): Promise<{ status: number; body: string } | null> {
         // Consent may change while verifying the peer or consuming its challenge.
         // Share one fresh attempt across both stages for a pending read only.
-        const retry = retryPending && op.method === 'GET' && op.url === '/api/bootstrap';
-        const hello = await post(route, '/challenge', { ...target, publicKey }, stop);
+        const bootstrap = op.method === 'GET' && op.url === '/api/bootstrap';
+        const retry = mode === 'resume' && bootstrap;
+        const hello = await post(route, '/challenge', helloBody, stop);
         if (retry && hello.state === 'unavailable') {
           await check(stop);
           return exchange(op, stop);
         }
         if (hello.state !== 'ok') deny(hello.state === 'pending' ? 'unverified' : hello.state);
-        const { challenge } = hello.data;
-        if (Object.keys(hello.data).length !== 1 || typeof challenge !== 'string')
-          deny('unverified');
+        if (Object.keys(hello.data).length !== 1) deny('unverified');
+        let { challenge } = hello.data;
+        if (Object.hasOwn(hello.data, 'attempt')) {
+          const { attempt } = hello.data;
+          if (
+            mode !== 'initial' ||
+            !bootstrap ||
+            saved !== null ||
+            !isUuid(attempt) ||
+            !uniquePairing(inventory, status)
+          )
+            deny('unverified');
+          enrolling = true;
+          failure = 'unverified';
+          challenge = await enroll(ports, choice, { ...helloBody, attempt }, check, stop);
+          failure = 'unavailable';
+        }
+        if (typeof challenge !== 'string') deny('unverified');
         // Discovery and the protected grant may change while awaiting a challenge.
         const keys = await check(stop);
         stop.throwIfAborted();
         const frame = signOperation(target, challenge, op, keys.privateKey);
         const response = await post(route, '/operation', frame, stop);
         stop.throwIfAborted();
-        if (response.state === 'pending') return null;
+        if (response.state === 'pending') {
+          if (enrolling) deny('unverified');
+          return null;
+        }
         if (retry && (response.state === 'unverified' || response.state === 'unavailable')) {
           await check(stop);
           return exchange(op, stop);
@@ -309,7 +419,7 @@ export function createViewer(ports: Ports) {
       }
 
       const result = await cancellable(
-        exchange({ method: 'GET', url: '/api/bootstrap' }, signal, resuming),
+        exchange({ method: 'GET', url: '/api/bootstrap' }, signal, resuming ? 'resume' : 'initial'),
         signal,
       );
       await check(signal);
@@ -326,6 +436,7 @@ export function createViewer(ports: Ports) {
         await check(signal);
       }
       signal.throwIfAborted();
+      enrolling = false;
       current = createRemoteSession(binding, check, async (_, op, source) => {
         const reply = await exchange(op, source.signal);
         if (!reply) throw Error();

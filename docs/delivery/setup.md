@@ -83,25 +83,49 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 Use one **Agent HQ** folder on both Macs. It contains the dashboard, its local service and
 the Orca worker. Orca Desktop 1.4.316 or later supplies the runtime. Use Apple Silicon macOS
-and matching builds. For a local dashboard, install the folder and choose **Use this Mac**.
+and matching builds. To keep a local dashboard private, select **Turn off automatic access**
+if offered, then choose **Use this Mac**.
 
 ### Install the same build on both Macs
 
-1. Use a trusted build of `dist/orca-universal`. Developers can create it once with
+1. On the viewing Mac, pair the data Mac in Orca. Use a direct Tailscale address or full
+   MagicDNS name for the pairing. Both devices must be online, untagged Macs owned by the same
+   Tailscale account. Use the desktop Tailscale app with MagicDNS and HTTPS enabled and
+   permission to use private Serve. Port 44691 must be available on the data Mac and, for
+   automatic setup, briefly on the viewing Mac.
+   A relay or tunnel that hides the peer identity cannot be selected automatically.
+2. Use a trusted build of `dist/orca-universal`. Developers can create it once with
    `pnpm install --frozen-lockfile` and `pnpm pack:orca` from the repository root.
    Copy the entire folder privately to the other Mac. There is no separate helper, Node installation
    or SSH setup for a recipient of this build.
-2. On each Mac, open **Orca → Settings → Plugins → Add plugin → From a folder** and select
+3. On each Mac, open **Orca → Settings → Plugins → Add plugin → From a folder** and select
    the folder containing `orca-plugin.json`. Approve only a build you trust. Its Full access
    Node worker runs under your macOS account. It uses its own Orca storage for the selection and
    encrypted plugin secrets for device approval. Keep Orca enabled on the data Mac.
-3. On the viewing Mac, pair the data Mac in Orca. Use a direct Tailscale address or full
-   MagicDNS name for the pairing. Both devices must be online, untagged Macs owned by the same
-   Tailscale account. Use the desktop Tailscale app with MagicDNS and HTTPS enabled and
-   permission to use private Serve. Port 44691 must be available on the data Mac.
-   A relay or tunnel that hides the peer identity cannot be selected automatically.
 
-### Pair once, then open the dashboard
+### Open the dashboard on the viewing Mac
+
+For a fresh two-Mac setup, pair the mini in Orca on your MacBook first. Install Agent HQ
+on both Macs and open it on the MacBook. When the mini says **Ready for** your laptop,
+HQ is waiting for verification. You can leave that panel closed. On success the laptop
+shows the mini's name in the top bar. Check a known project in **Overview**. Choosing
+**Use this Mac** on the laptop deliberately switches to laptop records.
+
+**Automatic connection grants full dashboard access**, including account setup, settings,
+reviews, refresh and reset. The mini starts a private verification listener when it has
+no outgoing Orca pairings, no prior selection or grant and one eligible same-owner Mac.
+The laptop checks the paired Orca host and briefly answers a private HTTPS check. The
+mini grants access only after both checks succeed. The laptop keeps its own dashboard
+closed. Existing approved devices reconnect without another setup.
+
+On the mini, choose **Turn off automatic access** before verification or **Revoke access**
+afterward to keep it off across restarts. To connect again after withdrawal, use manual
+pairing. If either device cannot verify the other, check the Orca pairing, Keychain,
+Tailscale HTTPS and port availability. When the setup is ambiguous or private verification
+is unavailable, use the manual steps below. Turn off automatic access on the mini first
+if offered.
+
+### Pair manually
 
 1. On the Mac mini, open **Agent HQ → Share this Mac’s dashboard**. If the dashboard is
    already open, select the Mac name in its top bar first. Choose **Pair with** your MacBook.

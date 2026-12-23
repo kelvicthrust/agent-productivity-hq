@@ -1,12 +1,15 @@
 import { createWorkerHandler } from './worker.ts';
 import { listViewers } from './device.ts';
-import { discoverOrcaHosts } from './discovery.ts';
+import { discoverOrcaHosts, noOrcaPairings } from './discovery.ts';
+import { automaticViewer, selectionSlot as pin, sharingSlot } from './automatic-host.ts';
+import { confirmViewer, createVerificationRoute } from './verification-route.ts';
 import { createDataHost } from './data-host.ts';
 import { createViewer } from './viewer.ts';
 import { openRoute, readStatus, readWhois } from './private-route.ts';
 import { panelHandler } from './panel-handler.ts';
 
 type Orca = {
+  log(message: string): void;
   secrets: {
     get(key: string): Promise<string | null>;
     set(key: string, value: string): Promise<void>;
@@ -21,7 +24,6 @@ type Orca = {
   host: { call(name: string, input: Record<string, unknown>): Promise<unknown> };
 };
 const version = '__HQ_VERSION__';
-const pin = 'selected-mac-v1';
 let dispose: (() => Promise<void>) | undefined;
 export async function deactivate() {
   const stop = dispose;
@@ -30,8 +32,8 @@ export async function deactivate() {
 }
 export default function activate(orca: Orca) {
   const store = {
-    enabled: async () => (await orca.storage.get('sharing-enabled-v1')) === true,
-    mark: async (value: boolean) => orca.storage.set('sharing-enabled-v1', value),
+    enabled: async () => (await orca.storage.get(sharingSlot)) === true,
+    mark: async (value: boolean) => orca.storage.set(sharingSlot, value),
     protection: async () => {
       const value = await orca.host.call('secrets.protection', {});
       return (
@@ -44,12 +46,26 @@ export default function activate(orca: Orca) {
   const lifetime = new AbortController();
   const local = createWorkerHandler(version, '', { remote: false, signal: lifetime.signal });
   const remote = createWorkerHandler(version, '', { remote: true, signal: lifetime.signal });
+  const devices = async () => listViewers(await readStatus(), Date.now());
+  const transport = { status: readStatus, whois: readWhois, openRoute };
+  const verification = createVerificationRoute(transport);
+  const eligibility = {
+    get: store.get,
+    protection: store.protection,
+    read: (key: string) => orca.storage.get(key),
+    noPairings: noOrcaPairings,
+    devices,
+  };
   const host = createDataHost({
     version,
     store,
-    status: readStatus,
-    whois: readWhois,
-    openRoute,
+    ...transport,
+    automatic: {
+      eligible: (signal) =>
+        automaticViewer(eligibility, AbortSignal.any([signal, lifetime.signal])),
+      publish: (line) => orca.log(line),
+      confirm: confirmViewer,
+    },
     dispatch: (op, signal) =>
       remote(op, { signal, panel: { surface: 'panel', contributionId: 'hq', id: 'paired' } }),
   });
@@ -57,6 +73,7 @@ export default function activate(orca: Orca) {
   const viewer = createViewer({
     store,
     version,
+    enroll: verification.enroll,
     inventory: (signal) => discoverOrcaHosts(version, undefined, signal),
     status: readStatus,
     read: async () => {
@@ -65,21 +82,35 @@ export default function activate(orca: Orca) {
     },
     save: (binding) => orca.storage.set(pin, binding),
   });
-  const handle = panelHandler(
-    host,
-    viewer,
-    async () => listViewers(await readStatus(), Date.now()),
-    { selected, select: () => orca.storage.set(pin, 'local'), request: local },
-  );
+  // The panel's route-removal action also covers a failed temporary callback.
+  function state() {
+    const status = host.state();
+    return verification.cleanupPending() ? { ...status, cleanupPending: true } : status;
+  }
+  const managedHost = {
+    ...host,
+    state,
+    stop: async () => {
+      if (verification.cleanupPending()) await verification.close();
+      if (host.state().cleanupPending || host.state().active) await host.stop();
+    },
+  };
+  const handle = panelHandler(managedHost, viewer, devices, {
+    selected,
+    select: () => orca.storage.set(pin, 'local'),
+    request: local,
+  });
   let shown: string | undefined;
   const update = () => {
-    const { active, cleanupPending, blocked } = host.state();
+    const { active, automatic, cleanupPending, blocked } = state();
     const text = blocked
       ? 'HQ access blocked'
       : cleanupPending
         ? 'HQ cleanup pending'
         : active
-          ? 'HQ sharing'
+          ? automatic
+            ? 'HQ ready'
+            : 'HQ sharing'
           : '';
     if (shown === text) return;
     shown = text;
@@ -96,12 +127,22 @@ export default function activate(orca: Orca) {
         shown = undefined;
       });
   };
-  // Opening a viewer must never create a local server. Only a previously
-  // confirmed host can restore a route without the panel being open.
-  const initialized = host.restore().then(update);
-  const reconnect = setInterval(() => {
-    if (host.state().remembered && !host.state().active) void host.restore().then(update);
-  }, 15000);
+  // Restore explicit choices first. A fresh host can answer verification
+  // requests without starting the dashboard or requiring an open panel.
+  let reconciling: Promise<void> | undefined;
+  function reconcile() {
+    if (reconciling) return reconciling;
+    const status = state();
+    if (lifetime.signal.aborted || status.cleanupPending || (status.active && !status.automatic))
+      return Promise.resolve();
+    const work = status.remembered ? host.restore() : host.autoStart();
+    return (reconciling = work.finally(() => {
+      reconciling = undefined;
+      update();
+    }));
+  }
+  const initialized = host.restore().then(reconcile).then(update);
+  const reconnect = setInterval(() => void reconcile(), 15000);
   reconnect.unref();
   const timer = setInterval(update, 3000);
   timer.unref();
@@ -115,6 +156,10 @@ export default function activate(orca: Orca) {
   orca.panels.handle('hq.connection', async (input, caller) => {
     try {
       await initialized;
+      if (input && typeof input === 'object' && 'action' in input && input.action === 'status') {
+        if (reconciling) await reconciling;
+        else if (host.state().automatic) await reconcile();
+      }
       return await handle(input, caller);
     } catch {
       throw new Error('Could not connect to Agent HQ. Check both Macs and try again.');
@@ -128,6 +173,6 @@ export default function activate(orca: Orca) {
     clearInterval(reconnect);
     const drained = handle.dispose();
     viewer.close();
-    return Promise.all([drained, host.stop()]).then(() => {});
+    return Promise.all([drained, host.stop(), verification.close()]).then(() => {});
   };
 }

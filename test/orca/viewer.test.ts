@@ -1,9 +1,10 @@
-import { createPublicKey } from 'node:crypto';
+import { createPublicKey, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { RequestOptions } from 'node:https';
 import { Readable } from 'node:stream';
 import { expect, it, vi } from 'vitest';
 import type { OrcaHost, OrcaInventory } from '../../plugins/orca-agent-productivity/discovery.ts';
+import { verifyEnrollment } from '../../plugins/orca-agent-productivity/enrollment.ts';
 import { createViewer } from '../../plugins/orca-agent-productivity/viewer.ts';
 import { createRequestGrant } from '../../plugins/orca-agent-productivity/request-grant.ts';
 import type { OrcaBinding } from '../../plugins/orca-agent-productivity/selection.ts';
@@ -90,6 +91,7 @@ function fixture() {
   const wire: { options: RequestOptions; frame: unknown }[] = [];
   let grant: ReturnType<typeof createRequestGrant>;
   const intercept = vi.fn<() => FakeReply | undefined>();
+  const verify = vi.fn<() => Promise<void>>(async () => {});
   request.mockImplementation((options: RequestOptions, respond: (stream: Readable) => void) => {
     const req = new EventEmitter();
     return Object.assign(req, {
@@ -98,8 +100,7 @@ function fixture() {
         wire.push({ options, frame });
         const override = intercept();
         let body: unknown;
-        if (override) body = null;
-        else if (options.path === '/challenge') {
+        if (options.path === '/challenge') {
           grant ??= createRequestGrant(
             { hostId: 'nHost', viewerId: 'nViewer', version },
             createPublicKey({
@@ -108,6 +109,9 @@ function fixture() {
               key: Buffer.from(frame.publicKey, 'base64url'),
             }),
           );
+        }
+        if (override) body = null;
+        else if (options.path === '/challenge' || options.path === '/enroll') {
           body = { challenge: grant.challenge() };
         } else {
           const operation = grant.consume(frame);
@@ -117,17 +121,202 @@ function fixture() {
               : accepted;
         }
         const stream = Readable.from([Buffer.from(override?.text ?? JSON.stringify(body))]);
-        respond(
-          Object.assign(stream, {
-            statusCode: override?.status ?? 200,
-            headers: { 'content-type': 'application/json' },
-          }),
-        );
+        const reply = Object.assign(stream, {
+          statusCode: override?.status ?? 200,
+          headers: { 'content-type': 'application/json' },
+        });
+        if (options.path === '/enroll')
+          void verify().then(
+            () => respond(reply),
+            (error) => req.emit('error', error),
+          );
+        else respond(reply);
       },
     });
   });
-  return { io, wire, intercept, viewer: createViewer(io) };
+  return { io, wire, intercept, verify, viewer: createViewer(io) };
 }
+
+type Enroll = NonNullable<Parameters<typeof createViewer>[0]['enroll']>;
+
+function automatic() {
+  const { io, intercept, wire, verify } = fixture();
+  const attempt = randomUUID();
+  const nonce = randomUUID();
+  const probe = randomUUID();
+  const offer = { status: 200, text: JSON.stringify({ attempt }) };
+  intercept.mockReturnValueOnce(offer);
+  const readNonce = vi.fn<(id: string, attempt: string, signal: AbortSignal) => Promise<string>>(
+    async () => nonce,
+  );
+  const enroll = vi.fn<Enroll>();
+  const viewer = createViewer({ ...io, enroll, readNonce });
+  return { viewer, io, intercept, wire, attempt, nonce, probe, offer, readNonce, enroll, verify };
+}
+
+it('binds a single probe to the paired nonce and bootstraps with the returned grant', async () => {
+  const { viewer, io, wire, attempt, nonce, probe, readNonce, enroll, verify } = automatic();
+  let valid = false;
+  enroll.mockImplementationOnce(async (input, answer, confirm, stop) => {
+    verify.mockImplementationOnce(async () => {
+      const signature = await answer(probe);
+      valid =
+        verifyEnrollment(input, probe, signature) &&
+        !verifyEnrollment({ ...input, nonce: randomUUID() }, probe, signature);
+    });
+    return confirm(stop);
+  });
+  const result = await viewer.scan(signal);
+  expect(result.state).toBe('ready');
+  expect(valid).toBe(true);
+  expect(readNonce).toHaveBeenCalledExactlyOnceWith(mini.id, attempt, expect.any(AbortSignal));
+  const [input, answer, confirm] = enroll.mock.calls[0]!;
+  expect(input).toEqual({
+    version,
+    hostId: mac.ID,
+    viewerId: self.ID,
+    publicKey: expect.any(String),
+    attempt,
+    nonce,
+  });
+  expect(wire[0]!.frame).toMatchObject({ publicKey: input.publicKey });
+  expect(wire.map((w) => w.options.path)).toEqual(['/challenge', '/enroll', '/operation']);
+  expect(wire[1]!.frame).toEqual({ attempt });
+  expect(wire[2]!.frame).toMatchObject({ request: { method: 'GET', url: '/api/bootstrap' } });
+  expect(JSON.stringify(wire.map((w) => w.frame))).not.toContain(nonce);
+  expect(JSON.stringify(result)).not.toContain(attempt);
+  expect(io.save).toHaveBeenCalledExactlyOnceWith(binding);
+  await expect(answer(randomUUID())).rejects.toThrow();
+  await expect(confirm(signal)).rejects.toThrow();
+  expect(wire).toHaveLength(3);
+});
+
+it('cancels the responder and rejects its late probe and confirmation after close', async () => {
+  const { viewer, io, wire, enroll, probe } = automatic();
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  enroll.mockImplementationOnce(async (_input, _answer, _confirm, stop) => {
+    entered();
+    await new Promise<void>((resolve) => stop.addEventListener('abort', () => resolve()));
+  });
+  const scan = viewer.scan(signal);
+  await started;
+  viewer.close();
+  await expect(scan).rejects.toMatchObject({ name: 'AbortError' });
+  const [, answer, confirm, stop] = enroll.mock.calls[0]!;
+  expect(stop.aborted).toBe(true);
+  await expect(answer(probe)).rejects.toThrow();
+  await expect(confirm(signal)).rejects.toThrow();
+  expect(wire).toHaveLength(1);
+  expect(io.save).not.toHaveBeenCalled();
+});
+
+it.each([refresh, { method: 'GET', url: '/api/bootstrap' }])(
+  'never enrolls on an established $method operation',
+  async (operation) => {
+    const { viewer, intercept, wire, offer, readNonce } = automatic();
+    intercept.mockReset();
+    expect((await viewer.scan(signal)).state).toBe('ready');
+    intercept.mockReturnValueOnce(offer);
+    await expect(viewer.request(operation, caller)).rejects.toThrow();
+    expect(readNonce).not.toHaveBeenCalled();
+    expect(wire).toHaveLength(3);
+  },
+);
+
+it('refuses ambiguous or malformed offers before reading any logs', async () => {
+  for (const data of [{ attempt: 'bad' }, { attempt: randomUUID(), challenge: randomUUID() }]) {
+    const { viewer, intercept, readNonce } = automatic();
+    intercept.mockReset().mockReturnValueOnce({ status: 200, text: JSON.stringify(data) });
+    expect((await viewer.scan(signal)).state).not.toBe('ready');
+    expect(readNonce).not.toHaveBeenCalled();
+  }
+});
+
+it('does not enroll over a saved destination or regenerate a lost pinned key', async () => {
+  const { viewer, io, intercept, offer, readNonce, wire } = automatic();
+  intercept.mockReset();
+  expect((await viewer.scan(signal)).state).toBe('ready');
+  intercept.mockReturnValueOnce(offer);
+  expect((await viewer.scan(signal)).state).not.toBe('ready');
+  expect(readNonce).not.toHaveBeenCalled();
+  io.store.get = async () => null;
+  io.store.set = vi.fn();
+  expect((await viewer.scan(signal)).state).toBe('locked');
+  expect(io.store.set).not.toHaveBeenCalled();
+  expect(wire).toHaveLength(3);
+});
+
+it('can recover a lost viewer key by deliberately selecting a Mac for manual pairing', async () => {
+  const { viewer, io, intercept } = fixture();
+  io.read.mockResolvedValue(binding);
+  const locked = await viewer.scan(signal);
+  expect(locked.state).toBe('locked');
+  intercept
+    .mockReturnValueOnce(undefined)
+    .mockReturnValueOnce({ status: 202, text: '{"pending":true}' });
+  expect((await viewer.choose(locked.hosts[0]!.id, signal)).state).toBe('pending');
+  expect(io.save).not.toHaveBeenCalled();
+});
+
+it('rejects a competing installation before the log read or after it returns', async () => {
+  for (const before of [true, false]) {
+    const { viewer, io, readNonce, enroll, wire } = automatic();
+    const competing = {
+      complete: true,
+      hosts: [mini, { ...mini, id: randomUUID(), tailnetHost: 'other.example.ts.net' }],
+    };
+    if (before) {
+      io.inventory.mockResolvedValueOnce({ complete: true, hosts: [mini] });
+      io.inventory.mockResolvedValue(competing);
+    } else {
+      readNonce.mockImplementationOnce(async () => {
+        io.inventory.mockResolvedValue(competing);
+        return randomUUID();
+      });
+    }
+    expect((await viewer.scan(signal)).state).not.toBe('ready');
+    expect(readNonce).toHaveBeenCalledTimes(before ? 0 : 1);
+    expect(enroll).not.toHaveBeenCalled();
+    expect(wire).toHaveLength(1);
+  }
+});
+
+it('rechecks the protected key at callback time and pairing after confirmation', async () => {
+  for (const rotate of [true, false]) {
+    const { viewer, io, enroll, wire, probe } = automatic();
+    enroll.mockImplementationOnce(async (_input, answer, confirm, stop) => {
+      if (rotate) io.store.get = async () => null;
+      await answer(probe);
+      const reply = await confirm(stop);
+      io.inventory.mockResolvedValue({ complete: true, hosts: [{ ...mini, pairingRevision: 13 }] });
+      return reply;
+    });
+    expect((await viewer.scan(signal)).state).not.toBe('ready');
+    expect(io.save).not.toHaveBeenCalled();
+    expect(wire).toHaveLength(rotate ? 1 : 2);
+  }
+});
+
+it('requires the callback and the exact successful confirmation before any operation', async () => {
+  for (const failure of ['no callback', 'substitution', 'redirect', 'invalid challenge']) {
+    const { viewer, io, intercept, enroll, wire, probe } = automatic();
+    if (failure === 'redirect') intercept.mockReturnValueOnce({ status: 302, text: '{}' });
+    if (failure === 'invalid challenge')
+      intercept.mockReturnValueOnce({ status: 200, text: '{"challenge":"invalid"}' });
+    enroll.mockImplementationOnce(async (_input, answer, confirm, stop) => {
+      if (failure !== 'no callback') await answer(probe);
+      const reply = await confirm(stop);
+      if (failure === 'substitution') return { state: 'ok', data: { challenge: randomUUID() } };
+      return reply;
+    });
+    expect((await viewer.scan(signal)).state).not.toBe('ready');
+    expect(io.save).not.toHaveBeenCalled();
+    expect(wire.map((w) => w.options.path)).toEqual(['/challenge', '/enroll']);
+  }
+});
 
 it('uses direct pinned TLS and signed dashboard operations, never exposing routing details to the panel', async () => {
   const { viewer, wire, io } = fixture();

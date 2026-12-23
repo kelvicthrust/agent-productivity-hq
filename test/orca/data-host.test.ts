@@ -1,10 +1,11 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createViewer } from '../../plugins/orca-agent-productivity/viewer.ts';
 import { createDataHost } from '../../plugins/orca-agent-productivity/data-host.ts';
+import { isUuid, signEnrollment } from '../../plugins/orca-agent-productivity/enrollment.ts';
 import { signOperation } from '../../plugins/orca-agent-productivity/request-grant.ts';
 
 const { createServer, request } = vi.hoisted(() => ({ createServer: vi.fn(), request: vi.fn() }));
@@ -79,7 +80,8 @@ function secretStore() {
     }),
   };
 }
-function setup(store = secretStore()) {
+type Automatic = NonNullable<Parameters<typeof createDataHost>[0]['automatic']>;
+function setup(store = secretStore(), automatic?: Automatic) {
   const listen = vi.fn(() => queueMicrotask(() => server.emit('listening')));
   const closed = vi.fn((cb: () => void) => cb());
   const server: EventEmitter = Object.assign(new EventEmitter(), {
@@ -91,6 +93,7 @@ function setup(store = secretStore()) {
   createServer.mockReturnValue(server);
   const close = vi.fn(async () => {});
   const ports = {
+    automatic,
     version: target.version,
     dispatch: vi.fn<Parameters<typeof createDataHost>[0]['dispatch']>(async (op) =>
       op.url === bootstrap.url ? bootReply : accepted,
@@ -145,6 +148,236 @@ function setup(store = secretStore()) {
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+});
+
+function automaticHost(store = secretStore()) {
+  const eligible = vi.fn<Automatic['eligible']>(async () => peer.ID);
+  const publish = vi.fn<Automatic['publish']>();
+  function proof(attempt: string) {
+    const line = publish.mock.calls.find(([s]) => s.split(' ')[1] === attempt)?.[0];
+    const nonce = line?.split(' ')[2];
+    if (!isUuid(nonce)) throw Error();
+    expect(line).toBe('hq-enroll-v1 ' + attempt + ' ' + nonce);
+    return { ...hello, attempt, nonce };
+  }
+  const confirm = vi.fn<Automatic['confirm']>(async (_, __, attempt, probe) =>
+    signEnrollment(proof(attempt), probe, key.privateKey),
+  );
+  const h = setup(store, { eligible, publish, confirm });
+  async function begin(frame = hello) {
+    const { status, data } = await h.post('/challenge', frame);
+    expect(status).toBe(200);
+    const { attempt } = data;
+    if (!isUuid(attempt)) throw Error();
+    expect(data).toEqual({ attempt });
+    expect(proof(attempt).nonce).not.toBe(attempt);
+    return { attempt };
+  }
+  return { ...h, begin, eligible, publish, confirm, proof };
+}
+
+it('withdraws the unclaimed route after rollback and permits manual recovery', async () => {
+  const { host, ports, begin, post, close } = automaticHost();
+  await host.autoStart();
+  ports.store.set.mockRejectedValueOnce(Error('locked'));
+  expect((await post('/enroll', await begin())).status).not.toBe(200);
+  expect(host.state()).toMatchObject({ automatic: false, active: false, remembered: false });
+  expect(close).toHaveBeenCalledOnce();
+  expect(ports.store.map.get('approved-viewer-v1')).toBe('revoked');
+  await host.autoStart();
+  expect(ports.openRoute).toHaveBeenCalledOnce();
+  await host.start(peer.ID);
+  expect(host.state()).toMatchObject({ automatic: false, active: true });
+  await host.stop();
+});
+
+it('records a durable off marker when automatic access is disabled before a grant', async () => {
+  const { host, ports } = automaticHost();
+  await host.autoStart();
+  await host.revoke();
+  expect(ports.store.map.get('approved-viewer-v1')).toBe('revoked');
+  expect(await ports.store.enabled()).toBe(false);
+});
+it('waits beyond the manual window and requires both proofs before signed bootstrap', async () => {
+  vi.useFakeTimers();
+  const { host, ports, begin, post, confirm, sign } = automaticHost();
+  await host.restore();
+  await Promise.all([host.autoStart(), host.autoStart()]);
+  expect(ports.openRoute).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(16 * 60_000);
+  expect(host.state()).toMatchObject({ automatic: true, active: true, pending: null });
+  await expect(host.start(peer.ID)).rejects.toThrow();
+  const stranger = generateKeyPairSync('ed25519');
+  const other = await begin({
+    ...hello,
+    publicKey: stranger.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+  });
+  const good = await begin();
+  expect((await post('/enroll', other)).status).toBe(403);
+  expect((await post('/enroll', other)).status).toBe(403);
+  expect(confirm).toHaveBeenCalledOnce();
+  const early = signOperation(target, good.attempt, bootstrap, key.privateKey);
+  expect((await post('/operation', early)).status).toBe(403);
+  await expect(host.approve('')).rejects.toThrow();
+  expect(ports.store.set).not.toHaveBeenCalled();
+  const enrolled = await post('/enroll', good);
+  expect(enrolled).toEqual({ status: 200, data: { challenge: expect.any(String) } });
+  const [ip, dns, attempt, probe] = confirm.mock.calls[1]!;
+  expect([ip, dns, attempt]).toEqual(['100.65.0.2', 'viewer.test.ts.net', good.attempt]);
+  expect(isUuid(probe)).toBe(true);
+  expect(host.state()).toMatchObject({ automatic: false, remembered: true, pending: null });
+  expect((await post('/enroll', good)).status).toBe(403);
+  expect((await post('/operation', await sign())).status).toBe(403);
+  expect(ports.dispatch).not.toHaveBeenCalled();
+  const boot = signOperation(target, String(enrolled.data.challenge), bootstrap, key.privateKey);
+  expect(await post('/operation', boot)).toEqual({ status: 200, data: bootReply });
+  expect(await post('/operation', await sign())).toEqual({ status: 200, data: accepted });
+  await host.revoke();
+  await host.autoStart();
+  expect(ports.openRoute).toHaveBeenCalledOnce();
+});
+
+it('requires exact route, eligibility and proof and rechecks after the probe', async () => {
+  const { host, ports, post, begin, publish, eligible, confirm, proof } = automaticHost();
+  eligible.mockResolvedValueOnce(null);
+  await host.autoStart();
+  const other = {
+    ...peer,
+    ID: 'other',
+    NodeID: 4,
+    DNSName: 'other.test.ts.net.',
+    TailscaleIPs: ['100.65.0.3'],
+  };
+  ports.status.mockResolvedValueOnce({ ...status, Peer: { viewer: peer, other } });
+  await host.autoStart();
+  expect(ports.openRoute).not.toHaveBeenCalled();
+  await host.autoStart();
+  eligible.mockResolvedValueOnce('replacement');
+  expect((await post('/challenge', hello)).status).not.toBe(200);
+  expect((await post('/challenge', { ...hello, publicKey: 'bad' })).status).toBe(403);
+  expect((await post('/challenge', { ...hello, version: 'old' })).status).toBe(409);
+  ports.whois.mockResolvedValueOnce({});
+  expect((await post('/challenge', hello)).status).toBe(403);
+  expect(publish).not.toHaveBeenCalled();
+  const first = await begin();
+  const second = await begin();
+  expect((await post('/enroll', { ...first, nonce: randomUUID() })).status).toBe(403);
+  expect((await post('/enroll', first, { 'x-forwarded-for': ['100.65.0.3'] })).status).toBe(403);
+  expect(confirm).not.toHaveBeenCalled();
+  confirm.mockImplementationOnce(async (_, __, ___, probe) =>
+    signEnrollment(proof(second.attempt), probe, key.privateKey),
+  );
+  expect((await post('/enroll', first)).status).toBe(403);
+  confirm.mockImplementationOnce(async (_, __, attempt, probe) =>
+    signEnrollment({ ...hello, attempt, nonce: randomUUID() }, probe, key.privateKey),
+  );
+  expect((await post('/enroll', await begin())).status).toBe(403);
+  confirm.mockImplementationOnce(async (_, __, attempt, probe) => {
+    eligible.mockResolvedValueOnce(null);
+    return signEnrollment(proof(attempt), probe, key.privateKey);
+  });
+  expect((await post('/enroll', second)).status).not.toBe(200);
+  confirm.mockImplementationOnce(async (_, __, attempt, probe) => {
+    const viewer = { ...peer, DNSName: 'other.test.ts.net.' };
+    ports.status.mockResolvedValueOnce({ ...status, Peer: { viewer } });
+    return signEnrollment(proof(attempt), probe, key.privateKey);
+  });
+  expect((await post('/enroll', await begin())).status).not.toBe(200);
+  confirm.mockRejectedValueOnce(Error('private'));
+  expect(await post('/enroll', await begin())).toEqual({ status: 403, data: {} });
+  expect(ports.store.set).not.toHaveBeenCalled();
+  expect(ports.dispatch).not.toHaveBeenCalled();
+  await host.stop();
+});
+
+it('bounds live attempts and expires an outstanding callback', async () => {
+  vi.useFakeTimers();
+  const { host, ports, post, begin, confirm, publish, proof } = automaticHost();
+  await host.autoStart();
+  const oldest = await begin();
+  for (let i = 1; i < 8; i++) await begin();
+  expect((await post('/challenge', hello)).status).not.toBe(200);
+  expect(publish).toHaveBeenCalledTimes(8);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect((await post('/enroll', oldest)).status).toBe(403);
+  expect(confirm).not.toHaveBeenCalled();
+  const next = await begin();
+  const entered = deferred<AbortSignal>();
+  const finish = deferred<void>();
+  confirm.mockImplementationOnce(async (_, __, attempt, probe, signal) => {
+    entered.resolve(signal);
+    await finish.promise;
+    return signEnrollment(proof(attempt), probe, key.privateKey);
+  });
+  const enrolling = post('/enroll', next);
+  const signal = await entered.promise;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(signal.aborted).toBe(true);
+  expect(await enrolling).toEqual({ status: 503, data: {} });
+  finish.resolve();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ports.store.set).not.toHaveBeenCalled();
+  await host.stop();
+});
+
+it.each(['stop', 'revoke'] as const)('cancels late automatic discovery on %s', async (action) => {
+  const { host, ports, eligible } = automaticHost();
+  const discovery = deferred<string>();
+  eligible.mockReturnValueOnce(discovery.promise);
+  const starting = host.autoStart();
+  await host[action]();
+  discovery.resolve(peer.ID);
+  await starting;
+  expect(eligible.mock.calls[0]![0].aborted).toBe(true);
+  expect(ports.openRoute).not.toHaveBeenCalled();
+});
+
+it.each(['stop', 'revoke'] as const)('drains an interrupted grant on %s', async (action) => {
+  const { host, ports, begin, post, confirm } = automaticHost();
+  await host.autoStart();
+  const first = await begin();
+  const next = await begin();
+  const entered = deferred<void>();
+  const finish = deferred<void>();
+  ports.store.set.mockImplementationOnce(async (k, v) => {
+    entered.resolve();
+    await finish.promise;
+    ports.store.map.set(k, v);
+  });
+  const enrolling = post('/enroll', first);
+  await entered.promise;
+  expect((await post('/enroll', next)).status).toBe(403);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(host.state().remembered).toBe(false);
+  const withdrawing = host[action]();
+  finish.resolve();
+  await withdrawing;
+  expect([...ports.store.map.values()]).toEqual(['revoked']);
+  expect((await enrolling).status).not.toBe(200);
+  const resumed = setup(ports.store);
+  await resumed.host.restore();
+  expect(resumed.ports.openRoute).not.toHaveBeenCalled();
+});
+
+it('leaves manual pairing, remembered grants and locked storage out of discovery', async () => {
+  const { host, ports, post, sign, eligible } = automaticHost();
+  await host.start(peer.ID);
+  await host.autoStart();
+  expect(host.state().automatic).toBe(false);
+  expect((await post('/enroll', { attempt: randomUUID() })).status).toBe(403);
+  await post('/operation', await sign(bootstrap));
+  await host.approve(host.state().pending!);
+  await host.stop();
+  expect(eligible).not.toHaveBeenCalled();
+  const resumed = automaticHost(ports.store);
+  ports.store.protection.mockResolvedValueOnce(false);
+  await resumed.host.restore();
+  await resumed.host.autoStart();
+  resumed.ports.status.mockRejectedValueOnce(Error());
+  await resumed.host.retryRestore();
+  await resumed.host.autoStart();
+  expect(resumed.host.state()).toMatchObject({ remembered: true, active: false });
+  expect(resumed.eligible).not.toHaveBeenCalled();
 });
 
 it('returns JSON-safe panel status before, during and after pairing', async () => {

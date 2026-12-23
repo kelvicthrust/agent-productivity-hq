@@ -6,6 +6,70 @@ import { test, expect } from './fixtures';
 import { ORIGIN, serveBuild } from './helpers/virtualOrigin';
 
 const proof = 'ABCD 1234 ABCD 1234 ABCD 1234 ABCD 1234';
+test('automatic host verifies once and can turn off access @responsive @a11y', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('panel');
+  await buildOrcaPanel(dir);
+  await serveBuild(page, dir);
+  await page.clock.install();
+  let connected = false,
+    stopped = false;
+  const actions: string[] = [];
+  await page.exposeFunction('mockOrca', (_name: string, { action }: { action: string }) => {
+    actions.push(action);
+    if (action === 'stop') stopped = true;
+    if (action === 'scan' || action === 'open') return { state: 'choose', hosts: [] };
+    return {
+      active: !stopped,
+      automatic: !stopped && !connected,
+      remembered: !stopped && connected,
+      viewerLabel: 'Laptop',
+      pending: null,
+    };
+  });
+  await page.addInitScript(() =>
+    Object.assign(window, { orca: { plugin: { request: Reflect.get(window, 'mockOrca') } } }),
+  );
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(ORIGIN + '/index.html');
+  await expect(page.getByRole('heading', { name: 'Ready for Laptop' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Turn off automatic access' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  connected = true;
+  await page.clock.fastForward(3200);
+  await expect(page.getByRole('heading', { name: 'Sharing from this Mac' })).toBeVisible();
+  expect(actions.every((a) => a === 'status')).toBe(true);
+  await page.getByRole('button', { name: 'Revoke access' }).click();
+  await expect(page.getByRole('heading', { name: 'Choose a data Mac' })).toBeVisible();
+  expect(stopped).toBe(true);
+});
+
+test('an outgoing Orca pairing switches the open waiting panel to viewer discovery', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('panel');
+  await buildOrcaPanel(dir);
+  await serveBuild(page, dir);
+  await page.clock.install();
+  const actions: string[] = [];
+  await page.exposeFunction('mockOrca', (_method: string, { action }: { action: string }) => {
+    actions.push(action);
+    if (actions.length === 1) return { active: true, automatic: true, viewerLabel: 'Other Mac' };
+    if (action === 'status') return { active: false, automatic: false };
+    return { state: 'unverified', hosts: [{ id: 'data', label: 'Mini' }] };
+  });
+  await page.addInitScript(() =>
+    Object.assign(window, { orca: { plugin: { request: Reflect.get(window, 'mockOrca') } } }),
+  );
+  await page.goto(ORIGIN + '/index.html');
+  await expect(page.getByRole('heading', { name: 'Ready for Other Mac' })).toBeVisible();
+  await page.clock.fastForward(3000);
+  await expect(page.getByText(/pair manually there/)).toBeVisible();
+  expect(actions).toEqual(['status', 'status', 'open']);
+});
+
 test('Agent HQ · explicit host approval, reconnect and revoke @responsive @a11y', async ({
   page,
 }, info) => {

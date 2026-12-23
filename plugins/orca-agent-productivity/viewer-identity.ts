@@ -12,7 +12,7 @@ export type SecretStore = {
   set(key: string, value: string): Promise<void>;
 };
 
-const slot = 'hq.viewer.ed25519.v1';
+export const viewerKeySlot = 'hq.viewer.ed25519.v1';
 const pkcs8 = { type: 'pkcs8', format: 'der' } as const;
 const spki = { type: 'spki', format: 'der' } as const;
 
@@ -23,14 +23,14 @@ async function requireProtection(store: SecretStore) {
 async function loadIdentity(store: SecretStore) {
   try {
     await requireProtection(store);
-    let encoded = await store.get(slot);
+    let encoded = await store.get(viewerKeySlot);
     if (encoded === null) {
       const { privateKey } = generateKeyPairSync('ed25519');
       encoded = privateKey.export(pkcs8).toString('base64url');
       await requireProtection(store);
-      await store.set(slot, encoded);
+      await store.set(viewerKeySlot, encoded);
       await requireProtection(store);
-      if ((await store.get(slot)) !== encoded) throw new Error();
+      if ((await store.get(viewerKeySlot)) !== encoded) throw new Error();
     }
     await requireProtection(store);
 

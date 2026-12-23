@@ -3,6 +3,7 @@ import { isIPv4 } from 'node:net';
 import { userInfo } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
+import { isUuid } from './enrollment.ts';
 
 type Pairing = {
   id: string;
@@ -19,6 +20,8 @@ export type OrcaHost = Pairing & { status: Status };
 export type OrcaInventory = { complete: boolean; hosts: OrcaHost[] };
 type Run = (args: string[], signal: AbortSignal) => Promise<unknown>;
 
+const pluginKey = 'local.agent-productivity-hq';
+const environmentId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const exec = promisify(execFile);
 const runOrca: Run = async (args, signal) => {
   const { homedir } = userInfo();
@@ -39,6 +42,65 @@ const runOrca: Run = async (args, signal) => {
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Check local inventory only. Never contact a paired server to decide whether to host. */
+export async function noOrcaPairings(signal: AbortSignal, run: Run = runOrca) {
+  try {
+    const hosts = rows(await run(['host', 'list', '--json'], signal), 'hosts');
+    if (!hosts.some((h) => h.kind === 'local') || hosts.some((h) => h.kind === 'environment'))
+      return false;
+    const entries = rows(await run(['environment', 'list', '--json'], signal), 'environments');
+    return !signal.aborted && entries.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Caller checks the paired environment immediately before and after this read. */
+export async function readEnrollmentNonce(
+  id: string,
+  attempt: string,
+  signal: AbortSignal,
+  run: Run = runOrca,
+): Promise<string> {
+  signal.throwIfAborted();
+  if (!isUuid(id) || !isUuid(attempt)) throw Error();
+  let reply: unknown;
+  try {
+    reply = await run(['plugin', 'logs', pluginKey, '--environment', id, '--json'], signal);
+  } catch {
+    // Child process errors can carry stdout, stderr and the full command line.
+    signal.throwIfAborted();
+    throw Error();
+  }
+  signal.throwIfAborted();
+  if (!record(reply) || reply.ok !== true || !record(reply.result)) throw Error();
+  const { lines, cursor } = reply.result;
+  if (
+    reply.result.pluginKey !== pluginKey ||
+    typeof cursor !== 'string' ||
+    !Array.isArray(lines) ||
+    lines.length > 200
+  )
+    throw Error();
+  const prefix = `hq-enroll-v1 ${attempt} `;
+  let nonce: string | undefined;
+  for (const entry of lines) {
+    if (
+      !record(entry) ||
+      !Number.isFinite(entry.ts) ||
+      typeof entry.level !== 'string' ||
+      typeof entry.line !== 'string'
+    )
+      throw Error();
+    if (!entry.line.startsWith(prefix)) continue;
+    const value = entry.line.slice(prefix.length);
+    if (nonce || !isUuid(value) || value === attempt) throw Error();
+    nonce = value;
+  }
+  if (!nonce) throw Error();
+  return nonce;
 }
 
 function rows(value: unknown, key: 'hosts' | 'environments' | 'plugins') {
@@ -74,17 +136,33 @@ function tailnetHost(row: Record<string, unknown>): string | null {
   return isIPv4(host) && /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ? host : null;
 }
 
-async function pairings(run: Run, signal: AbortSignal, ids: unknown[]) {
+async function pairings(run: Run, signal: AbortSignal, hosts: Record<string, unknown>[]) {
   signal.throwIfAborted();
   const entries = rows(await run(['environment', 'list', '--json'], signal), 'environments');
+  const ids = hosts.filter((h) => h.kind === 'environment').map((h) => h.id);
+  if (!ids.every((id): id is string => typeof id === 'string' && environmentId.test(id)))
+    throw Error();
   const expected = new Set(ids);
-  if (ids.length !== expected.size || entries.length !== ids.length) throw new Error();
+  // Orca also accepts names. Check raw names (including skipped deployments)
+  // before sanitizing labels or using an ID as a CLI selector.
+  const selectors = new Set(ids.map((id) => id.toLowerCase()));
+  if (
+    ids.length !== selectors.size ||
+    entries.length !== ids.length ||
+    hosts.some(
+      (h) =>
+        h.kind !== 'environment' && typeof h.id === 'string' && selectors.has(h.id.toLowerCase()),
+    ) ||
+    [...hosts, ...entries].some(
+      ({ name }) => typeof name === 'string' && selectors.has(name.trim().toLowerCase()),
+    )
+  )
+    throw new Error();
   return entries.flatMap((entry): Pairing | [] => {
     const { id, name } = entry;
     const revision = entry.pairingRevision ?? entry.createdAt;
     if (
       typeof id !== 'string' ||
-      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ||
       !expected.delete(id) ||
       typeof revision !== 'number' ||
       !Number.isSafeInteger(revision) ||
@@ -139,8 +217,7 @@ export async function discoverOrcaHosts(
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
     const hosts = rows(await run(['host', 'list', '--json'], stop), 'hosts');
-    const ids = hosts.filter((h) => h.kind === 'environment').map((h) => h.id);
-    const entries = await pairings(run, stop, ids);
+    const entries = await pairings(run, stop, hosts);
     const results: OrcaHost[] = [];
     // Limit concurrent CLI processes without truncating the inventory.
     for (let i = 0; i < entries.length; i += 4) {
@@ -153,7 +230,7 @@ export async function discoverOrcaHosts(
           return { ...entry, status: 'unavailable' };
         }
         try {
-          return { ...entry, status: pluginStatus(reply, version, 'local.agent-productivity-hq') };
+          return { ...entry, status: pluginStatus(reply, version, pluginKey) };
         } catch {
           return { ...entry, status: 'unverified' };
         }
@@ -163,7 +240,7 @@ export async function discoverOrcaHosts(
     // The CLI also accepts names. Do not keep results if an ID was removed or re-paired mid-scan.
     if (
       entries.length &&
-      JSON.stringify(entries) !== JSON.stringify(await pairings(run, stop, ids))
+      JSON.stringify(entries) !== JSON.stringify(await pairings(run, stop, hosts))
     )
       throw new Error();
     stop.throwIfAborted();

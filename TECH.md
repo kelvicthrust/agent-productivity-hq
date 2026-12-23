@@ -236,8 +236,11 @@ uses Security.framework through a fixed JXA program with request values on stdin
 existing GitHub and Work Review items are in scope. Other distributions retain their native binding.
 
 The [viewer](plugins/orca-agent-productivity/viewer.ts) discovers eligible paired environments
-before choosing a destination. Remote access requires a separate approval on the
-[data host](plugins/orca-agent-productivity/data-host.ts) and a verified device key. It uses
+before choosing a destination. A [fresh data host](plugins/orca-agent-productivity/automatic-host.ts)
+can grant one verified viewer automatic access through paired Orca discovery and a temporary
+[private callback](plugins/orca-agent-productivity/verification-route.ts). Existing approvals,
+revocation and explicit selections take precedence. Manual approval remains available.
+The [data host](plugins/orca-agent-productivity/data-host.ts) requires a verified device key and uses
 [bounded operations](docs/tech/local-api.md#orca-panel-connection) over a dedicated private
 Tailscale Serve route. The local service remains on loopback. The panel never supplies a network
 destination. A new selection invalidates pending requests and clears the old view.
