@@ -15,7 +15,8 @@ const reasons = {
   unavailable:
     'Check that both Macs are awake, paired in Orca and online in Tailscale. HQ will retry automatically.',
   revoked: 'The saved Mac is no longer paired. Check your pairing in Orca.',
-  unverified: 'Check the data Mac’s device approval and its Tailscale connection.',
+  unverified:
+    'Check the Orca pairing and private Tailscale HTTPS on both Macs. If verification fails, turn off automatic access on the data Mac and pair manually there.',
   changed: 'The saved identity changed. Verify both Macs before choosing a connection again.',
   missing: 'Install Agent HQ in Orca on the data Mac.',
   disabled: 'Enable Agent HQ on the data Mac.',
@@ -89,6 +90,14 @@ function Controls({
                 </p>
                 {button('Open this Mac’s dashboard', 'local', undefined, true)}
               </>
+            ) : host.automatic ? (
+              <>
+                {title('Ready for ' + (host.viewerLabel ?? 'your paired Mac'))}
+                <p>
+                  Open Agent HQ on that Mac. Once verified, it can read reports and manage this
+                  dashboard, including settings and reset. You can revoke access here.
+                </p>
+              </>
             ) : host.pending ? (
               <>
                 {title('Confirm the viewing Mac')}
@@ -114,7 +123,8 @@ function Controls({
             )}
             {host.remembered || host.blocked
               ? button('Revoke access', 'stop')
-              : !host.cleanupPending && button('Cancel pairing', 'stop')}
+              : !host.cleanupPending &&
+                button(host.automatic ? 'Turn off automatic access' : 'Cancel pairing', 'stop')}
           </>
         ) : devices ? (
           <>
@@ -285,6 +295,7 @@ export function startOrcaPanel(
           action,
         )
       ) {
+        const wasWaiting = action === 'status' && host?.automatic;
         const state = await call<HostState>(action, id);
         if (turn !== epoch) return;
         host = state;
@@ -293,7 +304,7 @@ export function startOrcaPanel(
           if (!state.cleanupPending && !state.blocked) schedule('status', 2500);
           return;
         }
-        action = 'scan';
+        action = wasWaiting ? 'open' : 'scan';
       }
       const next = await call<View>(action, id);
       if (turn !== epoch) return;

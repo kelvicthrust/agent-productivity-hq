@@ -1,5 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { discoverOrcaHosts } from '../../plugins/orca-agent-productivity/discovery.ts';
+import {
+  discoverOrcaHosts,
+  noOrcaPairings,
+  readEnrollmentNonce,
+} from '../../plugins/orca-agent-productivity/discovery.ts';
 
 const mini = {
   id: '211d7917-2b77-4b9f-909a-9cf1bab71016',
@@ -55,6 +60,15 @@ function fixture(
     return plugins(args[3]!);
   });
 }
+
+it('considers only confirmed empty local inventories for automatic hosting', async () => {
+  const signal = new AbortController().signal;
+  expect(await noOrcaPairings(signal, fixture([]))).toBe(true);
+  expect(await noOrcaPairings(signal, fixture([mini]))).toBe(false);
+  expect(
+    await noOrcaPairings(signal, async () => ({ ok: true, result: { environments: [] } })),
+  ).toBe(false);
+});
 
 it('keeps the isolated connection test distinct from an installed dashboard', async () => {
   const key = 'local.agent-hq-connection-test';
@@ -147,6 +161,8 @@ it('a partial inventory cannot establish a unique candidate or leak process erro
 
 it.each([
   { entries: [mini, mini] },
+  { entries: [mini, { ...other, name: mini.id.toUpperCase() }] },
+  { entries: [mini, { ...other, id: mini.id.toUpperCase() }] },
   { entries: [{ ...mini, id: 'local' }] },
   { entries: [{ ...mini, id: '--pairing-code' }] },
   { entries: [{ ...mini, id: 'fake;whoami' }] },
@@ -230,4 +246,54 @@ it('ignores a late successful probe after cancellation', async () => {
     name: 'AbortError',
   });
   expect(run.mock.calls).toHaveLength(3);
+});
+
+it('reads one exact HQ log challenge without sending the attempt to the CLI', async () => {
+  const attempt = randomUUID();
+  const nonce = randomUUID();
+  const signal = new AbortController().signal;
+  const lines = [
+    { ts: 1, level: 'info', line: `hq-enroll-v1 ${randomUUID()} ${randomUUID()}` },
+    { ts: 2, level: 'info', line: `hq-enroll-v1 ${attempt} ${nonce}` },
+  ];
+  const run = vi.fn<NonNullable<Parameters<typeof readEnrollmentNonce>[3]>>();
+  run.mockResolvedValue({
+    ok: true,
+    result: { pluginKey: hq.pluginKey, lines, cursor: 'next' },
+  });
+  expect(await readEnrollmentNonce(mini.id, attempt, signal, run)).toBe(nonce);
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    ['plugin', 'logs', hq.pluginKey, '--environment', mini.id, '--json'],
+    signal,
+  );
+});
+
+it('rejects unsafe selectors, malformed or duplicate logs and leaked diagnostics', async () => {
+  const attempt = randomUUID();
+  const nonce = randomUUID();
+  const signal = new AbortController().signal;
+  const entry = { ts: 1, level: 'info', line: `hq-enroll-v1 ${attempt} ${nonce}` };
+  const logs = { pluginKey: hq.pluginKey, lines: [entry], cursor: '' };
+  const run = vi.fn<() => Promise<unknown>>();
+  await expect(readEnrollmentNonce('--local', attempt, signal, run)).rejects.toThrow();
+  await expect(readEnrollmentNonce(mini.id, 'bad', signal, run)).rejects.toThrow();
+  await expect(readEnrollmentNonce(mini.id, attempt, AbortSignal.abort(), run)).rejects.toThrow();
+  expect(run).not.toHaveBeenCalled();
+  for (const change of [
+    { pluginKey: 'other' },
+    { cursor: null },
+    { lines: [] },
+    { lines: [entry, entry] },
+    { lines: [entry, { ...entry, ts: '1' }] },
+    { lines: [entry, { ...entry, level: null }] },
+    { lines: [entry, ...Array(200).fill({ ...entry, line: 'other' })] },
+    { lines: [{ ...entry, line: 'prefix ' + entry.line }] },
+    { lines: [{ ...entry, line: entry.line + '\n' }] },
+    { lines: [{ ...entry, line: `hq-enroll-v1 ${attempt} invalid` }] },
+  ]) {
+    run.mockResolvedValueOnce({ ok: true, result: { ...logs, ...change } });
+    await expect(readEnrollmentNonce(mini.id, attempt, signal, run)).rejects.toThrow();
+  }
+  run.mockRejectedValueOnce(Error('private CLI output'));
+  await expect(readEnrollmentNonce(mini.id, attempt, signal, run)).rejects.not.toThrow('private');
 });

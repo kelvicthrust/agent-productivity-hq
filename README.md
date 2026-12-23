@@ -14,8 +14,9 @@ _Overview with synthetic data._
 - **GitHub** shows merged changes from the projects you choose to track. Open a change to see the agent sessions HQ can link to it and the evidence behind each link.
 - **ChatGPT and Claude subscriptions** can show how much of your plan limit you’ve used and when it resets, where your provider reports it.
 - **Orca Desktop** can open HQ on this Mac or a paired Mac. Install the same
-  [Orca development build](docs/delivery/setup.md#try-the-orca-development-panel) on both,
-  then approve the viewing Mac once on the Mac that runs your agents.
+  [Orca development build](docs/delivery/setup.md#try-the-orca-development-panel) on both.
+  In a verified two-Mac setup, opening HQ on the viewing Mac connects automatically and
+  grants full dashboard access. Revoke access on the data Mac.
 - **Paseo** opens the illustrated HQ, setup, and reports inside Paseo. It supplies live agent
   activity, relationships between agents, and weekly plan limits when available.
 

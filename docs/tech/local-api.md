@@ -58,10 +58,19 @@ Orca environment. The worker binds `hq.request` to the current panel instance an
 The viewer checks its saved pairing, installation, device and account identity. Only the legacy
 SSH build pins a destination at build time.
 
-The host opens a private HTTPS route on port 44691 only for pairing or a remembered grant.
+The host opens a private HTTPS route on port 44691 for verification or a remembered grant.
 The loopback adapter verifies the selected device and owner using Tailscale status and WhoIs.
-A signed bootstrap proves possession of the proposed key. Until the owner confirms its fingerprint,
-the adapter returns only pairing status, with no dispatch. Each operation uses a fresh challenge
+On a fresh eligible host, `/challenge` issues an opaque attempt ID. Only the attempt ID and
+an independent short-lived random challenge appear in the HQ plugin log. Other paired Orca
+clients can read that line. It contains no report, location, identity, sign-in code or credential.
+The viewer reads it via the matched Orca environment and opens a temporary private responder.
+On `/enroll`, the host verifies the signature returned by `/verify` on that exact viewer.
+The signature covers both devices, build version, viewer key, attempt, logged challenge
+and a fresh callback probe. The responder cannot dispatch dashboard actions. Verification
+uses the same exclusive Serve ownership and teardown checks on both machines.
+
+Manual pairing instead uses a signed bootstrap and owner confirmation of the fingerprint.
+Neither path dispatches a dashboard request before a grant is committed. Each operation uses a fresh challenge
 and an Ed25519 signature scoped to version, host, viewer and validated request. The worker
 checks the current protected grant before dispatch. Revoke clears the enable flag and invalidates
 the encrypted record independently. Existing live grants must be revoked on the data Mac.

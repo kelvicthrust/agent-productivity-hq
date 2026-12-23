@@ -8,6 +8,7 @@ export type Choice = { id: string; label: string };
 export type HostState = {
   local?: boolean;
   active: boolean;
+  automatic?: boolean;
   remembered: boolean;
   pending: string | null;
   cleanupPending: boolean;

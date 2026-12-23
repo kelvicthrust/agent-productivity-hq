@@ -26,6 +26,7 @@ function setup() {
   const host = {
     state: () => ({
       active,
+      automatic: false,
       viewerLabel: null,
       cleanupPending: false,
       remembered: false,

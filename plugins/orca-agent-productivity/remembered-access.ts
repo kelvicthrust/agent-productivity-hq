@@ -1,7 +1,7 @@
 import { fingerprint, type SecretStore } from './viewer-identity.ts';
 import type { ViewerTicket } from './device.ts';
 
-const key = 'approved-viewer-v1';
+export const grantSlot = 'approved-viewer-v1';
 const revoked = 'revoked';
 export type Grant = { ticket: ViewerTicket; publicKey: string };
 export function sameDevice(a: ViewerTicket, b: ViewerTicket) {
@@ -40,8 +40,8 @@ export function accessStore(store: HostStore) {
         failed = true;
       }
       if ((await store.protection()) !== true || !stillValid()) throw Error();
-      await store.set(key, value);
-      if ((await store.get(key)) !== value || !stillValid()) throw Error();
+      await store.set(grantSlot, value);
+      if ((await store.get(grantSlot)) !== value || !stillValid()) throw Error();
       if (value !== revoked) await mark(true);
       if (failed) throw Error();
     });
@@ -51,7 +51,7 @@ export function accessStore(store: HostStore) {
       serial(async (): Promise<Grant | null> => {
         if ((await store.enabled()) !== true) return null;
         if ((await store.protection()) !== true) throw Error();
-        const text = await store.get(key);
+        const text = await store.get(grantSlot);
         if (text === null || text === revoked) return null;
         if (typeof text !== 'string' || text.length > 1024) throw Error();
         const data = JSON.parse(text);

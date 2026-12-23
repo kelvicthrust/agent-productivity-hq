@@ -41,7 +41,8 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
   writeFileSync(join(outDir, 'worker.ts'), worker);
   if (universal) {
     Object.assign(manifest, {
-      description: 'Use Agent HQ on this Mac or pair a private data Mac over Tailscale.',
+      description:
+        'Automatically share full HQ access with one verified Orca-paired Mac on your Tailscale account. Revoke on the data Mac.',
       main: 'universal.ts',
       engines: { orca: '>=1.4.316' },
       capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
@@ -49,6 +50,9 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
     manifest.contributes.statusBarItems = [{ id: 'sharing', text: 'Agent HQ', icon: 'activity' }];
     for (const name of [
       'universal',
+      'automatic-host',
+      'enrollment',
+      'verification-route',
       'data-host',
       'viewer',
       'private-route',
