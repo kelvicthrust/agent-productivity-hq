@@ -1,5 +1,6 @@
 import { BrandMark } from '../components/BrandMark';
 import { cx } from '../lib/cx';
+import { isUniversal, manageConnection } from '../lib/orcaConnection';
 import { remoteOrcaHost } from '../lib/orcaPanel';
 import { AboutButton } from './AboutButton';
 import { AppBarLinks } from './AppBarLinks';
@@ -26,12 +27,22 @@ export function AppBar({
         <span
           className={cx(
             'min-w-0 truncate font-display text-[15px] font-bold text-ink min-[720px]:text-[17px]',
-            host && 'max-[719px]:sr-only',
+            (host || isUniversal()) && 'max-[719px]:sr-only',
           )}
         >
           {PRODUCT_NAME}
         </span>
-        {host ? (
+        {isUniversal() ? (
+          <button
+            type="button"
+            className="min-h-11 min-w-0 cursor-pointer truncate rounded-md px-1 text-caption font-semibold text-ink underline underline-offset-4"
+            title="Manage data Mac"
+            aria-label={'Manage data Mac · ' + (host ?? 'This Mac')}
+            onClick={manageConnection}
+          >
+            {host ?? 'This Mac'}
+          </button>
+        ) : host ? (
           <span
             title={host}
             className="min-w-0 text-caption text-ink-muted min-[720px]:truncate min-[720px]:rounded-full min-[720px]:bg-sunken min-[720px]:px-2.5 min-[720px]:py-0.5"

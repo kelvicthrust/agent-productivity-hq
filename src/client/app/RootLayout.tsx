@@ -1,6 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Outlet } from 'react-router';
 import { useBootstrap } from '../lib/bootstrap';
+import { isUniversal, manageConnection } from '../lib/orcaConnection';
 import { isOrcaPanel, remoteOrcaHost } from '../lib/orcaPanel';
 import { isPaseoBrowser } from '../lib/paseoBrowser';
 import { PaseoBrowserStatus } from './PaseoBrowserStatus';
@@ -19,10 +20,15 @@ function OrcaDashboard() {
         <>
           <h1 className="font-display text-title-page text-ink">Couldn’t connect to HQ</h1>
           <p role="alert" className="text-copy text-ink-muted [overflow-wrap:anywhere]">
-            {host
-              ? `Check Tailscale and SSH access to ${host}. Make sure the HQ helper and dashboard installed there match this plugin’s version, then retry.`
-              : 'Make sure the HQ helper and dashboard installed on this Mac match this plugin’s version, then retry.'}
+            {isUniversal()
+              ? 'Check the connection to your selected data Mac and retry.'
+              : host
+                ? `Check Tailscale and SSH access to ${host}. Make sure the HQ helper and dashboard installed there match this plugin’s version, then retry.`
+                : 'Make sure the HQ helper and dashboard installed on this Mac match this plugin’s version, then retry.'}
           </p>
+          {isUniversal() && (
+            <Button label="Manage data Mac" variant="secondary" onClick={manageConnection} />
+          )}
           <Button label="Retry" variant="secondary" onClick={() => void bootstrap.refetch()} />
         </>
       )}

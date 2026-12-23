@@ -23,6 +23,9 @@ const root = resolve(import.meta.dirname, '..');
 const { version } = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8')) as {
   version: string;
 };
+// In embedded mode, exercise the same six client orders without installing a
+// connector or requiring an external Node on PATH.
+const embedded = process.argv[2] === '--embedded';
 const execute = promisify(execFile);
 const orders = [
   ['Terminal', 'Paseo', 'Orca'],
@@ -85,13 +88,17 @@ async function checkOrder(
     (
       await execute(process.execPath, [cli, action], { cwd: home, env, timeout: 30_000 })
     ).stdout.trim();
-  const helper = await run('--install-orca-host');
-  assert.equal(
-    helper,
-    join(home, 'Library/Application Support/agent-productivity-cli/orca', version, 'connect'),
-  );
-  assert.ok(lstatSync(helper).isFile());
-  assert.equal(lstatSync(helper).mode & 0o777, 0o700);
+  const helper = embedded
+    ? join(root, 'dist/orca-universal/host/bin/orca-host.js')
+    : await run('--install-orca-host');
+  if (!embedded) {
+    assert.equal(
+      helper,
+      join(home, 'Library/Application Support/agent-productivity-cli/orca', version, 'connect'),
+    );
+    assert.ok(lstatSync(helper).isFile());
+    assert.equal(lstatSync(helper).mode & 0o777, 0o700);
+  }
   assert.ok(!existsSync(record));
 
   let instance: string | undefined;
@@ -130,16 +137,21 @@ async function checkOrder(
 
   function startOrca() {
     // Simulate a fresh noninteractive login with no Node on PATH and conflicting settings.
-    const child = spawn(helper, [], {
-      cwd: home,
-      env: {
-        ...env,
-        PATH: '',
-        AGENT_PRODUCTIVITY_PORT: '0',
-        AGENT_PRODUCTIVITY_DATA_DIR: 'relative',
+    const child = spawn(
+      embedded ? '/Applications/Orca.app/Contents/MacOS/Orca' : helper,
+      embedded ? [helper] : [],
+      {
+        cwd: home,
+        env: {
+          ...env,
+          PATH: '',
+          ...(embedded
+            ? { ELECTRON_RUN_AS_NODE: '1' }
+            : { AGENT_PRODUCTIVITY_PORT: '0', AGENT_PRODUCTIVITY_DATA_DIR: 'relative' }),
+        },
+        stdio: ['pipe', 'pipe', 'inherit'],
       },
-      stdio: ['pipe', 'pipe', 'inherit'],
-    });
+    );
     watch(child, () => child.stdin.end());
     child.stdin.on('error', (error) => stopped.abort(error));
     const replies = createInterface({ input: child.stdout });
@@ -222,7 +234,7 @@ async function checkOrder(
     await availablePort(port);
     for (const code of exits) assert.equal(code, 0);
   }
-  if (order === orders[0]) {
+  if (!embedded && order === orders[0]) {
     writeFileSync(helper, 'unrelated file');
     await assert.rejects(run('--install-orca-host'), /unrelated file/);
     assert.equal(readFileSync(helper, 'utf8'), 'unrelated file');
@@ -231,7 +243,12 @@ async function checkOrder(
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'agent-productivity-orca-')));
 try {
-  const cli = unpack(scratch, 'cli', 'agent-productivity-hq', process.argv[2]);
+  const cli = unpack(
+    scratch,
+    'cli',
+    'agent-productivity-hq',
+    embedded ? undefined : process.argv[2],
+  );
   const paseo = unpack(scratch, 'paseo', 'paseo-agent-productivity-hq', process.argv[3]);
   for (const order of orders) {
     const home = join(scratch, order.join('-'));

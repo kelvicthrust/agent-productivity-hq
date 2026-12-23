@@ -6,6 +6,7 @@ import { openPanelLink } from './app/openPanelLink';
 import { PaseoBrowserStatus } from './app/PaseoBrowserStatus';
 import { createAppRouter } from './app/router';
 import { openPaseoSession } from './lib/api';
+import { isUniversal } from './lib/orcaConnection';
 import { isOrcaPanel } from './lib/orcaPanel';
 import { isPaseoBrowser } from './lib/paseoBrowser';
 import { createQueryClient } from './lib/queryClient';
@@ -28,13 +29,22 @@ function render(content: ReactNode) {
   );
 }
 
+let router: ReturnType<typeof createAppRouter> | undefined;
 function renderDashboard() {
-  render(<RouterProvider router={createAppRouter()} />);
+  router = createAppRouter();
+  render(<RouterProvider router={router} />);
 }
 
 if (isOrcaPanel()) document.addEventListener('click', openPanelLink);
 
-if (isPaseoBrowser()) {
+if (isUniversal()) {
+  void import('./app/OrcaConnection').then(({ startOrcaPanel }) =>
+    startOrcaPanel(render, renderDashboard, () => {
+      router?.dispose();
+      queryClient.clear();
+    }),
+  );
+} else if (isPaseoBrowser()) {
   const session = openPaseoSession(window, () => {
     queryClient.clear();
     render(<PaseoBrowserStatus state="reopen" focusHeading />);

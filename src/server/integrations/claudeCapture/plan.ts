@@ -67,7 +67,13 @@ export function buildPlan({
   const rawCommand = previous === null ? null : (previous['command'] as string);
   const previousCommand = rawCommand !== null && rawCommand.trim() !== '' ? rawCommand : null;
   const wrapperCommand =
-    pending?.wrapper ?? buildWrapper({ node, script: paths.script, previousCommand });
+    pending?.wrapper ??
+    buildWrapper({
+      node,
+      script: paths.script,
+      previousCommand,
+      electron: !!process.versions['electron'] && node === process.execPath,
+    });
   const next: Json = pending?.expectedStatusLine ?? {
     ...(previous ?? { type: 'command' }),
     command: wrapperCommand,

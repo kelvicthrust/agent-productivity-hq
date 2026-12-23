@@ -1,0 +1,462 @@
+import { createPublicKey } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { isIPv4 } from 'node:net';
+import { DEADLINE_MS, REQUEST_LIMIT, type Operation } from '../../src/shared/orca-request.ts';
+import { listViewers, verifyViewer, viewerTicket, type ViewerTicket } from './device.ts';
+import { batchReads, checkedReply } from './remote-session.ts';
+import { createRequestGrant, validBootstrap } from './request-grant.ts';
+import { accessStore, sameDevice, type Grant, type HostStore } from './remembered-access.ts';
+import { fingerprint } from './viewer-identity.ts';
+
+// A proxy header cannot authorize a key. Until the owner approves the matching
+// fingerprint, even a signed read only registers a candidate for comparison.
+const PORT = 44691;
+const WINDOW_MS = 15 * 60_000;
+type Route = { close: () => Promise<void> };
+type Ports = {
+  version: string;
+  dispatch: (
+    operation: Operation,
+    signal: AbortSignal,
+  ) => Promise<{ status: number; body: string }>;
+  store: HostStore;
+  status: () => Promise<unknown>;
+  whois: (ip: string) => Promise<unknown>;
+  openRoute: (
+    port: number,
+    target: string,
+    authority: string,
+    signal: AbortSignal,
+    onExit: () => void,
+    listener: Server,
+    retain: (route: Route) => void,
+  ) => Promise<Route>;
+};
+
+function identity(status: unknown, viewerId: string) {
+  const now = Date.now();
+  const ticket = viewerTicket(status, viewerId, now);
+  if (!ticket) return null;
+  // viewerTicket validated the row shape, same-owner peer and unique IPv4 assignment.
+  const { Self, Peer, User } = status as {
+    Self: { DNSName: string };
+    Peer: Record<string, { ID: string; TailscaleIPs: string[] }>;
+    User: Record<string, { LoginName: string }>;
+  };
+  const peer = Object.values(Peer).find((row) => row.ID === viewerId)!;
+  return {
+    ticket,
+    label: listViewers(status, now).find((device) => device.id === viewerId)!.label,
+    ip: peer.TailscaleIPs.find(isIPv4)!,
+    login: User[String(ticket.userId)]!.LoginName,
+    authority: Self.DNSName.slice(0, -1).toLowerCase() + ':' + PORT,
+  };
+}
+type Identity = NonNullable<ReturnType<typeof identity>>;
+type Session = {
+  controller: AbortController;
+  opening?: Promise<void>;
+  server?: Server;
+  route?: Route;
+  deadline: number;
+  timer?: NodeJS.Timeout;
+  approved?: Grant;
+  pending?: Grant;
+  expected?: Identity;
+  ready?: boolean;
+  pinned?: { key: string; grant: ReturnType<typeof createRequestGrant> };
+};
+
+async function readFrame(req: IncomingMessage, expected: Identity) {
+  const headers = req.headersDistinct;
+  function one(name: string) {
+    const values = headers[name];
+    return values?.length === 1 ? values[0] : undefined;
+  }
+  const length = Number(one('content-length'));
+  if (
+    req.method !== 'POST' ||
+    (req.url !== '/challenge' && req.url !== '/operation') ||
+    req.socket.remoteAddress !== '127.0.0.1' ||
+    one('x-forwarded-host') !== expected.authority ||
+    one('x-forwarded-proto') !== 'https' ||
+    one('x-forwarded-for') !== expected.ip ||
+    one('tailscale-user-login') !== expected.login ||
+    headers['origin'] ||
+    headers['tailscale-funnel-request'] ||
+    headers['content-encoding'] ||
+    headers['transfer-encoding'] ||
+    one('content-type') !== 'application/json' ||
+    !Number.isSafeInteger(length) ||
+    length < 2 ||
+    length > REQUEST_LIMIT
+  )
+    throw new Error();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > length) throw new Error();
+    chunks.push(chunk);
+  }
+  if (size !== length) throw new Error();
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  const frame: unknown = JSON.parse(text);
+  // This private protocol emits compact JSON. Reject duplicate keys before dispatch.
+  if (!frame || typeof frame !== 'object' || Array.isArray(frame) || JSON.stringify(frame) !== text)
+    throw new Error();
+  return frame as Record<string, unknown>;
+}
+
+function challenge(
+  session: Session,
+  ticket: ViewerTicket,
+  build: string,
+  frame: Record<string, unknown>,
+) {
+  const { version, hostId, viewerId, publicKey } = frame;
+  if (
+    Object.keys(frame).length !== 4 ||
+    typeof publicKey !== 'string' ||
+    !/^[A-Za-z0-9_-]{59}$/.test(publicKey)
+  )
+    throw new Error();
+  if (hostId !== ticket.hostId || viewerId !== ticket.viewerId || version !== build) return null;
+  const key = createPublicKey({
+    key: Buffer.from(publicKey, 'base64url'),
+    format: 'der',
+    type: 'spki',
+  });
+  if (
+    key.asymmetricKeyType !== 'ed25519' ||
+    key.export({ type: 'spki', format: 'der' }).toString('base64url') !== publicKey
+  )
+    throw new Error();
+  if (session.approved && session.approved.publicKey !== publicKey) return null;
+  if (session.pinned && session.pinned.key !== publicKey) return null;
+  session.pinned ??= {
+    key: publicKey,
+    grant: createRequestGrant({ hostId, viewerId, version }, key),
+  };
+  return { challenge: session.pinned.grant.challenge() };
+}
+
+function sameRoute(a: Identity, b: Identity) {
+  return (
+    sameDevice(a.ticket, b.ticket) &&
+    a.authority === b.authority &&
+    a.ip === b.ip &&
+    a.login === b.login
+  );
+}
+
+export function createDataHost(ports: Ports) {
+  const { version } = ports;
+  if (typeof version !== 'string' || !version.trim()) throw Error();
+  const access = accessStore(ports.store);
+  let remembered: Grant | null = null;
+  let generation = 0;
+  let blocked = false;
+  // Only failed reads are retryable. An uncertain revoke must never restore a grant.
+  let canRetry = false;
+  let approving = false;
+  let restoring = false;
+  let current: Session | undefined;
+  let quarantine: Session | undefined;
+  let closing: Promise<void> | undefined;
+  let inFlight = 0;
+  const active = (s: Session) => current === s && !!s.route && Date.now() < s.deadline;
+  // Use a new batch after dispatch. A concurrent revoke, reassignment or
+  // ambiguous status must suppress even an already completed service reply.
+  function verifier(session: Session, expected: Identity) {
+    return batchReads(async (signal) => {
+      const approved = session.approved;
+      try {
+        if (!active(session)) return 503;
+        const status = await ports.status();
+        if (signal.aborted || !active(session)) return 503;
+        const fresh = identity(status, expected.ticket.viewerId);
+        if (!fresh) return 503;
+        if (!sameRoute(fresh, expected)) return 409;
+        const whois = await ports.whois(expected.ip);
+        if (signal.aborted || !active(session) || approved !== session.approved) return 503;
+        if (approved) {
+          const saved = await access.read();
+          if (
+            !saved ||
+            saved.publicKey !== approved.publicKey ||
+            !sameDevice(saved.ticket, expected.ticket)
+          )
+            return 403;
+        }
+        return verifyViewer(status, whois, expected.ticket, Date.now()) ? 200 : 403;
+      } catch {
+        return 503;
+      }
+    });
+  }
+
+  async function serve(
+    session: Session,
+    expected: Identity,
+    verify: ReturnType<typeof verifier>,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, session.controller.signal]);
+    let ended = false;
+    const timer = setTimeout(() => {
+      controller.abort();
+      reply(503);
+    }, DEADLINE_MS).unref();
+    function reply(code: number, data: unknown = {}) {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      res.statusCode = code;
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Connection', 'close');
+      res.end(JSON.stringify(data));
+    }
+    res.once('close', () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      controller.abort();
+    });
+    if (!active(session) || inFlight >= 64) return reply(503);
+    inFlight++;
+    try {
+      const frame = await readFrame(req, expected);
+      if (signal.aborted || !active(session)) return reply(503);
+      const before = await verify(signal);
+      if (signal.aborted || !active(session)) return reply(503);
+      if (before !== 200) return reply(before);
+      if (req.url === '/challenge') {
+        const result = challenge(session, expected.ticket, version, frame);
+        return result ? reply(200, result) : reply(409);
+      }
+      const pinned = session.pinned;
+      if (!pinned) return reply(403);
+      const op = pinned.grant.consume(frame);
+      const bootstrap = op.method === 'GET' && op.url === '/api/bootstrap';
+      if (!session.approved) {
+        if (!bootstrap) return reply(403);
+        session.pending ??= { ticket: expected.ticket, publicKey: pinned.key };
+        return reply(202, { pending: true });
+      }
+      if (!session.ready && !bootstrap) return reply(403);
+      const result = checkedReply(await ports.dispatch(op, signal));
+      if (signal.aborted || !active(session)) return reply(503);
+      const after = await verify(signal);
+      if (signal.aborted || !active(session)) return reply(503);
+      if (after !== 200) return reply(after);
+      if (op.url.split('?')[0] === '/api/bootstrap') {
+        if (!validBootstrap(result, version)) {
+          session.ready = false;
+          return reply(409);
+        }
+        session.ready = true;
+      }
+      reply(200, result);
+    } catch {
+      reply(signal.aborted ? 503 : 403);
+    } finally {
+      inFlight--;
+    }
+  }
+
+  async function shutdown(session: Session) {
+    clearTimeout(session.timer);
+    session.pinned?.grant.revoke();
+    session.pinned = undefined;
+    session.controller.abort();
+    await session.opening?.catch(() => {});
+    // Stop authorizing immediately, then keep the ephemeral port reserved while
+    // the foreground Serve process withdraws its route.
+    await session.route?.close();
+    const server = session.server;
+    if (server) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    }
+  }
+  function stop() {
+    if (closing) return closing;
+    const session = current ?? quarantine;
+    if (!session) return Promise.resolve();
+    current = undefined;
+    quarantine = session;
+    closing = shutdown(session)
+      .then(() => {
+        quarantine = undefined;
+      })
+      .finally(() => {
+        closing = undefined;
+      });
+    return closing;
+  }
+  async function open(session: Session, viewerId: string) {
+    const expected = identity(await ports.status(), viewerId);
+    const { signal } = session.controller;
+    signal.throwIfAborted();
+    if (!expected || (session.approved && !sameDevice(expected.ticket, session.approved.ticket)))
+      throw new Error();
+    session.expected = expected;
+    const verify = verifier(session, expected);
+    const exit = () => {
+      if (current === session) void stop().catch(() => {});
+    };
+    const server = createServer(
+      { requestTimeout: DEADLINE_MS, headersTimeout: DEADLINE_MS, maxHeaderSize: 8192 },
+      (req, res) => {
+        void serve(session, expected, verify, req, res);
+      },
+    );
+    server.maxConnections = 64;
+    session.server = server;
+    server.on('error', exit);
+    const ready = once(server, 'listening', { signal });
+    server.listen({ host: '127.0.0.1', port: 0 });
+    await ready;
+    signal.throwIfAborted();
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error();
+    session.route = await ports.openRoute(
+      PORT,
+      'http://127.0.0.1:' + address.port,
+      expected.authority,
+      signal,
+      exit,
+      server,
+      (route) => {
+        session.route = route;
+      },
+    );
+    signal.throwIfAborted();
+    if (session.approved) {
+      session.deadline = Infinity;
+      return;
+    }
+    session.deadline = Date.now() + WINDOW_MS;
+    session.timer = setTimeout(exit, WINDOW_MS).unref();
+  }
+  async function start(viewerId: string, approved?: Grant) {
+    if (current || closing || quarantine) throw new Error('Host already running.');
+    const session: Session = { controller: new AbortController(), deadline: 0, approved };
+    current = session;
+    session.opening = open(session, viewerId);
+    try {
+      await session.opening;
+      session.controller.signal.throwIfAborted();
+    } catch {
+      if (current === session) await stop();
+      throw new Error('Host unavailable.');
+    }
+  }
+  async function restore() {
+    if (blocked || current || closing || quarantine || approving || restoring) return;
+    const turn = generation;
+    restoring = true;
+    let record: Grant | null;
+    try {
+      record = await access.read();
+    } catch {
+      if (turn === generation) {
+        blocked = true;
+        canRetry = true;
+      }
+      return;
+    } finally {
+      restoring = false;
+    }
+    if (turn !== generation || blocked || current || closing || quarantine || approving) return;
+    remembered = record;
+    if (record) await start(record.ticket.viewerId, record).catch(() => {});
+  }
+  async function revoke() {
+    generation++;
+    const clear = !!remembered || blocked || approving || restoring;
+    remembered = null;
+    canRetry = false;
+    blocked = clear;
+    const stopped = stop();
+    const [a, b] = await Promise.allSettled([stopped, clear ? access.revoke() : Promise.resolve()]);
+    blocked = b.status === 'rejected';
+    if (blocked || a.status === 'rejected') throw Error('Could not confirm removal.');
+  }
+  return {
+    async start(id: string) {
+      if (blocked || remembered || approving || restoring) throw Error();
+      generation++;
+      await start(id);
+    },
+    async approve(displayed: string) {
+      const session = current;
+      const pending = session?.pending;
+      if (
+        !session ||
+        !pending ||
+        !active(session) ||
+        blocked ||
+        approving ||
+        fingerprint(pending.publicKey) !== displayed
+      )
+        throw Error();
+      approving = true;
+      try {
+        const fresh = identity(await ports.status(), pending.ticket.viewerId);
+        if (!fresh || !session.expected || !sameRoute(fresh, session.expected) || !active(session))
+          throw Error();
+        try {
+          await access.approve(pending, () => active(session));
+          if (!active(session)) throw Error();
+        } catch {
+          try {
+            await access.revoke();
+          } catch {
+            blocked = true;
+          }
+          throw Error();
+        }
+        // A challenge issued before consent cannot authorize a later write.
+        session.pinned?.grant.revoke();
+        session.pinned = undefined;
+        remembered = session.approved = pending;
+        session.pending = undefined;
+        session.deadline = Infinity;
+        clearTimeout(session.timer);
+      } finally {
+        approving = false;
+      }
+    },
+    restore,
+    async retryRestore() {
+      if (!blocked || !canRetry || current || closing || quarantine || approving || restoring)
+        throw Error();
+      canRetry = false;
+      blocked = false;
+      await restore();
+    },
+    revoke,
+    stop: () => {
+      generation++;
+      return stop();
+    },
+    state: () => ({
+      active: !!current && active(current),
+      viewerLabel: current?.expected?.label ?? null,
+      // Orca validates nested fields as JSON before delivering a panel reply.
+      pending: current?.pending ? fingerprint(current.pending.publicKey) : null,
+      remembered: !!remembered,
+      blocked,
+      canRetry,
+      cleanupPending: !!quarantine,
+    }),
+  };
+}

@@ -13,6 +13,9 @@ _Overview with synthetic data._
 - **Codex, Claude Code, and Antigravity** show recorded usage from the Mac running HQ. See which models and sessions used the most tokens, the units AI tools use to measure text they process or generate. For live Antigravity sessions, Paseo supplies status and model names when available.
 - **GitHub** shows merged changes from the projects you choose to track. Open a change to see the agent sessions HQ can link to it and the evidence behind each link.
 - **ChatGPT and Claude subscriptions** can show how much of your plan limit you’ve used and when it resets, where your provider reports it.
+- **Orca Desktop** can open HQ on this Mac or a paired Mac. Install the same
+  [Orca development build](docs/delivery/setup.md#try-the-orca-development-panel) on both,
+  then approve the viewing Mac once on the Mac that runs your agents.
 - **Paseo** opens the illustrated HQ, setup, and reports inside Paseo. It supplies live agent
   activity, relationships between agents, and weekly plan limits when available.
 
