@@ -114,6 +114,11 @@ describe('the README and setup guide match package.json and the code', () => {
   });
 
   describe('negative controls: each fault put in on purpose is found', () => {
+    it('an Orca quick start without its setup guide', () => {
+      expect(problems({ readme: readme.replace(/^\| Orca .*$/m, '') })).toContain(
+        'The README launch table must link Orca to its setup instructions',
+      );
+    });
     it('a screenshot removed or missing from the README', () => {
       expect(problems({ readme: readme.replace(/^!\[.+$/m, '') })).toContain(
         'The README must show the Overview screenshot before the launch table',

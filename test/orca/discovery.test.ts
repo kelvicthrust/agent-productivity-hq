@@ -26,7 +26,35 @@ const hq = {
   hasWorker: true,
   needsReconsent: false,
   status: 'idle',
-  source: { reference: '/private/folder' },
+  repository: null,
+  source: { kind: 'local-path', reference: '/private/folder', contentHash: 'a'.repeat(64) },
+};
+const repository = 'https://github.com/kelvicthrust/orca-agent-hq';
+const direct = {
+  ...hq,
+  pluginKey: 'kelvicthrust.agent-productivity-hq',
+  publisher: 'kelvicthrust',
+  repository,
+  source: {
+    kind: 'git',
+    url: repository,
+    resolvedCommit: 'b'.repeat(40),
+    contentHash: hq.source.contentHash,
+  },
+};
+const community = {
+  ...direct,
+  source: {
+    ...direct.source,
+    kind: 'marketplace',
+    url: 'https://github.com/stablyai/orca-community-mirror.git',
+    authorRepository: repository,
+    marketplace: {
+      reference: 'https://github.com/stablyai/orca-community-plugins.git',
+      ref: 'main',
+      resolvedCommit: 'c'.repeat(40),
+    },
+  },
 };
 const local = (result: object) => ({
   ok: true,
@@ -40,6 +68,7 @@ function fixture(
   entries: (typeof mini)[] = [mini],
   plugins: (id: string) => unknown = () => inventory([hq]),
   after = entries,
+  installed: unknown[] = [hq],
 ) {
   let scanned = false;
   return vi.fn(async (args: string[]) => {
@@ -57,25 +86,122 @@ function fixture(
       scanned = true;
       return local({ environments });
     }
+    if (args[2] === '--json') return inventory(installed);
     return plugins(args[3]!);
   });
 }
 
 it('considers only confirmed empty local inventories for automatic hosting', async () => {
   const signal = new AbortController().signal;
-  expect(await noOrcaPairings(signal, fixture([]))).toBe(true);
-  expect(await noOrcaPairings(signal, fixture([mini]))).toBe(false);
+  expect(await noOrcaPairings('1.8.0', signal, fixture([]))).toBe(true);
+  expect(await noOrcaPairings('1.8.0', signal, fixture([mini]))).toBe(false);
   expect(
-    await noOrcaPairings(signal, async () => ({ ok: true, result: { environments: [] } })),
+    await noOrcaPairings('1.8.0', signal, async () => ({ ok: true, result: { environments: [] } })),
   ).toBe(false);
+});
+
+it('accepts the same published release from the author or the community mirror', async () => {
+  const disabled = { ...hq, status: 'disabled' };
+  const git = { ...direct, source: { ...direct.source, url: repository + '.git' } };
+  for (const plugin of [community, direct, git]) {
+    const installed = [disabled, plugin];
+    const run = fixture([mini], () => inventory(installed), [mini], [direct]);
+    const result = await discoverOrcaHosts('1.8.0', run);
+    expect(result.complete).toBe(true);
+    expect(result.hosts[0]).toMatchObject({ status: 'installed', pluginKey: direct.pluginKey });
+    expect(JSON.stringify(result)).not.toContain('github.com');
+    const alone = fixture([], undefined, [], installed);
+    expect(await noOrcaPairings('1.8.0', new AbortController().signal, alone)).toBe(true);
+  }
+});
+
+it('keeps a verified folder usable after disabling a published copy', async () => {
+  const installed = [
+    { ...direct, status: 'disabled' },
+    { ...hq, repository },
+  ];
+  const result = await discoverOrcaHosts(
+    '1.8.0',
+    fixture([mini], () => inventory(installed), [mini], installed),
+  );
+  expect(result.hosts[0]).toMatchObject({ status: 'installed', pluginKey: hq.pluginKey });
+});
+it('rejects mixed identities or different bytes on the two Macs', async () => {
+  for (const [here, there] of [
+    [hq, direct],
+    [community, hq],
+    [hq, { ...hq, source: { ...hq.source, contentHash: 'd'.repeat(64) } }],
+    [direct, { ...community, source: { ...community.source, contentHash: 'e'.repeat(64) } }],
+  ]) {
+    const run = fixture([mini], () => inventory([there]), [mini], [here]);
+    expect((await discoverOrcaHosts('1.8.0', run)).hosts[0]?.status).toBe('unverified');
+  }
+});
+
+it('checks both inventories and automatic hosting against the same origin rules', async () => {
+  const { source } = community;
+  const { marketplace } = source;
+  for (const invalid of [
+    [],
+    [hq, hq],
+    [direct, community],
+    [hq, direct],
+    [direct, { ...direct, pluginKey: 'other.agent-productivity-hq' }],
+    [hq, { ...hq, pluginKey: 'other.agent-productivity-hq' }],
+    [community, { ...hq, status: 'pending' }],
+    [{ ...hq, source: direct.source }],
+    [{ ...hq, repository: repository + '-fork' }],
+    [{ ...hq, publisher: 'other' }],
+    [{ ...hq, source: { ...hq.source, marketplace } }],
+    [{ ...hq, source: { ...hq.source, authorRepository: repository } }],
+    [{ ...hq, source: { kind: 'local-path' } }],
+    [{ ...direct, pluginKey: 'other.agent-productivity-hq' }],
+    [{ ...direct, publisher: 'other' }],
+    [{ ...direct, repository: repository + '-fork' }],
+    [{ ...direct, source: { ...direct.source, url: repository + '/extra' } }],
+    [{ ...direct, source: { ...direct.source, url: repository.replace('https:', 'http:') } }],
+    [{ ...direct, source: { ...direct.source, kind: 'local-path' } }],
+    [{ ...direct, version: '1.7.9' }],
+    [{ ...community, isDev: true }],
+    [{ ...community, needsReconsent: true }],
+    [{ ...community, status: 'pending' }],
+    [{ ...community, source: { ...source, contentHash: 'x'.repeat(64) } }],
+    [{ ...community, source: { ...source, resolvedCommit: 'f'.repeat(39) } }],
+    [{ ...community, source: { ...source, authorRepository: repository + '.evil' } }],
+    [{ ...community, source: { ...source, url: repository } }],
+    [{ ...community, source: { ...source, marketplace: null } }],
+    ...[{ ref: 'other' }, { reference: repository }, { resolvedCommit: 'bad' }].map((change) => [
+      { ...community, source: { ...source, marketplace: { ...marketplace, ...change } } },
+    ]),
+  ]) {
+    const run = fixture([mini], () => inventory([direct]), [mini], invalid);
+    expect((await discoverOrcaHosts('1.8.0', run)).complete).toBe(false);
+    expect(run.mock.calls.some(([args]) => args.includes('--environment'))).toBe(false);
+    const remote = fixture([mini], () => inventory(invalid), [mini], [direct]);
+    expect((await discoverOrcaHosts('1.8.0', remote)).hosts[0]?.status).not.toBe('installed');
+    const alone = fixture([], undefined, [], invalid);
+    expect(await noOrcaPairings('1.8.0', new AbortController().signal, alone)).toBe(false);
+  }
+});
+
+it('detects changed provenance even when both hashes still match', async () => {
+  const scan = async (here: unknown, there: unknown) => {
+    const run = fixture([mini], () => inventory([there]), [mini], [here]);
+    return (await discoverOrcaHosts('1.8.0', run)).hosts[0]?.sourceId;
+  };
+  const initial = await scan(direct, community);
+  expect(initial).toEqual(expect.any(String));
+  expect(await scan(community, community)).not.toBe(initial);
+  expect(await scan(direct, direct)).not.toBe(initial);
 });
 
 it('keeps the isolated connection test distinct from an installed dashboard', async () => {
   const key = 'local.agent-hq-connection-test';
+  const plugin = { ...hq, version: '0.1.0' };
   const probe = (pluginKey: string) =>
     discoverOrcaHosts(
-      '0.1.0',
-      fixture([mini], () => inventory([{ ...hq, version: '0.1.0', pluginKey }])),
+      plugin.version,
+      fixture([mini], () => inventory([{ ...plugin, pluginKey }]), [mini], [plugin]),
     );
   expect((await probe(hq.pluginKey)).hosts[0]?.status).toBe('installed');
   expect((await probe(key)).hosts[0]?.status).toBe('missing');
@@ -95,8 +221,11 @@ it('targets paired IDs only, even with duplicate names, and drops private metada
     pairingRevision: 12,
     tailnetHost: 'mini.example.ts.net',
     status: 'installed',
+    pluginKey: hq.pluginKey,
+    sourceId: expect.any(String),
   });
   expect(run.mock.calls.map(([args]) => args).filter(([cmd]) => cmd === 'plugin')).toEqual([
+    ['plugin', 'list', '--json'],
     ['plugin', 'list', '--environment', mini.id, '--json'],
     ['plugin', 'list', '--environment', other.id, '--json'],
   ]);
@@ -115,7 +244,7 @@ it.each([{ source: 'ephemeral-vm' }, { orcadDeployment: { kind: 'ssh' } }])(
     const result = await discoverOrcaHosts('1.8.0', run);
     expect(result.complete).toBe(true);
     expect(result.hosts.map((entry) => entry.id)).toEqual([mini.id]);
-    expect(run.mock.calls.filter(([args]) => args[0] === 'plugin')).toHaveLength(1);
+    expect(run.mock.calls.filter(([args]) => args[2] === '--environment')).toHaveLength(1);
   },
 );
 
@@ -245,10 +374,10 @@ it('ignores a late successful probe after cancellation', async () => {
   await expect(discoverOrcaHosts('1.8.0', run, controller.signal)).rejects.toMatchObject({
     name: 'AbortError',
   });
-  expect(run.mock.calls).toHaveLength(3);
+  expect(run.mock.calls).toHaveLength(4);
 });
 
-it('reads one exact HQ log challenge without sending the attempt to the CLI', async () => {
+it.each([hq.pluginKey, direct.pluginKey])('reads only the %s challenge', async (key) => {
   const attempt = randomUUID();
   const nonce = randomUUID();
   const signal = new AbortController().signal;
@@ -256,14 +385,14 @@ it('reads one exact HQ log challenge without sending the attempt to the CLI', as
     { ts: 1, level: 'info', line: `hq-enroll-v1 ${randomUUID()} ${randomUUID()}` },
     { ts: 2, level: 'info', line: `hq-enroll-v1 ${attempt} ${nonce}` },
   ];
-  const run = vi.fn<NonNullable<Parameters<typeof readEnrollmentNonce>[3]>>();
+  const run = vi.fn<NonNullable<Parameters<typeof readEnrollmentNonce>[4]>>();
   run.mockResolvedValue({
     ok: true,
-    result: { pluginKey: hq.pluginKey, lines, cursor: 'next' },
+    result: { pluginKey: key, lines, cursor: 'next' },
   });
-  expect(await readEnrollmentNonce(mini.id, attempt, signal, run)).toBe(nonce);
+  expect(await readEnrollmentNonce(mini.id, key, attempt, signal, run)).toBe(nonce);
   expect(run).toHaveBeenCalledExactlyOnceWith(
-    ['plugin', 'logs', hq.pluginKey, '--environment', mini.id, '--json'],
+    ['plugin', 'logs', key, '--environment', mini.id, '--json'],
     signal,
   );
 });
@@ -275,11 +404,15 @@ it('rejects unsafe selectors, malformed or duplicate logs and leaked diagnostics
   const entry = { ts: 1, level: 'info', line: `hq-enroll-v1 ${attempt} ${nonce}` };
   const logs = { pluginKey: hq.pluginKey, lines: [entry], cursor: '' };
   const run = vi.fn<() => Promise<unknown>>();
-  await expect(readEnrollmentNonce('--local', attempt, signal, run)).rejects.toThrow();
-  await expect(readEnrollmentNonce(mini.id, 'bad', signal, run)).rejects.toThrow();
-  await expect(readEnrollmentNonce(mini.id, attempt, AbortSignal.abort(), run)).rejects.toThrow();
+  const read = (id = mini.id, key = hq.pluginKey, token: string = attempt, stop = signal) =>
+    readEnrollmentNonce(id, key, token, stop, run);
+  await expect(read(mini.id, 'other.agent-productivity-hq')).rejects.toThrow();
+  await expect(read('--local')).rejects.toThrow();
+  await expect(read(mini.id, hq.pluginKey, 'bad')).rejects.toThrow();
+  await expect(read(mini.id, hq.pluginKey, attempt, AbortSignal.abort())).rejects.toThrow();
   expect(run).not.toHaveBeenCalled();
   for (const change of [
+    { pluginKey: direct.pluginKey },
     { pluginKey: 'other' },
     { cursor: null },
     { lines: [] },
@@ -292,8 +425,8 @@ it('rejects unsafe selectors, malformed or duplicate logs and leaked diagnostics
     { lines: [{ ...entry, line: `hq-enroll-v1 ${attempt} invalid` }] },
   ]) {
     run.mockResolvedValueOnce({ ok: true, result: { ...logs, ...change } });
-    await expect(readEnrollmentNonce(mini.id, attempt, signal, run)).rejects.toThrow();
+    await expect(read()).rejects.toThrow();
   }
   run.mockRejectedValueOnce(Error('private CLI output'));
-  await expect(readEnrollmentNonce(mini.id, attempt, signal, run)).rejects.not.toThrow('private');
+  await expect(read()).rejects.not.toThrow('private');
 });

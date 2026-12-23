@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 import { userInfo } from 'node:os';
 import { isAbsolute } from 'node:path';
@@ -16,11 +17,20 @@ type Pairing = {
   tailnetHost: string | null;
 };
 type Status = 'installed' | 'missing' | 'disabled' | 'incompatible' | 'unverified' | 'unavailable';
-export type OrcaHost = Pairing & { status: Status };
+export type OrcaHost = Pairing & {
+  status: Status;
+  pluginKey?: PluginKey;
+  sourceId?: string;
+};
 export type OrcaInventory = { complete: boolean; hosts: OrcaHost[] };
 type Run = (args: string[], signal: AbortSignal) => Promise<unknown>;
 
-const pluginKey = 'local.agent-productivity-hq';
+export const folderKey = 'local.agent-productivity-hq';
+export const publisherKey = 'kelvicthrust.agent-productivity-hq';
+type PluginKey = typeof folderKey | typeof publisherKey;
+const repository = 'https://github.com/kelvicthrust/orca-agent-hq';
+const mirror = 'https://github.com/stablyai/orca-community-mirror.git';
+const catalog = 'https://github.com/stablyai/orca-community-plugins.git';
 const environmentId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const exec = promisify(execFile);
 const runOrca: Run = async (args, signal) => {
@@ -45,13 +55,15 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 /** Check local inventory only. Never contact a paired server to decide whether to host. */
-export async function noOrcaPairings(signal: AbortSignal, run: Run = runOrca) {
+export async function noOrcaPairings(version: string, signal: AbortSignal, run: Run = runOrca) {
   try {
     const hosts = rows(await run(['host', 'list', '--json'], signal), 'hosts');
     if (!hosts.some((h) => h.kind === 'local') || hosts.some((h) => h.kind === 'environment'))
       return false;
     const entries = rows(await run(['environment', 'list', '--json'], signal), 'environments');
-    return !signal.aborted && entries.length === 0;
+    if (entries.length || signal.aborted) return false;
+    const local = await localInstallation(run, signal, version);
+    return !signal.aborted && local.status === 'installed';
   } catch {
     return false;
   }
@@ -60,11 +72,13 @@ export async function noOrcaPairings(signal: AbortSignal, run: Run = runOrca) {
 /** Caller checks the paired environment immediately before and after this read. */
 export async function readEnrollmentNonce(
   id: string,
+  pluginKey: string,
   attempt: string,
   signal: AbortSignal,
   run: Run = runOrca,
 ): Promise<string> {
   signal.throwIfAborted();
+  if (pluginKey !== folderKey && pluginKey !== publisherKey) throw Error();
   if (!isUuid(id) || !isUuid(attempt)) throw Error();
   let reply: unknown;
   try {
@@ -185,25 +199,100 @@ async function pairings(run: Run, signal: AbortSignal, hosts: Record<string, unk
   });
 }
 
-function pluginStatus(reply: unknown, version: string, key: string): Status {
-  const plugins = rows(reply, 'plugins');
-  if (plugins.some((p) => typeof p.pluginKey !== 'string')) return 'unverified';
-  // Accept only the exact local-folder key. A different publisher must qualify separately.
-  const matches = plugins.filter((p) => p.pluginKey === key);
-  const plugin = matches[0];
-  if (!plugin) return 'missing';
-  if (matches.length !== 1 || plugin.isDev !== false) return 'unverified';
-  if (plugin.needsReconsent === true || plugin.status === 'disabled' || plugin.status === 'pending')
-    return 'disabled';
+function commit(value: unknown) {
+  return typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value);
+}
+
+function trustedSource(plugin: Record<string, unknown>, source: Record<string, unknown>) {
+  if (plugin.pluginKey === folderKey)
+    return (
+      source.kind === 'local-path' &&
+      (plugin.repository === null || plugin.repository === repository) &&
+      source.marketplace == null &&
+      source.authorRepository == null &&
+      (plugin.publisher == null || plugin.publisher === 'local')
+    );
   if (
+    plugin.publisher !== 'kelvicthrust' ||
+    plugin.repository !== repository ||
+    !commit(source.resolvedCommit)
+  )
+    return false;
+  if (source.kind === 'git')
+    return (
+      (source.url === repository || source.url === repository + '.git') &&
+      source.marketplace == null &&
+      (source.authorRepository == null || source.authorRepository === repository)
+    );
+  const { marketplace } = source;
+  return (
+    source.kind === 'marketplace' &&
+    source.url === mirror &&
+    source.authorRepository === repository &&
+    record(marketplace) &&
+    marketplace.reference === catalog &&
+    marketplace.ref === 'main' &&
+    commit(marketplace.resolvedCommit)
+  );
+}
+
+type Installation =
+  | { status: 'installed'; pluginKey: PluginKey; contentHash: string; sourceId: string }
+  | { status: Exclude<Status, 'installed'> };
+
+function installation(reply: unknown, version: string): Installation {
+  const plugins = rows(reply, 'plugins');
+  // Orca does not expose the running worker's key. Another publisher
+  // with the same ID can block selection but can never qualify for it.
+  let folder: Record<string, unknown> | undefined;
+  let published: Record<string, unknown> | undefined;
+  let ambiguous = false;
+  for (const row of plugins) {
+    const { pluginKey } = row;
+    if (typeof pluginKey !== 'string' || !pluginKey.trim()) return { status: 'unverified' };
+    if (pluginKey === folderKey) {
+      if (folder) return { status: 'unverified' };
+      folder = row;
+    } else if (pluginKey === publisherKey) {
+      if (published) return { status: 'unverified' };
+      published = row;
+    } else if (row.status !== 'disabled' && /(?:^|\.)agent-productivity-hq$/i.test(pluginKey)) {
+      ambiguous = true;
+    }
+  }
+  const plugin = published?.status === 'disabled' && folder ? folder : (published ?? folder);
+  if (!plugin) return { status: 'missing' };
+  if (
+    ambiguous ||
+    plugin.isDev !== false ||
+    (published && published.status !== 'disabled' && folder && folder.status !== 'disabled')
+  )
+    return { status: 'unverified' };
+  if (plugin.needsReconsent === true || plugin.status === 'disabled' || plugin.status === 'pending')
+    return { status: 'disabled' };
+  const { source, pluginKey } = plugin;
+  if (
+    (pluginKey !== folderKey && pluginKey !== publisherKey) ||
     plugin.hasWorker !== true ||
     plugin.execution !== 'trusted-worker' ||
     plugin.needsReconsent !== false ||
     typeof plugin.version !== 'string' ||
-    (plugin.status !== 'idle' && plugin.status !== 'running')
+    (plugin.status !== 'idle' && plugin.status !== 'running') ||
+    !record(source) ||
+    typeof source.contentHash !== 'string' ||
+    !/^[a-f0-9]{64}$/i.test(source.contentHash) ||
+    !trustedSource(plugin, source)
   )
-    return 'unverified';
-  return plugin.version === version ? 'installed' : 'incompatible';
+    return { status: 'unverified' };
+  if (plugin.version !== version) return { status: 'incompatible' };
+  // Compare provenance within a live choice without exposing local paths.
+  const sourceId = createHash('sha256').update(JSON.stringify(source)).digest('hex');
+  return { status: 'installed', pluginKey, contentHash: source.contentHash, sourceId };
+}
+
+async function localInstallation(run: Run, signal: AbortSignal, version: string) {
+  signal.throwIfAborted();
+  return installation(await run(['plugin', 'list', '--json'], signal), version);
 }
 
 /** Worker-only discovery. A compatible install is neither a device grant nor a live HQ service. */
@@ -218,6 +307,12 @@ export async function discoverOrcaHosts(
   try {
     const hosts = rows(await run(['host', 'list', '--json'], stop), 'hosts');
     const entries = await pairings(run, stop, hosts);
+    if (!entries.length) {
+      stop.throwIfAborted();
+      return { complete: true, hosts: [] };
+    }
+    const local = await localInstallation(run, stop, version);
+    if (local.status !== 'installed') throw Error();
     const results: OrcaHost[] = [];
     // Limit concurrent CLI processes without truncating the inventory.
     for (let i = 0; i < entries.length; i += 4) {
@@ -230,7 +325,16 @@ export async function discoverOrcaHosts(
           return { ...entry, status: 'unavailable' };
         }
         try {
-          return { ...entry, status: pluginStatus(reply, version, pluginKey) };
+          const remote = installation(reply, version);
+          if (remote.status !== 'installed') return { ...entry, status: remote.status };
+          if (remote.pluginKey !== local.pluginKey || remote.contentHash !== local.contentHash)
+            return { ...entry, status: 'unverified' };
+          return {
+            ...entry,
+            status: 'installed',
+            pluginKey: remote.pluginKey,
+            sourceId: local.sourceId + remote.sourceId,
+          };
         } catch {
           return { ...entry, status: 'unverified' };
         }
@@ -238,10 +342,7 @@ export async function discoverOrcaHosts(
       results.push(...(await Promise.all(probes)));
     }
     // The CLI also accepts names. Do not keep results if an ID was removed or re-paired mid-scan.
-    if (
-      entries.length &&
-      JSON.stringify(entries) !== JSON.stringify(await pairings(run, stop, hosts))
-    )
+    if (JSON.stringify(entries) !== JSON.stringify(await pairings(run, stop, hosts)))
       throw new Error();
     stop.throwIfAborted();
     return {

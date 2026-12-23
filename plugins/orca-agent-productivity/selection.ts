@@ -1,4 +1,4 @@
-import type { OrcaHost, OrcaInventory } from './discovery.ts';
+import { folderKey, publisherKey, type OrcaHost, type OrcaInventory } from './discovery.ts';
 
 export type OrcaBinding = {
   id: string;
@@ -6,6 +6,8 @@ export type OrcaBinding = {
   pairedDeviceId: string;
   pairingRevision: number;
   identity: string;
+  // The original five-field pin belongs exclusively to folder installs.
+  pluginKey?: typeof publisherKey;
 };
 
 // The worker supplies a fresh result for this exact row after checking both the
@@ -25,6 +27,10 @@ function identifier(value: unknown): value is string {
 function isBinding(value: unknown): value is OrcaBinding {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const fields = ['id', 'installationId', 'pairedDeviceId', 'pairingRevision', 'identity'];
+  if ('pluginKey' in value) {
+    if (value.pluginKey !== publisherKey) return false;
+    fields.push('pluginKey');
+  }
   if (
     Object.keys(value).length !== fields.length ||
     !fields.every((key) => Object.hasOwn(value, key))
@@ -71,9 +77,24 @@ export function candidateOrcaHost(
     if (!host || candidates.length !== 1) return { state: 'choose' };
   }
   if (host.status !== 'installed') return { state: host.status };
+  if (saved && (saved.pluginKey ?? folderKey) !== (host.pluginKey ?? folderKey))
+    return { state: 'changed' };
   if (!identifier(host.installationId) || !identifier(host.pairedDeviceId))
     return { state: 'unverified' };
   return { state: 'candidate', host, saved };
+}
+
+export function orcaBinding(host: OrcaHost, identity: string) {
+  const { id, installationId, pairedDeviceId, pairingRevision, pluginKey } = host;
+  const binding = {
+    id,
+    installationId,
+    pairedDeviceId,
+    pairingRevision,
+    identity,
+    ...(pluginKey === publisherKey ? { pluginKey } : {}),
+  };
+  return isBinding(binding) ? binding : null;
 }
 
 export function selectOrcaHost(
@@ -86,9 +107,8 @@ export function selectOrcaHost(
   const { host, saved } = choice;
   const proof = proofs.get(host);
   if (proof?.state !== 'verified') return { state: proof?.state ?? 'unverified' };
-  const { id, installationId, pairedDeviceId, pairingRevision } = host;
-  const binding = { id, installationId, pairedDeviceId, pairingRevision, identity: proof.identity };
-  if (!isBinding(binding)) return { state: 'unverified' };
+  const binding = orcaBinding(host, proof.identity);
+  if (!binding) return { state: 'unverified' };
   if (saved && proof.identity !== saved.identity) return { state: 'changed' };
   return { state: 'ready', host, binding };
 }

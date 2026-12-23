@@ -5,12 +5,19 @@
   "indexing": "listed",
   "siteUrl": "https://kelvicthrust.github.io",
   "privateText": [],
-  "pages": ["index.html", "404.html", "paseo/index.html", "whats-new/index.html"],
+  "pages": [
+    "index.html",
+    "404.html",
+    "paseo/index.html",
+    "orca/index.html",
+    "whats-new/index.html"
+  ],
   "publicFiles": [
     "favicon.svg",
     "favicon.png",
     "og.png",
     "images/paseo-hq.png",
-    "images/paseo-hq-mobile.png"
+    "images/paseo-hq-mobile.png",
+    "images/orca-overview.png"
   ]
 }

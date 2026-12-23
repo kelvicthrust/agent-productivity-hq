@@ -1,10 +1,12 @@
 ---
 import CopyButton from './CopyButton.astro';
 import { agentPrompt, installCommand, links } from '../data/links';
+import { pages } from '../data/paths';
 
 const methods = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'paseo', label: 'Paseo' },
+  { id: 'orca', label: 'Orca' },
   { id: 'agent', label: 'Ask an agent' },
 ];
 ---
@@ -25,6 +27,10 @@ const methods = [
   <section class="install-panel" id="install-paseo">
     <h3 class="install-method">Paseo</h3>
     <p>In Paseo 0.20.0 or later, install <a href={links.paseoPlugin}>Agent HQ from the plugin directory</a>. Select the Mac that runs your agents, then click <strong>Agent HQ</strong> in the sidebar. Paseo offers a private Node runtime download if needed.</p>
+  </section>
+  <section class="install-panel" id="install-orca">
+    <h3 class="install-method">Orca</h3>
+    <p>Use Orca Desktop 1.4.316 or later on an Apple Silicon Mac. Review <a href={pages.orca}>what Full access allows</a>, then follow the <a href={`${links.setup}#install-agent-hq-in-orca`}>Orca install guide</a>. If your release lacks a ZIP, build the development preview from source. For a paired Mac mini, use the same install method and release on both Macs. Open Agent HQ on the laptop and check the mini’s name in the header.</p>
   </section>
   <section class="install-panel" id="install-agent">
     <h3 class="install-method">Ask an agent</h3>

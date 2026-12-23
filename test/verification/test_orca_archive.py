@@ -1,0 +1,240 @@
+"""Run with python3 -B test/verification/test_orca_archive.py."""
+
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+import warnings
+from zipfile import BadZipFile, ZipFile, ZipInfo
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import orca_archive as archive
+
+
+VERSION = "1.9.0"
+MANIFEST = {
+    "manifestVersion": 2, "pluginApi": 1, "execution": "trusted-worker",
+    "id": "agent-productivity-hq", "name": "Agent HQ", "version": VERSION,
+    "repository": "https://github.com/kelvicthrust/orca-agent-hq",
+    "main": "universal.ts", "engines": {"orca": ">=1.4.316"}, "license": "MIT",
+    "capabilities": [{"kind": "storage:own"}, {"kind": "secrets:own"}],
+    "contributes": {"panels": [{"id": "hq", "entry": "index.html", "ui": "html"}]},
+}
+
+
+def fixture():
+    return {
+        "orca-plugin.json": json.dumps(MANIFEST).encode(),
+        "universal.ts": b'const version = "1.9.0";',
+        "worker.ts": b'const VERSION = "1.9.0";\nconst TARGET = "";',
+        "orca-request.ts": b"export {}",
+        "README.md": b"# Agent HQ", "LICENSE": b"MIT", "index.html": b"<html>",
+        "assets/index-A1_b.js": b"export {}", "assets/main.css": b"body {}",
+        "host/bin/orca-host.js": b"export {}",
+        "host/package.json": json.dumps({
+            "name": "@kelvicthrust/orca-agent-productivity-hq", "version": VERSION,
+            "private": True, "type": "module",
+        }).encode(),
+        "host/runtime/app/package.json": json.dumps({
+            "name": "agent-productivity", "version": VERSION, "type": "module",
+        }).encode(),
+        "host/runtime/app/src/server/boot.js": b"export {}",
+        "host/runtime/app/dist/client/index.html": b"<html>",
+    }
+
+
+class OrcaArchive(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory(prefix="hq archive ")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.source = self.root / "input"
+        self.zip = self.root / "plugin.zip"
+        self.out = self.root / "output"
+        for name, data in fixture().items():
+            file = self.source / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+
+    def test_cli_round_trip_and_reproducible_bytes(self):
+        def run(*args):
+            subprocess.run([sys.executable, "-B", archive.__file__, *args, VERSION],
+                           check=True, umask=0o002)
+
+        run("pack", self.source, self.zip)
+        with ZipFile(self.zip) as package:
+            self.assertEqual(package.namelist(), ["Agent-HQ/" + name for name in sorted(fixture())])
+            for entry in package.infolist():
+                self.assertEqual(entry.external_attr >> 16, stat.S_IFREG | 0o644)
+        self.out.mkdir()
+        run("unpack", self.zip, self.out)
+        for entry in self.out.rglob("*"):
+            self.assertFalse(entry.stat().st_mode & 0o022, entry.name)
+        self.assertEqual({p.relative_to(self.out).as_posix(): p.read_bytes()
+                          for p in self.out.rglob("*") if p.is_file()}, fixture())
+        os.utime(self.out / "README.md", (1234567890, 1234567890))
+        run("pack", self.out, self.root / "second.zip")
+        self.assertEqual(self.zip.read_bytes(), (self.root / "second.zip").read_bytes())
+
+    def reject_pack(self, version=VERSION):
+        with self.assertRaises((ValueError, OSError)):
+            archive.pack(self.source, self.zip, version)
+        self.assertFalse(self.zip.exists())
+
+    def reject_unpack(self):
+        with self.assertRaises((ValueError, OSError, BadZipFile)):
+            archive.unpack(self.zip, self.out, VERSION)
+        self.assertFalse(self.out.exists())
+
+    def test_exact_universal_identity(self):
+        for version in ("1.9.0-rc.1", "v1.9.0", "01.9.0", "1.9.0\n", "1.9"):
+            with self.subTest(version=version):
+                (self.source / "orca-plugin.json").write_text(json.dumps(dict(MANIFEST, version=version)))
+                self.reject_pack(version)
+        for key, value in [
+            ("name", "HQ"), ("id", "other"), ("publisher", "other"), ("publisher","kelvicthrust"),
+            ("repository", MANIFEST["repository"] + ".git"), ("version", "1.9.1"),
+            ("main", "worker.ts"), ("manifestVersion", 1), ("pluginApi", True),
+            ("execution", "app"), ("engines", {"orca": "*"}), ("scope", "app"),
+            ("capabilities", [{"kind": "storage:app"}]), ("contributes", {}),
+        ]:
+            with self.subTest(key=key):
+                (self.source / "orca-plugin.json").write_text(json.dumps({**MANIFEST, key: value}))
+                self.reject_pack()
+        (self.source / "orca-plugin.json").write_bytes(
+            b'{"id":"other",' + fixture()["orca-plugin.json"][1:])
+        self.reject_pack()
+
+    def test_bundled_terminal_keys(self):
+        vendor = "host/runtime/app/vendor/paseo.js"
+        archive.check_file(vendor, b"case`C-c`:return`\x03`;")
+        for data in [b"\x7fELF", b"unsafe\x00", b"\x03", b"\x7f", b"/Users/example"]:
+            with self.assertRaises(ValueError):
+                archive.check_file(vendor, data)
+
+    def test_shared_package_checks(self):
+        for name, data in [
+            ("README.md", None), ("LICENSE", None), ("universal.ts", None),
+            ("host/package.json", b'{"version":"1.9.1"}'), ("index.html", b""),
+            ("worker.ts", b"__HQ_SSH_TARGET__"), ("worker.ts", b'const TARGET = "user@synthetic";'),
+            ("universal.ts", b'const version = "1.8.0";'),
+            ("extra.ts", b"const options = {scope: 'app'}"),
+            ("assets/main.js", b"/Users/example/workspace/build"),
+            ("assets/main.js", b"/private/var/folders/example/build"),
+            ("assets/main.js", b"foo\x01bar"), ("assets/main.js", b"!<arch>\n"),
+            ("assets/main.js", b"\x7fELF"), ("assets/main.js", b"PK\x03\x04fake"),
+            ("assets/main.js", b"#!/bin/sh"), ("assets/main.js", b"bad\xff"),
+            ("assets/font.woff2", b"not a font"), ("lib.node", b"native"),
+            ("extra.zip", b"archive"), (".env", b"private"), ("node_modules/mod.js", b"export {}"),
+            ("credentials.json", b"{}"), ("host/runtime/app/data.json", b"{}"),
+            ("__MACOSX/notes.txt", b"metadata"), ("logs/debug.txt", b"local data"),
+            ("extra.ts", b"x" * (1024 * 1024 + 1)),
+        ]:
+            with self.subTest(name=name, data=data and data[:30]):
+                files = fixture()
+                if data is None:
+                    del files[name]
+                else:
+                    files[name] = data
+                self.zip.write_bytes(archive.build_zip(files))
+                self.reject_unpack()
+
+    def test_filesystem_rejections(self):
+        path = self.source / "extra.ts"
+        path.symlink_to(self.source / "worker.ts")
+        self.reject_pack()
+        path.unlink()
+        os.link(self.source / "worker.ts", path)
+        self.reject_pack()
+        path.unlink()
+        os.mkfifo(path)
+        self.reject_pack()
+        path.unlink()
+        path.mkdir()
+        self.reject_pack()
+        path.rmdir()
+        (self.source / "worker.ts").chmod(0o755)
+        self.reject_pack()
+
+    def test_input_links_and_overlapping_output(self):
+        link = self.root / "link"
+        link.symlink_to(self.source, target_is_directory=True)
+        with self.assertRaises((OSError, ValueError)):
+            archive.pack(link, self.zip, VERSION)
+        with self.assertRaises((OSError, ValueError)):
+            archive.pack(self.source, self.source / "archive.zip", VERSION)
+        archive.pack(self.source, self.zip, VERSION)
+        link.unlink()
+        link.symlink_to(self.zip)
+        self.zip = link
+        self.reject_unpack()
+
+    def test_malformed_or_ambiguous_zip(self):
+        valid = archive.build_zip(fixture())
+        for data in (valid[:-1], valid + b"extra", b"prefix" + valid, valid.replace(b"MIT", b"BAD", 1)):
+            self.zip.write_bytes(data)
+            self.reject_unpack()
+        for name in ("../escape.ts", "a/../b.ts", "/absolute.ts", "a\\b.ts", "a//b.ts",
+                     ".hidden.ts", "a:b.ts", "WORKER.ts", "worker.ts/more.ts", "a" * 256 + ".ts"):
+            with self.subTest(name=name):
+                self.zip.write_bytes(archive.build_zip({**fixture(), name: b"export {}"}))
+                self.reject_unpack()
+        for name, mode in [("other/file.ts", stat.S_IFREG), ("Agent-HQ/worker.ts", stat.S_IFREG),
+                           ("Agent-HQ/x.ts", stat.S_IFLNK), ("Agent-HQ/x.ts", stat.S_IFIFO),
+                           ("Agent-HQ/x.ts", stat.S_IFREG | 0o111)]:
+            with self.subTest(name=name, mode=mode):
+                self.zip.write_bytes(valid)
+                entry = ZipInfo(name)
+                entry.external_attr = (mode | 0o644) << 16
+                with ZipFile(self.zip, "a") as package, warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    package.writestr(entry, b"worker.ts")
+                self.reject_unpack()
+        self.assertFalse((self.root / "escape.ts").exists())
+
+    def test_listing_limits(self):
+        (self.source / "extra.ts").write_bytes(b"x" * 1024 * 1024)
+        archive.pack(self.source, self.zip, VERSION)
+        self.zip.unlink()
+        with patch.object(archive, "MAX_BYTES", 1024 * 1024):
+            self.reject_pack()
+        files = fixture()
+        for i in range(2000 - len(files)):
+            files[f"assets/chunk-{i}.js"] = b"x"
+        self.zip.write_bytes(archive.build_zip(files))
+        archive.unpack(self.zip, self.out, VERSION)
+        self.out = self.root / "too many"
+        self.zip.write_bytes(archive.build_zip({**files, "assets/more.js": b"x"}))
+        with patch.object(archive, "ZipFile", side_effect=AssertionError("too many entries")):
+            self.reject_unpack()
+
+    def test_existing_outputs_and_failure_cleanup(self):
+        archive.pack(self.source, self.zip, VERSION)
+        with self.assertRaises((OSError, ValueError)):
+            archive.pack(self.source, self.zip, VERSION)
+        self.out.symlink_to(self.source, target_is_directory=True)
+        with self.assertRaises((OSError, ValueError)):
+            archive.unpack(self.zip, self.out, VERSION)
+        self.out.unlink()
+        self.out.mkdir()
+        keep = self.out / "keep"
+        keep.write_text("unchanged")
+        with self.assertRaises((OSError, ValueError)):
+            archive.unpack(self.zip, self.out, VERSION)
+        self.assertEqual(keep.read_text(), "unchanged")
+        self.out = self.root / "new"
+        before = set(self.root.iterdir())
+        with patch.object(os, "rename", side_effect=OSError("publish failed")):
+            self.reject_unpack()
+        self.assertEqual(set(self.root.iterdir()), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -236,7 +236,11 @@ uses Security.framework through a fixed JXA program with request values on stdin
 existing GitHub and Work Review items are in scope. Other distributions retain their native binding.
 
 The [viewer](plugins/orca-agent-productivity/viewer.ts) discovers eligible paired environments
-before choosing a destination. A [fresh data host](plugins/orca-agent-productivity/automatic-host.ts)
+before choosing a destination. [Discovery](plugins/orca-agent-productivity/discovery.ts) checks
+the active installation on both ends. Folder installs use Orca's local publisher. Published
+installs must match the intended Git repository or its Orca community mirror. The two
+identities have independent protected storage. See [switching sources](docs/delivery/setup.md#update-or-switch-sources).
+A [fresh data host](plugins/orca-agent-productivity/automatic-host.ts)
 can grant one verified viewer automatic access through paired Orca discovery and a temporary
 [private callback](plugins/orca-agent-productivity/verification-route.ts). Existing approvals,
 revocation and explicit selections take precedence. Manual approval remains available.

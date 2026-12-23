@@ -124,9 +124,11 @@ function network() {
     });
   return paths;
 }
-it.each(['paired', 'paired after install', 'no Orca access', 'different challenge'])(
+it.each(['paired', 'paired git', 'paired after install', 'no Orca access', 'different challenge'])(
   'first connection with %s',
   async (mode) => {
+    const pluginKey =
+      mode === 'paired git' ? 'kelvicthrust.agent-productivity-hq' : 'local.agent-productivity-hq';
     const paths = network();
     const data = device(mini, laptop),
       screen = device(laptop, mini);
@@ -179,14 +181,16 @@ it.each(['paired', 'paired after install', 'no Orca access', 'different challeng
             label: 'Mini',
             tailnetHost: 'mini.example.ts.net',
             status: 'installed',
+            pluginKey,
+            sourceId: 'release',
           },
         ],
       }),
-      readNonce: (id, attempt, stop) =>
-        readEnrollmentNonce(id, attempt, stop, async () => ({
+      readNonce: (id, key, attempt, stop) =>
+        readEnrollmentNonce(id, key, attempt, stop, async () => ({
           ok: true,
           result: {
-            pluginKey: 'local.agent-productivity-hq',
+            pluginKey,
             cursor: '1',
             lines:
               mode === 'no Orca access'
@@ -229,6 +233,7 @@ it.each(['paired', 'paired after install', 'no Orca access', 'different challeng
       expect(data.close).not.toHaveBeenCalled();
       expect(host.state()).toMatchObject({ remembered: true, automatic: false });
       expect(save).toHaveBeenCalledOnce();
+      if (mode === 'paired git') expect(preference).toMatchObject({ pluginKey });
       expect(dispatch).toHaveBeenCalledOnce();
       expect(
         (await viewer.request({ method: 'GET', url: '/api/bootstrap' }, caller)).body,

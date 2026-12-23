@@ -15,7 +15,7 @@ import { readEnrollmentNonce, type OrcaInventory } from './discovery.ts';
 import { isUuid, signEnrollment, type Enrollment } from './enrollment.ts';
 import { batchReads, cancellable, checkedReply, createRemoteSession } from './remote-session.ts';
 import { signOperation, validBootstrap } from './request-grant.ts';
-import { candidateOrcaHost, type OrcaBinding } from './selection.ts';
+import { candidateOrcaHost, orcaBinding, type OrcaBinding } from './selection.ts';
 
 type Ports = {
   version: string;
@@ -24,7 +24,7 @@ type Ports = {
   status(): Promise<unknown>;
   read(): Promise<unknown>;
   save(binding: OrcaBinding): Promise<void>;
-  readNonce?: (id: string, attempt: string, signal: AbortSignal) => Promise<string>;
+  readNonce?: typeof readEnrollmentNonce;
   enroll?: (
     input: Enrollment,
     answer: (probe: string) => Promise<string>,
@@ -33,7 +33,16 @@ type Ports = {
   ) => Promise<unknown>;
 };
 type Route = NonNullable<ReturnType<typeof resolveDataMac>>;
-type Choice = { binding: OrcaBinding; route: Route; label: string; owner: number };
+type Choice = {
+  binding: OrcaBinding;
+  route: Route;
+  label: string;
+  owner: number;
+  pluginKey: string;
+  sourceId: string;
+  runtimeId: string | null;
+  tailnetHost: string | null;
+};
 type Blocked = Exclude<ReturnType<typeof candidateOrcaHost>['state'], 'candidate'>;
 type Picker = { hosts: { id: string; label: string }[] };
 export type ViewerState = Picker &
@@ -133,7 +142,7 @@ async function enroll(
   try {
     await check(stop);
     const read = ports.readNonce ?? readEnrollmentNonce;
-    const nonce = await cancellable(read(id, attempt, stop), stop);
+    const nonce = await cancellable(read(id, choice.pluginKey, attempt, stop), stop);
     if (!isUuid(nonce) || nonce === attempt) throw Error();
     await check(stop);
     const input = Object.freeze({ ...offer, nonce });
@@ -185,6 +194,10 @@ async function enroll(
 function sameChoice(a: Choice, b: Choice) {
   return (
     a.owner === b.owner &&
+    a.pluginKey === b.pluginKey &&
+    a.sourceId === b.sourceId &&
+    a.runtimeId === b.runtimeId &&
+    a.tailnetHost === b.tailnetHost &&
     a.binding.id === b.binding.id &&
     a.binding.installationId === b.binding.installationId &&
     a.binding.pairedDeviceId === b.binding.pairedDeviceId &&
@@ -212,8 +225,8 @@ function preflight(inventory: OrcaInventory, status: unknown, preference: unknow
     )
   )
     return { state: 'unavailable' } as const;
-  if (!route || !host.installationId || !host.pairedDeviceId)
-    return { state: 'unverified' } as const;
+  const { label, pluginKey, sourceId, runtimeId, tailnetHost } = host;
+  if (!route || !pluginKey || !sourceId) return { state: 'unverified' } as const;
   if (saved && saved.identity !== route.identity) return { state: 'changed' } as const;
   const ticket = viewerTicket(status, route.identity, Date.now());
   if (
@@ -224,11 +237,18 @@ function preflight(inventory: OrcaInventory, status: unknown, preference: unknow
     )
   )
     return { state: 'unverified' } as const;
-  const { id, installationId, pairedDeviceId, pairingRevision, label } = host;
-  const binding = { id, installationId, pairedDeviceId, pairingRevision, identity: route.identity };
-  if (!saved && candidateOrcaHost(inventory, binding).state !== 'candidate')
-    return { state: 'unverified' } as const;
-  const choice = { binding, route, label, owner: ticket.userId };
+  const binding = orcaBinding(host, route.identity);
+  if (!binding) return { state: 'unverified' } as const;
+  const choice = {
+    binding,
+    route,
+    label,
+    owner: ticket.userId,
+    pluginKey,
+    sourceId,
+    runtimeId,
+    tailnetHost,
+  };
   return { state: 'candidate', host, choice } as const;
 }
 
@@ -312,7 +332,7 @@ export function createViewer(ports: Ports) {
       if (action === 'list') return { state: 'choose', hosts };
       const selected = preflight(inventory, status, expected?.binding ?? saved);
       if (selected.state !== 'candidate') return { state: selected.state, hosts };
-      const { choice, host } = selected;
+      const { choice } = selected;
       if (expected && !sameChoice(expected, choice)) return { state: 'changed', hosts };
       const key = [...nextOffers].find(([, candidate]) => sameChoice(candidate, choice))?.[0];
       if (!key) return { state: 'changed', hosts };
@@ -341,8 +361,6 @@ export function createViewer(ports: Ports) {
         return (
           only.state === 'candidate' &&
           only.host.id === binding.id &&
-          only.host.runtimeId === host.runtimeId &&
-          only.host.tailnetHost === host.tailnetHost &&
           listViewers(network, Date.now()).length === 1
         );
       }
@@ -418,6 +436,8 @@ export function createViewer(ports: Ports) {
         return result;
       }
 
+      // Protected storage may have stalled since the picker snapshot.
+      await check(signal);
       const result = await cancellable(
         exchange({ method: 'GET', url: '/api/bootstrap' }, signal, resuming ? 'resume' : 'initial'),
         signal,

@@ -1,9 +1,9 @@
 # Agent Productivity HQ site
 
 The public showcase site for Agent Productivity HQ, published on GitHub Pages at
-<https://kelvicthrust.github.io/agent-productivity-hq/>. It has three pages: the home page, **Agent HQ
-for Paseo** (`/paseo/`) and **What's new** (`/whats-new/`). The repository [README](../../README.md) and
-[setup guide](../delivery/setup.md) remain the reference; the site links to them.
+<https://kelvicthrust.github.io/agent-productivity-hq/>. It covers Home, **Agent HQ for Paseo**
+(`/paseo/`), **Agent HQ for Orca** (`/orca/`) and **What's new** (`/whats-new/`). The repository
+[README](../../README.md) and [setup guide](../delivery/setup.md) are the references for installation.
 
 The site is an Astro Starlight project with its own `package.json` and pnpm lockfile, separate from the
 dashboard's dependencies. It uses the dashboard's identity from
@@ -27,14 +27,22 @@ To check the production output, run `pnpm run build` and then `pnpm run preview`
 | What                   | Where                                                                                              |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | Home page sections     | `src/components/Home.astro` and the components it imports, mounted by `src/content/docs/index.mdx` |
+| Install tabs           | `src/components/InstallTabs.astro`                                                                 |
 | Paseo page             | `src/components/Paseo.astro`, mounted by `src/content/docs/paseo.mdx`                              |
+| Orca page              | `src/components/Orca.astro`, mounted by `src/content/docs/orca.mdx`                                |
 | Header, footer, theme  | `src/components/Header.astro`, `src/components/Footer.astro`, `src/styles/theme.css`               |
-| Install command, links | `src/data/links.ts`                                                                                |
+| Install command, links | `src/data/links.ts` for external links and `src/data/paths.ts` for site pages and assets           |
 | Paseo screenshots      | `public/images/`, copied from `plugins/paseo-agent-productivity/assets/`                           |
+| Orca screenshot        | `public/images/orca-overview.png`, a 1200 × 882 Overview capture with synthetic data               |
 | What's new             | Generated. Edit `docs/releases/vX.Y.Z.md`, never `src/content/docs/whats-new.md`                   |
 
-Copy must match the README, the Paseo plugin overview, and the [Antigravity support scope](../product/antigravity-support.md).
+Copy must match the README, the setup guide, the Paseo plugin overview and the [Antigravity support scope](../product/antigravity-support.md).
 Label every sample session or number as sample data, and keep invented metrics, customers and testimonials off the site.
+
+Keep the Orca install button on [Install Agent HQ in Orca](../delivery/setup.md#install-agent-hq-in-orca)
+until the community listing is verified. Link to the project's GitHub Releases page for folder installs.
+Check the published version, ZIP and checksums before linking to a specific download.
+When recapturing Overview, use synthetic records and keep the selected Mac mini visible in the header.
 
 `scripts/generate.mjs` builds What's new from every `docs/releases/v*.md`, newest first. It stops the build
 when a note is malformed, links to a relative path, or the root `package.json` version has no note.

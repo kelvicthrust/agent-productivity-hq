@@ -13,8 +13,8 @@ _Overview with synthetic data._
 - **Codex, Claude Code, and Antigravity** show recorded usage from the Mac running HQ. See which models and sessions used the most tokens, the units AI tools use to measure text they process or generate. For live Antigravity sessions, Paseo supplies status and model names when available.
 - **GitHub** shows merged changes from the projects you choose to track. Open a change to see the agent sessions HQ can link to it and the evidence behind each link.
 - **ChatGPT and Claude subscriptions** can show how much of your plan limit you’ve used and when it resets, where your provider reports it.
-- **Orca Desktop** can open HQ on this Mac or a paired Mac. Install the same
-  [Orca development build](docs/delivery/setup.md#try-the-orca-development-panel) on both.
+- **Orca Desktop** opens HQ on this Mac or a paired Mac. Use the [Orca installation guide](docs/delivery/setup.md#install-agent-hq-in-orca).
+  Version 1.8.0 has no Orca download. If a ZIP is unavailable, [build the development preview](docs/delivery/setup.md#try-the-orca-development-panel).
   In a verified two-Mac setup, opening HQ on the viewing Mac connects automatically and
   grants full dashboard access. Revoke access on the data Mac.
 - **Paseo** opens the illustrated HQ, setup, and reports inside Paseo. It supplies live agent
@@ -26,7 +26,7 @@ and manage its connections.
 
 ## Getting started
 
-Use the Apple Silicon Mac that runs your agents. You can ask an agent to install and open HQ, run one command in Terminal, or open it from Paseo. [Quick start](#quick-start)
+Use the Apple Silicon Mac that runs your agents. You can ask an agent to install and open HQ, run one command in Terminal, or open it from Paseo or Orca. [Quick start](#quick-start)
 
 ### First launch (Setup)
 
@@ -47,12 +47,23 @@ Paste this prompt into Codex, Claude Code, or another agent that can run command
 Install and open Agent Productivity HQ on the Mac that holds my agent activity. Follow https://raw.githubusercontent.com/kelvicthrust/agent-productivity-hq/main/docs/delivery/agent-setup.md and give me the dashboard URL.
 ```
 
+For Orca, use this prompt instead.
+
+```text
+Set up Agent HQ in Orca on my data Mac and viewing Mac. Follow https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/setup.md#install-agent-hq-in-orca. Verify the same source and version on both. Ask before installing or changing access. Confirm the selected Mac and a known project, or tell me what blocked setup.
+```
+
 ### Open it yourself
 
-| Launch method | Before you start                                                                                                                                                             | Open the dashboard                                              |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Terminal      | Use an Apple Silicon Mac with [Node.js and npm](#node-compatibility). [Use a downloaded archive](docs/delivery/setup.md#run-a-release-archive-with-npx)                      | `npx --yes @kelvicthrust/agent-productivity-hq`                 |
-| Paseo         | Use Paseo 0.20.0 or later and install [Agent HQ from the Paseo plugin directory](https://paseo.sh/plugins/kelvicthrust/agent-productivity) on the Mac that runs your agents. | Select that Mac in Paseo and click **Agent HQ** in the sidebar. |
+| Launch method | Before you start                                                                                                                                                             | Open the dashboard                                                           |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Terminal      | Use an Apple Silicon Mac with [Node.js and npm](#node-compatibility). [Use a downloaded archive](docs/delivery/setup.md#run-a-release-archive-with-npx)                      | `npx --yes @kelvicthrust/agent-productivity-hq`                              |
+| Paseo         | Use Paseo 0.20.0 or later and install [Agent HQ from the Paseo plugin directory](https://paseo.sh/plugins/kelvicthrust/agent-productivity) on the Mac that runs your agents. | Select that Mac in Paseo and click **Agent HQ** in the sidebar.              |
+| Orca          | Use Orca Desktop 1.4.316+ on Apple Silicon. [Install Agent HQ](docs/delivery/setup.md#install-agent-hq-in-orca) locally or use the same build on both Macs.                  | Open **Agent HQ** on the viewing Mac. Check the Mac name above **Overview**. |
+
+Orca supplies its own runtime. For two Macs, pair them in Orca first and use the same Tailscale account.
+When verification succeeds, reports and changes apply to the selected data Mac. For a single Mac,
+choose **Turn off automatic access** if offered, then **Use this Mac**.
 
 The Terminal command opens HQ in your browser. If needed, copy the address it prints into your browser. [Downloadable releases](https://github.com/kelvicthrust/agent-productivity-hq/releases/latest)
 
@@ -125,7 +136,7 @@ to use your existing Claude Code sign-in, which HQ reads with Apple's `security`
 
 ### Node compatibility
 
-The packaged dashboard runs on Apple Silicon with Node.js 22.16.0 or later in the 22.x line, or stable Node.js 24.0.0 or newer. Paseo checks the host for a compatible version and offers a private runtime download if needed.
+The Terminal and Paseo packages run on Apple Silicon with Node.js 22.16.0 or later in the 22.x line, or stable Node.js 24.0.0 or newer. Paseo checks the host for a compatible version and offers a private runtime download if needed. Orca includes its runtime.
 
 ## Run from source
 
@@ -173,20 +184,21 @@ fixture database, use `pnpm seed --db <file>`.
 
 ## Checks
 
-| Command                            | What it checks                                                                                                                    |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm verify`                      | Dependency pins, types, lint, formatting, token parity, Vitest and production build.                                              |
-| `pnpm test:contract`               | API response and OpenAPI contracts.                                                                                               |
-| `pnpm test:e2e`                    | Browser behavior on a production build. Use `--grep @a11y` for keyboard and axe checks or `--grep @responsive` for layout checks. |
-| `pnpm bench`                       | Server performance budgets on synthetic data. Run separately from the test suite.                                                 |
-| `pnpm bench:browser`               | Chart redraw and import responsiveness. Read the report verdict for the budget result.                                            |
-| `pnpm audit --prod`                | Published production dependency advisories. Requires registry access.                                                             |
-| `pnpm reconcile`                   | Compare local Codex and Claude Code counts with ccusage. See the [reconciliation guide](docs/implementation/reconcile.md).        |
-| `pnpm experiments:selftest`        | Run the provider experiment scripts against synthetic fixtures.                                                                   |
-| `pnpm check:pins`                  | Check pinned dependency compatibility.                                                                                            |
-| `pnpm format`                      | Apply Prettier formatting.                                                                                                        |
-| `pnpm test:tokens`, `pnpm test:e7` | Check token generation and the Astryx/Tailwind bridge.                                                                            |
-| `node scripts/capture-fidelity.ts` | Compare rendered screens with the design prototype.                                                                               |
+| Command                                               | What it checks                                                                                                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm verify`                                         | Dependency pins, types, lint, formatting, token parity, Vitest and production build.                                                                                |
+| `pnpm test:contract`                                  | API response and OpenAPI contracts.                                                                                                                                 |
+| `pnpm pack:orca`, `pnpm test:orca-package --embedded` | Build the universal folder and check six launch orders after packing the CLI and Paseo. See [Orca release checks](docs/delivery/publishing.md#orca-release-checks). |
+| `pnpm test:e2e`                                       | Browser behavior on a production build. Use `--grep @a11y` for keyboard and axe checks or `--grep @responsive` for layout checks.                                   |
+| `pnpm bench`                                          | Server performance budgets on synthetic data. Run separately from the test suite.                                                                                   |
+| `pnpm bench:browser`                                  | Chart redraw and import responsiveness. Read the report verdict for the budget result.                                                                              |
+| `pnpm audit --prod`                                   | Published production dependency advisories. Requires registry access.                                                                                               |
+| `pnpm reconcile`                                      | Compare local Codex and Claude Code counts with ccusage. See the [reconciliation guide](docs/implementation/reconcile.md).                                          |
+| `pnpm experiments:selftest`                           | Run the provider experiment scripts against synthetic fixtures.                                                                                                     |
+| `pnpm check:pins`                                     | Check pinned dependency compatibility.                                                                                                                              |
+| `pnpm format`                                         | Apply Prettier formatting.                                                                                                                                          |
+| `pnpm test:tokens`, `pnpm test:e7`                    | Check token generation and the Astryx/Tailwind bridge.                                                                                                              |
+| `node scripts/capture-fidelity.ts`                    | Compare rendered screens with the design prototype.                                                                                                                 |
 
 The [setup guide](docs/delivery/setup.md#routine-checks) lists the individual routine checks. See
 [package.json](package.json) for the full script list and token parity command.

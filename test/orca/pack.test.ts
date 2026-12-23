@@ -1,8 +1,21 @@
 import { basename } from 'node:path';
 import { expect, it } from 'vitest';
-import { orcaBuildOptions } from '../../scripts/pack-orca.ts';
+import { orcaBuildOptions, universalManifest } from '../../scripts/pack-orca.ts';
+import pkg from '../../package.json' with { type: 'json' };
 
 const target = 'user@sample-host.example.ts.net';
+
+it('publishes the repository at the shared version without changing folder identity', () => {
+  const manifest = universalManifest();
+  expect(manifest).toMatchObject({
+    version: pkg.version,
+    repository: 'https://github.com/kelvicthrust/orca-agent-hq',
+    main: 'universal.ts',
+    id: 'agent-productivity-hq',
+    capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
+  });
+  expect(manifest).not.toHaveProperty('publisher');
+});
 
 it('uses one unpinned universal build and isolates explicit legacy targets', () => {
   const universal = orcaBuildOptions([]);

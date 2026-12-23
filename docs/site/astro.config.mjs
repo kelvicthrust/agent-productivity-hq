@@ -16,7 +16,7 @@ export default defineConfig({
     starlight({
       title: policy.title,
       description:
-        'A private Mac dashboard for Codex, Claude Code, and Antigravity. See which agents need you, what merged, and where your recorded tokens went. Runs natively in Paseo.',
+        'A private Mac dashboard for Codex, Claude Code, and Antigravity. See which agents need you, what merged, and where your recorded tokens went. Open HQ in Paseo or Orca.',
       favicon: '/favicon.svg',
       head: [
         ...(policy.indexing === 'unlisted'

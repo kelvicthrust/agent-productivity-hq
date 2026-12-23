@@ -27,6 +27,9 @@ and assessment limits. This file is a task map; detailed decisions stay in their
   `python3 scripts/docs_impact.py` before opening one. What's new on the site is generated from `docs/releases/`.
 - For releases, draft [What's new](docs/delivery/publishing.md#draft-whats-new) from the changes since
   the last published tag. Commit `docs/releases/vX.Y.Z.md` in the same PR as the version bump.
+- For Orca, keep the [install guide](docs/delivery/setup.md#install-agent-hq-in-orca), site and
+  [release checks](docs/delivery/publishing.md#orca-release-checks) aligned. Test folder and
+  published identities separately. Publishing the directory repository needs its own approval.
 
 ## Working boundaries
 

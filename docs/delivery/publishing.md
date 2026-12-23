@@ -2,7 +2,7 @@
 
 ## Release with GitHub Actions
 
-The [Release workflow](../../.github/workflows/release.yml) builds both packages on a GitHub-hosted Apple Silicon runner. It runs `pnpm verify` and both package smoke tests. The build also downloads the pinned Apple Silicon Paseo app, verifies its SHA-256, and compiles the client and server from the exact Paseo tarball before uploading the release assets. A compiler failure stops publication. Use **Actions → Release → Run workflow** to exercise these checks and download the assets without publishing a package. When the `DOCS_SITE` variable is `true`, the same run also republishes the showcase site from the latest published release; see [Publish the site](#publish-the-site).
+The [Release workflow](../../.github/workflows/release.yml) builds the CLI, Paseo and Orca packages on a GitHub-hosted Apple Silicon runner. It runs `pnpm verify` and the package smoke tests. The build also downloads the pinned Apple Silicon Paseo app, verifies its SHA-256, and compiles the client and server from the exact Paseo tarball before uploading the release assets. A compiler failure stops publication. Use **Actions → Release → Run workflow** to exercise these checks and download the assets without publishing a package. When the `DOCS_SITE` variable is `true`, the same run also republishes the showcase site from the latest published release; see [Publish the site](#publish-the-site).
 
 On Apple Silicon, run `bash scripts/test-paseo-compiler.sh <paseo-tarball>` to run the same compiler check locally. When changing the Paseo pin, update the version and official ZIP checksum in the script and verify its bundled compiler entry point.
 
@@ -24,9 +24,67 @@ If a higher-labeled change merges ahead of a stale release PR, **Release** block
 
 1. In the release PR, check that the stable version matches in `package.json`, `packages/cli/package.json`, `plugins/paseo-agent-productivity/package.json`, and both entries in `plugins/paseo-agent-productivity/package-lock.json`. For a manual release PR, update those versions together and include the matching [What's new](#draft-whats-new) Markdown.
 2. Confirm **Check release version** passes before merging the reviewed PR into `main`. The higher version starts the Release workflow and serves as the release signal. Merges that leave the version unchanged skip publication. **Run workflow** still builds archives for testing.
-3. Follow the workflow run. It publishes both packages under `next`, verifies the downloaded bytes from npm, promotes both to `latest`, and tags the tested commit. GitHub uses the reviewed Markdown as the release body and attaches it alongside both tarballs and `SHA256SUMS`. A new npm package version can take several minutes to become downloadable after acceptance.
+3. Follow the workflow run. It publishes both packages under `next`, verifies the downloaded bytes from npm, promotes both to `latest`, and tags the tested commit. GitHub uses the reviewed Markdown as the release body and attaches it alongside both tarballs, the Orca ZIP and `SHA256SUMS`. A new npm package version can take several minutes to become downloadable after acceptance.
 
 If publishing fails after one package reaches npm, rerun failed jobs to reuse the original artifacts. The workflow reuses a published version only when its integrity matches the original archive. If the artifacts expire or the bytes differ, use a new version. For a GitHub release that already exists, verify its tag and assets before completing it manually.
+
+### Orca release checks
+
+The Orca worker, panel and embedded service ship together. The root version supplies the
+manifest and embedded package versions. The release job builds the folder once, archives it as
+`kelvicthrust-orca-agent-productivity-hq-VERSION.zip`, extracts it, compares every file,
+and checks the installed file hash against a disposable Git commit. It verifies the pinned
+Apple Silicon [Orca 1.4.316 archive](https://github.com/stablyai/orca/releases/tag/v1.4.316)
+against its SHA-256 before exercising all six startup orders with the CLI and Paseo.
+An archive mismatch or failed smoke test stops publication. The ZIP goes to GitHub Releases
+with its checksum. Only the CLI and Paseo tarballs go to npm.
+
+To rehearse locally on Apple Silicon, use a clean checkout with pinned dependencies, Python 3.11+
+and Orca installed. Use a fresh output directory for each build. Run from the project root.
+
+```sh
+pnpm pack:cli
+pnpm pack:paseo
+pnpm pack:orca
+version=$(node scripts/check-release-version.ts)
+zip="dist/kelvicthrust-orca-agent-productivity-hq-$version.zip"
+python3 scripts/orca_archive.py pack dist/orca-universal "$zip" "$version"
+bash scripts/check-orca-release.sh "$zip" dist/orca-universal /Applications/Orca.app --offline
+```
+
+Use `--smoke` in place of `--offline` to run the extracted embedded service with isolated data.
+Before approving a release, exercise the [user installation steps](setup.md#install-agent-hq-in-orca)
+on clean profiles and upgrade a folder install. Verify the selected Mac, a remote report,
+one refresh, restart and withdrawal. Confirm the same data folder still has one collector.
+Do not disturb an active grant for this test. Record the commit, version, ZIP checksum and
+Orca content hash. On failure retain the original files and fix the candidate before publishing.
+
+### Orca community directory
+
+Use a separate public repository, `kelvicthrust/orca-agent-hq`, because the
+[directory](https://orca.dev/plugins/add) expects a root manifest at a version tag.
+Creating it and publishing to it require separate owner authorization. The main release
+workflow has no cross-repository credentials. Check the
+[listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md)
+before each submission.
+
+1. After approval, verify the ZIP and its entry in `SHA256SUMS` against the tested release.
+   Use the release tag's tools. Run `python3 scripts/orca_archive.py unpack "$zip" "$staging" "$version"`
+   with a fresh, absent staging path. The result contains the plugin root, without an extra folder.
+2. In a clean distribution checkout, confirm the exact origin, preserve its history and review
+   all differences. Keep the matching, unbundled app source available on a separate source branch
+   of that repository and link the release tag in the app repository. The plugin branch must
+   contain only the verified folder contents, including README and notices. Never commit the ZIP.
+3. Commit the plugin files and run `orca plugin validate .` and `orca plugin release-entry . --json`
+   there. Match version, execution, permissions, minimum Orca and content hash to the tested
+   build. Check that the entry commit is the exact new HEAD. An existing tag must resolve
+   to the verified commit. Stop on any conflict. Never move a published tag.
+4. With publication approval, push the reviewed branch and matching `vX.Y.Z` tag to that repository
+   and add its `orca-plugin` topic. Check the directory status at
+   `https://orca.dev/plugins/kelvicthrust/orca-agent-hq`. Verify the community listing, publisher,
+   install on both Macs and a subsequent update before linking directly from the site.
+   If indexing fails, keep the verified ZIP available and inspect the directory status.
+   Use a new version for changed bytes. Do not advertise a directory listing before it exists.
 
 ### Publish the site
 
@@ -43,7 +101,7 @@ newer site.
 
 Compare the release candidate with the last published tag. Include relevant changes from PRs
 that merged between package version bumps, and check each claim against the candidate. Write for
-someone upgrading Agent Productivity HQ or its Paseo plugin. Lead with what they can do now and
+someone upgrading Agent Productivity HQ or its Paseo and Orca plugins. Lead with what they can do now and
 where to find it. Include fixes users can recognize and any compatibility changes, upgrade steps,
 or known limits that affect them. Link to PRs or guides when they help.
 
@@ -54,6 +112,8 @@ from the candidate checkout using the previous app version from `main`. The rele
 matching notes for version bumps. Manually dispatched build-only runs work without a notes file.
 
 ## Manual release
+
+The example below covers the two npm archives for v1.0.0. For versions shipping Orca, also complete the [Orca release checks](#orca-release-checks), include the verified ZIP in the GitHub assets and checksum file, and keep directory publication separate.
 
 Use this procedure when you need to exercise installed packages on your own Mac and Paseo daemon before promotion. The automated workflow exercises the local archives on its runner and checks the downloads against those tested bytes. Wait for any active release workflow to finish before moving npm tags manually.
 
