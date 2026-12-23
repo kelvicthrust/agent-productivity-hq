@@ -48,6 +48,21 @@ it('opens only a unique verified remote and pins the stable identity after verif
   );
 });
 
+it('keeps legacy pins folder-only and publisher pins independent of the release', () => {
+  const pluginKey = 'kelvicthrust.agent-productivity-hq' as const;
+  const published = { ...mini, pluginKey, sourceId: 'first' };
+  const pin = { ...saved, pluginKey };
+  expect(select([published], saved, [[published, verified]]).state).toBe('changed');
+  expect(select([mini], pin, [[mini, verified]]).state).toBe('changed');
+  expect(select([published], null, [[published, verified]])).toEqual({
+    state: 'ready',
+    host: published,
+    binding: pin,
+  });
+  const updated = { ...published, sourceId: 'next' };
+  expect(select([updated], pin, [[updated, verified]]).state).toBe('ready');
+});
+
 it('never guesses a target from partial, empty or ambiguous inventory', () => {
   expect(select([], null, []).state).toBe('choose');
   expect(select([mini], null, [[mini, verified]], false).state).toBe('unavailable');
@@ -118,6 +133,7 @@ it('fails closed on malformed preferences and incomplete peer identities', () =>
     { ...saved, pairedDeviceId: null },
     { ...saved, pairingRevision: 12.5 },
     { ...saved, address: 'spoof' },
+    { ...saved, pluginKey: 'other.agent-productivity-hq' },
   ]) {
     expect(select([mini], invalid, [[mini, verified]]).state).toBe('unverified');
   }

@@ -26,7 +26,7 @@ DESIGN.md, and every shipping raster carrying its provenance
 
 1. Hero spread. 2. Friday check-in spread: Who's waiting on me? (left page), What actually merged? and Where
    did the tokens go? (right page), each with a taped-in product panel. 3. Runs inside Paseo. 4. Work Review.
-2. What stays on your Mac. 6. Install tabs. 7. Common questions. 8. Footer with version.
+2. What stays on your Mac. 6. Install tabs for Terminal, Paseo, Orca and Ask an agent. 7. Common questions. 8. Footer with version.
 
 ## Motion and small screens
 
@@ -43,6 +43,7 @@ Each raster carries its origin in a PNG text chunk (`impeccable embed-prompt --r
 | `public/favicon.png`                | Copy of `plugins/paseo-agent-productivity/assets/logbook.png`, the logbook mark             |
 | `public/images/paseo-hq.png`        | Copy of `plugins/paseo-agent-productivity/assets/hq.png`, invented sessions                 |
 | `public/images/paseo-hq-mobile.png` | Copy of `plugins/paseo-agent-productivity/assets/hq-mobile.png`, invented sessions          |
+| `public/images/orca-overview.png`   | 1200 × 882 capture of Overview in the Orca panel, synthetic data with Mac mini selected     |
 | `public/og.png`                     | 1200 × 630 Chromium capture of the built home page hero in the light theme, sample sessions |
 
 Recapture `og.png` after a visible change to the hero, and recopy the Paseo screenshots when the plugin's screenshots change.

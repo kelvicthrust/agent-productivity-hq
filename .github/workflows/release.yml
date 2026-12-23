@@ -116,15 +116,34 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: bash scripts/test-paseo-compiler.sh "dist/paseo/kelvicthrust-paseo-agent-productivity-hq-$VERSION.tgz"
+      - name: Build the Orca ZIP and test its extracted service in Orca
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          pnpm pack:orca
+          zip="dist/kelvicthrust-orca-agent-productivity-hq-$VERSION.zip"
+          python3 scripts/orca_archive.py pack dist/orca-universal "$zip" "$VERSION"
+          scratch=$(mktemp -d "$RUNNER_TEMP/hq-orca.XXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          orca=1.4.316
+          digest=ebf40594ca4a3809dea241ae7a4a3284331738e6f38e70e7e80de9347d9c572d
+          curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 240 \
+            --proto '=https' --proto-redir '=https' --output "$scratch/Orca.zip" \
+            "https://github.com/stablyai/orca/releases/download/v$orca/Orca-$orca-arm64-mac.zip"
+          printf '%s  %s\n' "$digest" "$scratch/Orca.zip" | shasum -a 256 -c -
+          ditto -x -k "$scratch/Orca.zip" "$scratch/app"
+          bash scripts/check-orca-release.sh "$zip" dist/orca-universal "$scratch/app/Orca.app" --smoke
       - name: Gather release assets
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cli="kelvicthrust-agent-productivity-hq-$VERSION.tgz"
           paseo="kelvicthrust-paseo-agent-productivity-hq-$VERSION.tgz"
+          orca="kelvicthrust-orca-agent-productivity-hq-$VERSION.zip"
           mkdir dist/release
-          cp "dist/cli/$cli" "dist/paseo/$paseo" dist/release/
-          assets=("$cli" "$paseo")
+          cp "dist/cli/$cli" "dist/paseo/$paseo" "dist/$orca" dist/release/
+          assets=("$cli" "$paseo" "$orca")
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             notes="v$VERSION.md"
             cp "docs/releases/$notes" dist/release/
@@ -211,7 +230,8 @@ jobs:
           gh release create "v$VERSION" --verify-tag --notes-file "v$VERSION.md" \
             --title "Agent Productivity HQ v$VERSION" \
             "kelvicthrust-agent-productivity-hq-$VERSION.tgz" \
-            "kelvicthrust-paseo-agent-productivity-hq-$VERSION.tgz" "v$VERSION.md" SHA256SUMS
+            "kelvicthrust-paseo-agent-productivity-hq-$VERSION.tgz" \
+            "kelvicthrust-orca-agent-productivity-hq-$VERSION.zip" "v$VERSION.md" SHA256SUMS
 
   # The showcase site (docs/site) publishes with each release. DOCS_SITE is a repository variable the owner sets
   # to exactly `true` once, after enabling GitHub Pages with GitHub Actions as the source; anything else stops

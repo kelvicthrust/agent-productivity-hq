@@ -1,0 +1,72 @@
+---
+import { links } from '../data/links';
+import { assets } from '../data/paths';
+---
+
+<div class="showcase not-content orca-showcase">
+  <section class="site-width paseo-hero" aria-labelledby="_top">
+    <div class="paseo-pitch">
+      <div class="paseo-title" aria-hidden="true">Agent HQ<br /> for Orca</div>
+      <p>Check what merged and which agents need you from Orca Desktop. Open this Mac’s dashboard or see your Mac mini’s work from your laptop.</p>
+      <p>If your release has no Orca ZIP, build the <a href={`${links.setup}#try-the-orca-development-panel`}>development preview</a> from source.</p>
+      <a href={`${links.setup}#install-agent-hq-in-orca`} class="site-button primary">Orca install guide</a>
+    </div>
+
+    <figure class="paseo-screenshot">
+      <div class="window-chrome">
+        <div class="window-buttons" aria-hidden="true"><span></span><span></span><span></span></div>
+        <span>Orca</span>
+      </div>
+      <img src={assets.orca} width="1200" height="882" alt="Agent HQ Overview in Orca with Mac mini selected in the dashboard header." fetchpriority="high" />
+      <figcaption>Overview with sample data · Mac mini selected</figcaption>
+    </figure>
+  </section>
+
+  <section class="showcase-section site-width paseo-install" aria-labelledby="install-plugin">
+    <div>
+      <h2 id="install-plugin">Install Agent HQ</h2>
+      <ol class="setup-steps">
+        <li>Use Orca Desktop 1.4.316 or later on each Apple Silicon Mac. One Mac needs no pairing or Tailscale. For remote use, first pair the mini in Orca on your laptop using its direct Tailscale address or full MagicDNS name. Use two untagged Macs on the same Tailscale account with MagicDNS and private HTTPS sharing enabled.</li>
+        <li>Look for an Orca ZIP on <a href={links.releases}>GitHub Releases</a>. Verify <code>kelvicthrust-orca-agent-productivity-hq-X.Y.Z.zip</code> against that release’s <code>SHA256SUMS</code> before extracting it. Stop on a missing checksum or mismatch. If your release has no ZIP, <a href={`${links.setup}#try-the-orca-development-panel`}>build from source</a> with Node.js 26+ and pnpm 11.25.0.</li>
+        <li>In Orca, choose <strong>Settings → Plugins → Add plugin → From a folder</strong>. Choose <code>Agent-HQ</code> from the ZIP or <code>dist/orca-universal</code> from a source build. Use the same build on both Macs. Approve <strong>Full access</strong> only if you trust the build and the paired Mac to manage this dashboard.</li>
+      </ol>
+    </div>
+    <div class="runtime-note">
+      <h3>What Full access means</h3>
+      <p>Orca runs the plugin’s worker with your macOS account’s permissions on each Mac. Approve Orca’s <strong>Full access</strong> prompt only for a build you trust. Orca supplies the runtime.</p>
+      <p>If the guide lists a community install, check that it comes from <code>kelvicthrust/orca-agent-hq</code> or Orca’s community mirror of that repository. Stop if the publisher or source differs or you see duplicate installs.</p>
+      <p>On a fresh setup, the mini can automatically grant one eligible laptop full dashboard access after both Macs verify each other. That includes account setup, reviews, refresh, settings and reset on the mini.</p>
+    </div>
+  </section>
+
+  <section class="showcase-section site-width paseo-access" aria-labelledby="first-launch">
+    <div>
+      <h2 id="first-launch">First launch</h2>
+      <p><strong>On one Mac</strong>, open Agent HQ. To keep it private, choose <strong>Turn off automatic access</strong> if offered, then <strong>Use this Mac</strong>.</p>
+      <p><strong>On two Macs</strong>, keep Orca running with Agent HQ enabled on the mini. Open Agent HQ on the laptop. If the mini says <strong>Ready for</strong> your laptop, verification is still pending.</p>
+      <p>If Setup opens, confirm the Mac in the header before connecting accounts. Review the sources, optionally connect GitHub and choose <strong>Finish setup</strong>.</p>
+    </div>
+    <div>
+      <h3>Check the Mac in the header</h3>
+      <p>Look for the mini’s name in the dashboard header and check a familiar project in <strong>Overview</strong>. Your history stays on the selected Mac. Terminal, Paseo and Orca can share its HQ data folder, which defaults to <code>~/Library/Application Support/agent-productivity</code>.</p>
+      <p>If the mini goes offline, leave it selected. HQ retries when it returns. Check whether a change took effect before trying again. <strong>Use this Mac</strong> switches to the laptop’s own records.</p>
+    </div>
+  </section>
+
+  <section class="showcase-section site-width paseo-install" aria-labelledby="pair-manually">
+    <div>
+      <h2 id="pair-manually">Pair manually</h2>
+      <ol class="setup-steps">
+        <li>If verification fails, check both versions, the Orca pairing, Keychain and Tailscale HTTPS. Port 44691 must be free on the data Mac and briefly on the laptop for automatic verification. On the mini, select the Mac name if the dashboard is open. Choose <strong>Turn off automatic access</strong> if offered.</li>
+        <li>Choose <strong>Share this Mac’s dashboard</strong> and <strong>Pair with</strong> your laptop. Within 15 minutes, open Agent HQ on the laptop and select the mini.</li>
+        <li>Compare the fingerprints on both screens. Only if they match, choose <strong>Approve and remember</strong> on the mini. Check the header again.</li>
+      </ol>
+    </div>
+    <div class="runtime-note">
+      <h3>Revoke access before removing HQ</h3>
+      <p>Choose <strong>Revoke access</strong> on the mini. Closing the panel or unpairing on the laptop leaves the grant in place. If HQ can’t confirm removal of the private route, keep Orca open and choose <strong>Check route removal</strong>.</p>
+      <p><strong>Switching from a folder install to a community release?</strong> Revoke access on the mini, wait for private route removal, then disable the folder plugin on both Macs. The community plugin has separate storage. Select the Mac and verify access again. Keep your dashboard history in place and never copy plugin secrets.</p>
+      <p>Updates from the same source keep your selection and grants. Update both Macs to the same release.</p>
+    </div>
+  </section>
+</div>

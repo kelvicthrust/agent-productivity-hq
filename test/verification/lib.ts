@@ -335,6 +335,7 @@ export function readmeProblems(input: ReadmeInput): string[] {
       `npx --yes ${input.cliPackage}`,
     ],
     ['Paseo', 'https://paseo.sh/plugins/kelvicthrust/agent-productivity', 'Agent HQ'],
+    ['Orca', 'docs/delivery/setup.md#install-agent-hq-in-orca', 'Agent HQ'],
   ] as const) {
     const row = launchRows.get(method);
     if (!row?.[1] || !linkTargets(row[1]).includes(setupLink))

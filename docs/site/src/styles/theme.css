@@ -846,6 +846,12 @@ button.copy-button:hover {
 .paseo-access .disclosure-note {
   margin-top: 16px;
 }
+.orca-showcase code {
+  overflow-wrap: anywhere;
+}
+.orca-showcase p + p {
+  margin-top: 0.75em;
+}
 
 .site-footer {
   display: flex;
@@ -983,8 +989,9 @@ main:has(.missing-page) .site-footer {
   .site-nav nav {
     order: 3;
     flex-basis: 100%;
+    flex-wrap: wrap;
     margin: 2px 0 -2px;
-    gap: 19px;
+    gap: 0 19px;
   }
   .site-nav nav a {
     padding-block: 5px;
@@ -1005,6 +1012,19 @@ main:has(.missing-page) .site-footer {
   }
   .paseo-phone {
     justify-self: center;
+  }
+}
+@media (max-width: 450px) {
+  .install-tablist {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 3px;
+  }
+  .install-tablist button {
+    min-height: 44px;
+    padding-inline: 6px;
+    font-size: 0.875rem;
   }
 }
 @media (max-width: 420px) {
@@ -1042,13 +1062,6 @@ main:has(.missing-page) .site-footer {
   .review-top {
     padding-inline: 12px;
   }
-  .install-tablist {
-    gap: 3px;
-  }
-  .install-tablist button {
-    padding-inline: 6px;
-    font-size: 0.8125rem;
-  }
   .install-panel .copy-chip:has(code) {
     align-items: flex-start;
     flex-direction: column;
@@ -1056,15 +1069,8 @@ main:has(.missing-page) .site-footer {
 }
 
 @media (max-width: 350px) {
-  .site-nav .site-brand {
-    flex-basis: 100%;
-  }
   .site-nav nav {
-    flex-basis: auto;
-    gap: 12px;
-  }
-  .site-nav starlight-theme-select {
-    order: 4;
+    column-gap: 12px;
   }
   .site-nav starlight-theme-select .label-icon {
     display: none;

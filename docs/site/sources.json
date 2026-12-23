@@ -6,6 +6,8 @@
       "docs/product/antigravity-support.md",
       "docs/tech/data-and-sources.md",
       "plugins/paseo-agent-productivity/OVERVIEW.md",
+      "plugins/orca-agent-productivity/",
+      "scripts/pack-orca.ts",
       "design-system/DESIGN.md",
       "src/client/features/hq/",
       "src/client/components/Buddy.tsx",
@@ -18,6 +20,17 @@
       "docs/delivery/setup.md",
       "plugins/paseo-agent-productivity/assets/"
     ],
+    "src/content/docs/orca.mdx": [
+      "README.md",
+      "docs/delivery/setup.md",
+      "docs/delivery/publishing.md",
+      "docs/tech/data-and-sources.md",
+      "plugins/orca-agent-productivity/",
+      "scripts/pack-orca.ts",
+      "src/server/lib/config.ts",
+      "src/client/app/OrcaConnection.tsx",
+      "src/client/app/AppBar.tsx"
+    ],
     "src/content/docs/404.md": ["README.md"]
   },
   "generated": {
@@ -26,6 +39,11 @@
   "pictures": {
     "public/images/paseo-hq.png": ["plugins/paseo-agent-productivity/assets/hq.png"],
     "public/images/paseo-hq-mobile.png": ["plugins/paseo-agent-productivity/assets/hq-mobile.png"],
+    "public/images/orca-overview.png": [
+      "src/client/app/AppBar.tsx",
+      "src/client/features/overview/",
+      "design-system/DESIGN.md"
+    ],
     "public/og.png": [
       "docs/site/src/components/Home.astro",
       "docs/site/src/components/HqDrawing.astro",
@@ -40,6 +58,7 @@
     "docs/delivery/",
     "docs/tech/",
     "plugins/paseo-agent-productivity/",
+    "plugins/orca-agent-productivity/",
     "src/client/",
     "design-system/",
     "packages/cli/"

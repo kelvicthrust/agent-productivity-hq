@@ -21,6 +21,8 @@ const mini: OrcaHost = {
   pairingRevision: 12,
   tailnetHost: 'mini.example.ts.net',
   status: 'installed',
+  pluginKey: 'local.agent-productivity-hq',
+  sourceId: 'first',
 };
 const self = {
   ID: 'nViewer',
@@ -146,7 +148,7 @@ function automatic() {
   const probe = randomUUID();
   const offer = { status: 200, text: JSON.stringify({ attempt }) };
   intercept.mockReturnValueOnce(offer);
-  const readNonce = vi.fn<(id: string, attempt: string, signal: AbortSignal) => Promise<string>>(
+  const readNonce = vi.fn<NonNullable<Parameters<typeof createViewer>[0]['readNonce']>>(
     async () => nonce,
   );
   const enroll = vi.fn<Enroll>();
@@ -169,7 +171,12 @@ it('binds a single probe to the paired nonce and bootstraps with the returned gr
   const result = await viewer.scan(signal);
   expect(result.state).toBe('ready');
   expect(valid).toBe(true);
-  expect(readNonce).toHaveBeenCalledExactlyOnceWith(mini.id, attempt, expect.any(AbortSignal));
+  expect(readNonce).toHaveBeenCalledExactlyOnceWith(
+    mini.id,
+    'local.agent-productivity-hq',
+    attempt,
+    expect.any(AbortSignal),
+  );
   const [input, answer, confirm] = enroll.mock.calls[0]!;
   expect(input).toEqual({
     version,
@@ -282,6 +289,71 @@ it('rejects a competing installation before the log read or after it returns', a
     expect(enroll).not.toHaveBeenCalled();
     expect(wire).toHaveLength(1);
   }
+});
+
+it('keeps a folder pin from sending a challenge to a published install', async () => {
+  const { io, viewer, wire } = fixture();
+  io.read.mockResolvedValue(binding);
+  io.inventory.mockResolvedValue({
+    complete: true,
+    hosts: [{ ...mini, pluginKey: 'kelvicthrust.agent-productivity-hq' }],
+  });
+  expect((await viewer.scan(signal)).state).toBe('changed');
+  expect(wire).toHaveLength(0);
+  expect(io.save).not.toHaveBeenCalled();
+});
+
+it('rechecks the installation after loading the protected key before a challenge', async () => {
+  const { io, viewer, wire } = fixture();
+  io.inventory
+    .mockResolvedValueOnce({ complete: true, hosts: [mini] })
+    .mockResolvedValue({ complete: true, hosts: [{ ...mini, sourceId: 'changed' }] });
+  expect((await viewer.scan(signal)).state).toBe('changed');
+  expect(wire).toHaveLength(0);
+  expect(io.save).not.toHaveBeenCalled();
+});
+
+it('rejects source changes on either side of a published challenge read', async () => {
+  for (const before of [true, false]) {
+    const { viewer, io, readNonce, enroll, attempt } = automatic();
+    const pluginKey = 'kelvicthrust.agent-productivity-hq' as const;
+    const host = { ...mini, pluginKey };
+    const initial = { complete: true, hosts: [host] };
+    const changed = { complete: true, hosts: [{ ...host, sourceId: 'changed' }] };
+    if (before)
+      io.inventory
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValue(changed);
+    else {
+      io.inventory.mockResolvedValue(initial);
+      readNonce.mockImplementationOnce(async () => {
+        io.inventory.mockResolvedValue(changed);
+        return randomUUID();
+      });
+    }
+    expect((await viewer.scan(signal)).state).toBe('changed');
+    if (before) expect(readNonce).not.toHaveBeenCalled();
+    else
+      expect(readNonce).toHaveBeenCalledExactlyOnceWith(
+        mini.id,
+        pluginKey,
+        attempt,
+        expect.any(AbortSignal),
+      );
+    expect(enroll).not.toHaveBeenCalled();
+    expect(io.save).not.toHaveBeenCalled();
+  }
+});
+
+it('blocks source drift before a request but retains a folder pin across upgrades', async () => {
+  const { io, viewer, wire } = fixture();
+  expect((await viewer.scan(signal)).state).toBe('ready');
+  io.inventory.mockResolvedValue({ complete: true, hosts: [{ ...mini, sourceId: 'next' }] });
+  await expect(viewer.request(refresh, caller)).rejects.toThrow();
+  expect(wire).toHaveLength(2);
+  expect((await createViewer(io).scan(signal)).state).toBe('ready');
+  expect(io.save).toHaveBeenCalledExactlyOnceWith(binding);
 });
 
 it('rechecks the protected key at callback time and pairing after confirmation', async () => {

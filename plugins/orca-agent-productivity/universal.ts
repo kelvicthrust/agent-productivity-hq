@@ -53,7 +53,7 @@ export default function activate(orca: Orca) {
     get: store.get,
     protection: store.protection,
     read: (key: string) => orca.storage.get(key),
-    noPairings: noOrcaPairings,
+    noPairings: (signal: AbortSignal) => noOrcaPairings(version, signal),
     devices,
   };
   const host = createDataHost({

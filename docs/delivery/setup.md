@@ -79,14 +79,16 @@ the corresponding empty states.
 `pnpm start` serves `dist/client` in the foreground. Stop with Ctrl+C and restart from the same
 checkout with the same settings. Run `pnpm build` again after client changes.
 
-## Try the Orca development panel
+## Install Agent HQ in Orca
 
-Use one **Agent HQ** folder on both Macs. It contains the dashboard, its local service and
+Use the same **Agent HQ** build on both Macs. It contains the dashboard, its local service and
 the Orca worker. Orca Desktop 1.4.316 or later supplies the runtime. Use Apple Silicon macOS
 and matching builds. To keep a local dashboard private, select **Turn off automatic access**
 if offered, then choose **Use this Mac**.
 
 ### Install the same build on both Macs
+
+For a single Mac, skip to step 2. Pairing and Tailscale are only needed for remote access.
 
 1. On the viewing Mac, pair the data Mac in Orca. Use a direct Tailscale address or full
    MagicDNS name for the pairing. Both devices must be online, untagged Macs owned by the same
@@ -94,14 +96,36 @@ if offered, then choose **Use this Mac**.
    permission to use private Serve. Port 44691 must be available on the data Mac and, for
    automatic setup, briefly on the viewing Mac.
    A relay or tunnel that hides the peer identity cannot be selected automatically.
-2. Use a trusted build of `dist/orca-universal`. Developers can create it once with
-   `pnpm install --frozen-lockfile` and `pnpm pack:orca` from the repository root.
-   Copy the entire folder privately to the other Mac. There is no separate helper, Node installation
-   or SSH setup for a recipient of this build.
-3. On each Mac, open **Orca → Settings → Plugins → Add plugin → From a folder** and select
-   the folder containing `orca-plugin.json`. Approve only a build you trust. Its Full access
+2. Use **one** of the installation methods below on each Mac. Packaged installs need no separate helper,
+   Node.js installation or SSH setup.
+3. Approve only a build you trust. Its Full access
    Node worker runs under your macOS account. It uses its own Orca storage for the selection and
    encrypted plugin secrets for device approval. Keep Orca enabled on the data Mac.
+
+### Choose an installation source
+
+- **Orca directory** — When the community listing is available, search for **Agent HQ**
+  in Orca’s plugin settings. Verify the publisher is `kelvicthrust` and the source is
+  `kelvicthrust/orca-agent-hq`. Orca can serve the listing through its community mirror. Use the same version on both Macs.
+- **Release ZIP** — On [GitHub Releases](https://github.com/kelvicthrust/agent-productivity-hq/releases),
+  choose a version that includes `kelvicthrust-orca-agent-productivity-hq-VERSION.zip` and
+  `SHA256SUMS`. Earlier releases, including v1.8.0, have no Orca ZIP. In the download directory,
+  run `shasum -a 256 kelvicthrust-orca-agent-productivity-hq-VERSION.zip` with the actual version.
+  Compare the result with that filename’s line in `SHA256SUMS`. Stop on any mismatch.
+  Unzip it, then select **Settings → Plugins → Add plugin → From a folder → Agent-HQ**.
+  The folder contains `orca-plugin.json`.
+- **Source checkout** — If no packaged version is available, see
+  [Try the Orca development panel](#try-the-orca-development-panel).
+
+### Update or switch sources
+
+An ordinary update under the same plugin identity keeps the selection and grants. Update both
+copies to the same build. If you switch between a folder and the published plugin, first **Revoke access** on the
+data Mac, or turn off automatic access while it is waiting. Wait for private route removal,
+then disable the old copy on both Macs. Install the new copy on both. Only one Agent HQ
+installation should be enabled on each Mac. The new identity has separate Orca storage and
+verifies access again. Your existing HQ data directory stays on the data Mac.
+Never copy plugin secrets or delete your dashboard history to migrate.
 
 ### Open the dashboard on the viewing Mac
 
@@ -148,6 +172,14 @@ If the mini sleeps, leave it selected. HQ retries when the connection returns. A
 have completed, so check the latest state before repeating it. For incompatible versions, update
 both copies. For a changed device or lost protected key, revoke the old grant and pair again.
 Use **Use this Mac** only to switch deliberately to local records.
+
+### Try the Orca development panel
+
+For a source build, use Node.js 26 or newer and pnpm 11.25.0 on Apple Silicon. In the root of
+a trusted checkout, install the pinned dependencies with `pnpm install --frozen-lockfile`
+and run `pnpm pack:orca` once. Install `dist/orca-universal` using **From a folder** on each Mac.
+Copy the entire built folder privately to the viewing Mac. Follow the same access and
+verification steps above.
 
 ### Legacy helper builds
 

@@ -1,5 +1,11 @@
 # Set up Agent Productivity HQ
 
+If the user wants **Orca**, follow [Install Agent HQ in Orca](setup.md#install-agent-hq-in-orca)
+instead of launching a browser. Confirm which Mac holds the agent history. Verify the package,
+ask for the native installation approval, and check the Mac name and a known project in Overview.
+Never switch to local records to work around a failed remote connection. Report the installation
+source, version and any remaining check on the other device.
+
 Start or reuse the dashboard on the Apple Silicon Mac that holds the user's agent history. Run the commands on that Mac under the macOS account whose activity the user wants to see. Complete the shell steps yourself when you have access to that machine and the required permissions.
 
 ## 1. Check the host

@@ -2,11 +2,31 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from 'vite';
 import pkg from '../package.json' with { type: 'json' };
+import template from '../plugins/orca-agent-productivity/manifest.json' with { type: 'json' };
 import { validateSshTarget } from '../src/shared/orca-request.ts';
 
 const { version } = pkg;
 const root = resolve(import.meta.dirname, '..');
 const plugin = join(root, 'plugins/orca-agent-productivity');
+
+// Orca derives the publisher from Git or the catalog. A literal publisher
+// would also rename existing folder installs and strand their private storage.
+export function universalManifest() {
+  return {
+    ...template,
+    version,
+    repository: 'https://github.com/kelvicthrust/orca-agent-hq',
+    description:
+      'View and manage Agent HQ on this Mac or automatically share full dashboard access with one verified Orca-paired Mac on your Tailscale account.',
+    main: 'universal.ts',
+    engines: { orca: '>=1.4.316' },
+    capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
+    contributes: {
+      ...template.contributes,
+      statusBarItems: [{ id: 'sharing', text: 'Agent HQ', icon: 'activity' }],
+    },
+  };
+}
 
 export function orcaBuildOptions(args: string[]) {
   if (!args.length) return { outDir: join(root, 'dist/orca-universal'), universal: true };
@@ -23,7 +43,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
   const target = sshTarget === undefined ? '' : validateSshTarget(sshTarget);
   // Only the worker needs the account name. The panel displays the pinned host, even offline.
   const host = target.slice(target.indexOf('@') + 1);
-  const manifest = JSON.parse(readFileSync(join(plugin, 'manifest.json'), 'utf8'));
+  const manifest = universal ? universalManifest() : { ...template, version };
   if (host) manifest.description = `Open Agent Productivity HQ on ${host} over SSH.`;
   let worker = readFileSync(join(plugin, 'worker.ts'), 'utf8');
   for (const [marker, value] of [
@@ -40,14 +60,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
   copyFileSync(join(root, 'src/shared/orca-request.ts'), join(outDir, 'orca-request.ts'));
   writeFileSync(join(outDir, 'worker.ts'), worker);
   if (universal) {
-    Object.assign(manifest, {
-      description:
-        'Automatically share full HQ access with one verified Orca-paired Mac on your Tailscale account. Revoke on the data Mac.',
-      main: 'universal.ts',
-      engines: { orca: '>=1.4.316' },
-      capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
-    });
-    manifest.contributes.statusBarItems = [{ id: 'sharing', text: 'Agent HQ', icon: 'activity' }];
+    copyFileSync(join(plugin, 'README.md'), join(outDir, 'README.md'));
     for (const name of [
       'universal',
       'automatic-host',
@@ -74,10 +87,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
     const { packOrcaRuntime } = await import('./pack-orca-runtime.ts');
     await packOrcaRuntime(outDir);
   }
-  writeFileSync(
-    join(outDir, 'orca-plugin.json'),
-    JSON.stringify({ ...manifest, version }, null, 2) + '\n',
-  );
+  writeFileSync(join(outDir, 'orca-plugin.json'), JSON.stringify(manifest, null, 2) + '\n');
 }
 
 export async function buildOrcaPanel(outDir: string, host = '', universal = true) {

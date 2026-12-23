@@ -646,6 +646,8 @@ async function pairAndResume(timing: string) {
           {
             id: '211d7917-2b77-4b9f-909a-9cf1bab71016',
             label: 'Data Mac',
+            pluginKey: 'local.agent-productivity-hq',
+            sourceId: 'same-folder-build',
             installationId: 'installation',
             pairedDeviceId: 'device',
             pairingRevision: 1,

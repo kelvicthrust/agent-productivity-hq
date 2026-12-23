@@ -69,6 +69,7 @@ import { pages } from '../data/paths';
           <li>HQ stores recorded usage metrics and session metadata on the Mac that runs it.</li>
           <li>HQ reads conversation text in memory and keeps it out of stored records.</li>
           <li>The dashboard serves on loopback only. In Paseo, clients allowed to manage that Mac’s Paseo daemon can also read and manage its HQ data.</li>
+          <li>In Orca, your history stays on the selected Mac. A verified laptop can read and manage that dashboard over a private Tailscale connection.</li>
         </ul>
       </div>
       <div>
@@ -112,7 +113,10 @@ import { pages } from '../data/paths';
       </details>
       <details><summary>Does HQ show delegated verification runs?</summary><p>Yes. When a Claude Code, Codex or Paseo agent starts a delegated Codex verification run, HQ shows it nested under that agent, labelled Verification, while it works and for a minute after it ends. The run reports only its progress, model and folder; HQ keeps nothing about it.</p></details>
       <details><summary>Do I need Paseo?</summary><p>Terminal works on its own. Paseo adds the sidebar view, live agent relationships and workspace badges.</p></details>
-      <details><summary>Can I use HQ in Orca?</summary><p>Yes, as a development preview. Install the same Agent HQ folder on both Macs. With a verified Orca pairing and two Macs on the same Tailscale account, opening HQ on the viewing Mac connects automatically. The data Mac keeps your history and can revoke access. <a href={`${links.setup}#try-the-orca-development-panel`}>Try the Orca development panel</a></p></details>
+      <details>
+        <summary>Can I use HQ in Orca?</summary>
+        <p>Yes. Use a release with an Orca ZIP or build the development preview from source. Choose <strong>Use this Mac</strong> for local records. For a paired Mac mini, a fresh setup can grant full dashboard access automatically after both Macs verify each other. That includes settings and reset. Choose <strong>Revoke access</strong> on the mini to stop sharing. <a href={pages.orca}>See setup and access in Orca</a></p>
+      </details>
       <details><summary>Which Macs does HQ run on?</summary><p>Run it on the Apple Silicon Mac that holds your agent activity.</p></details>
       <details><summary>What is a linked PR?</summary><p>A Codex or Claude Code session that names a pull request or commit supplies evidence. Activity in the same repo within 48 hours before a merge may appear as a suggestion you can confirm or undo. Each PR counts once, and tokens stay with their sessions.</p></details>
       <details><summary>How do I update or remove it in Paseo?</summary><p>Use the <a href={links.paseoPlugin}>Agent HQ listing in Paseo</a>. Disabling or removing the plugin closes its browser share. A Terminal dashboard can keep running. Your history and sign-ins stay on the Mac. The setup guide covers <a href={`${links.setup}#upgrade-a-launcher-or-recover`}>installing a specific version and rolling back</a>.</p></details>
