@@ -32,6 +32,9 @@ type Ports = {
     signal: AbortSignal,
   ) => Promise<unknown>;
 };
+// The connection reply also carries the picker and session through Orca's RPC envelope.
+// A larger bootstrap is left for the panel to read as usual.
+const BOOTSTRAP_LIMIT = 64 * 1024;
 type Route = NonNullable<ReturnType<typeof resolveDataMac>>;
 type Choice = {
   binding: OrcaBinding;
@@ -50,7 +53,7 @@ export type ViewerState = Picker &
     | { state: 'pending'; id?: string; label: string; fingerprint: string }
     | { state: 'locked' }
     | { state: Blocked }
-    | { state: 'ready'; id: string; label: string }
+    | { state: 'ready'; id: string; label: string; bootstrap?: string }
   );
 
 function record(data: unknown): data is Record<string, unknown> {
@@ -470,7 +473,11 @@ export function createViewer(ports: Ports) {
         if (!reply) throw Error();
         return reply;
       });
-      return { state: 'ready', hosts, id: key, label };
+      // Every check and any save has passed. Hand the panel its first read, keeping no copy.
+      const ready = { state: 'ready' as const, hosts, id: key, label };
+      return Buffer.byteLength(JSON.stringify(result.body)) > BOOTSTRAP_LIMIT
+        ? ready
+        : { ...ready, bootstrap: result.body };
     } catch {
       if (task.signal.aborted || caller.aborted)
         throw new DOMException('Request canceled', 'AbortError');

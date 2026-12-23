@@ -58,6 +58,12 @@ Orca environment. The worker binds `hq.request` to the current panel instance an
 The viewer checks its saved pairing, installation, device and account identity. Only the legacy
 SSH build pins a destination at build time.
 
+After a successful signed startup read and final device checks, a remote `ready` reply can
+include the `GET /api/bootstrap` body in `bootstrap` (up to 64 KiB as a JSON string).
+The panel validates it against the standalone contract and seeds the new session’s query cache
+before the first render. A missing, oversized or invalid value leaves the usual read in place.
+Later checks still use signed requests. Switching machines clears the cache.
+
 The host opens a private HTTPS route on port 44691 for verification or a remembered grant.
 The loopback adapter verifies the selected device and owner using Tailscale status and WhoIs.
 On a fresh eligible host, `/challenge` issues an opaque attempt ID. Only the attempt ID and
