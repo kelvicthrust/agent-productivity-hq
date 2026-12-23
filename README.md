@@ -13,10 +13,9 @@ _Overview with synthetic data._
 - **Codex, Claude Code, and Antigravity** show recorded usage from the Mac running HQ. See which models and sessions used the most tokens, the units AI tools use to measure text they process or generate. For live Antigravity sessions, Paseo supplies status and model names when available.
 - **GitHub** shows merged changes from the projects you choose to track. Open a change to see the agent sessions HQ can link to it and the evidence behind each link.
 - **ChatGPT and Claude subscriptions** can show how much of your plan limit you’ve used and when it resets, where your provider reports it.
-- **Orca Desktop** opens HQ on this Mac or a paired Mac. Use the [Orca installation guide](docs/delivery/setup.md#install-agent-hq-in-orca).
+- **Orca Desktop** shows today’s activity for this Mac and each paired data Mac. Use the [Orca installation guide](docs/delivery/setup.md#install-agent-hq-in-orca).
   Version 1.8.0 has no Orca download. If a ZIP is unavailable, [build the development preview](docs/delivery/setup.md#try-the-orca-development-panel).
-  In a verified two-Mac setup, opening HQ on the viewing Mac connects automatically and
-  grants full dashboard access. If you reinstall on the same laptop, open HQ to verify it
+  Opening HQ can automatically verify each remote Mac and grant full dashboard access. If you reinstall on the same laptop, open HQ to verify it
   again automatically. To end access, revoke it on the data Mac.
 - **Paseo** opens the illustrated HQ, setup, and reports inside Paseo. It supplies live agent
   activity, relationships between agents, and weekly plan limits when available.
@@ -56,15 +55,17 @@ Set up Agent HQ in Orca on my data Mac and viewing Mac. Follow https://github.co
 
 ### Open it yourself
 
-| Launch method | Before you start                                                                                                                                                             | Open the dashboard                                                           |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Terminal      | Use an Apple Silicon Mac with [Node.js and npm](#node-compatibility). [Use a downloaded archive](docs/delivery/setup.md#run-a-release-archive-with-npx)                      | `npx --yes @kelvicthrust/agent-productivity-hq`                              |
-| Paseo         | Use Paseo 0.20.0 or later and install [Agent HQ from the Paseo plugin directory](https://paseo.sh/plugins/kelvicthrust/agent-productivity) on the Mac that runs your agents. | Select that Mac in Paseo and click **Agent HQ** in the sidebar.              |
-| Orca          | Use Orca Desktop 1.4.316+ on Apple Silicon. [Install Agent HQ](docs/delivery/setup.md#install-agent-hq-in-orca) locally or use the same build on both Macs.                  | Open **Agent HQ** on the viewing Mac. Check the Mac name above **Overview**. |
+| Launch method | Before you start                                                                                                                                                             | Open the dashboard                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Terminal      | Use an Apple Silicon Mac with [Node.js and npm](#node-compatibility). [Use a downloaded archive](docs/delivery/setup.md#run-a-release-archive-with-npx)                      | `npx --yes @kelvicthrust/agent-productivity-hq`                 |
+| Paseo         | Use Paseo 0.20.0 or later and install [Agent HQ from the Paseo plugin directory](https://paseo.sh/plugins/kelvicthrust/agent-productivity) on the Mac that runs your agents. | Select that Mac in Paseo and click **Agent HQ** in the sidebar. |
+| Orca          | Use Orca Desktop 1.4.316+ on Apple Silicon. [Install Agent HQ](docs/delivery/setup.md#install-agent-hq-in-orca) locally or use the same build on both Macs.                  | Open **Agent HQ** and select the card for the Mac you want.     |
 
-Orca supplies its own runtime. For two Macs, pair them in Orca first and use the same Tailscale account.
-When verification succeeds, reports and changes apply to the selected data Mac. For a single Mac,
-choose **Turn off automatic access** if offered, then **Use this Mac**.
+Orca supplies its own runtime. Pair each remote in Orca first and use the same Tailscale account.
+Open **Agent HQ** to see today’s sessions, tokens by provider, merged PRs and last sync for each Mac.
+Choose the mini’s card for its dashboard, or **This Mac** for local records. Use the Mac name at
+the top to switch. Reports and changes apply to that Mac. To keep a dashboard private, open
+**Manage access** there and choose **Turn off automatic access** or **Revoke access** if offered.
 
 The Terminal command opens HQ in your browser. If needed, copy the address it prints into your browser. [Downloadable releases](https://github.com/kelvicthrust/agent-productivity-hq/releases/latest)
 

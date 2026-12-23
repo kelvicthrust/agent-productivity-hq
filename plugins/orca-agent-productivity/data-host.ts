@@ -2,6 +2,7 @@ import { createPublicKey, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isIPv4 } from 'node:net';
+import { isDeepStrictEqual } from 'node:util';
 import { DEADLINE_MS, REQUEST_LIMIT, type Operation } from '../../src/shared/orca-request.ts';
 import { listViewers, verifyViewer, viewerTicket, type ViewerTicket } from './device.ts';
 import { enrollmentLine, isUuid, verifyEnrollment, type Enrollment } from './enrollment.ts';
@@ -19,7 +20,8 @@ type Route = { close: () => Promise<void> };
 type Ports = {
   version: string;
   automatic?: {
-    eligible: (signal: AbortSignal) => Promise<string | null>;
+    // A list offers several candidates. None is bound until its proof completes.
+    eligible: (signal: AbortSignal) => Promise<string | string[] | null>;
     canRecover?: (signal: AbortSignal) => Promise<boolean>;
     publish: (line: string) => void;
     confirm: (
@@ -59,11 +61,9 @@ function identity(status: unknown, viewerId: string) {
     User: Record<string, { LoginName: string }>;
   };
   const peer = Object.values(Peer).find((row) => row.ID === viewerId)!;
-  const viewers = listViewers(status, now);
   return {
     ticket,
-    label: viewers.find((device) => device.id === viewerId)!.label,
-    exclusive: viewers.length === 1,
+    label: listViewers(status, now).find((device) => device.id === viewerId)!.label,
     ip: peer.TailscaleIPs.find(isIPv4)!,
     dnsName: peer.DNSName.slice(0, -1).toLowerCase(),
     hostNode: Self.NodeID,
@@ -74,7 +74,9 @@ function identity(status: unknown, viewerId: string) {
 }
 type Identity = NonNullable<ReturnType<typeof identity>>;
 type Hello = NonNullable<ReturnType<typeof checkedHello>>;
-type Attempt = { hello: Hello; input: Enrollment; expires: number };
+type Attempt = { viewer: Identity; hello: Hello; input: Enrollment; expires: number };
+type Verify = (signal: AbortSignal) => Promise<number>;
+type Checks = { expected: Identity; verify: Verify; verifyCandidate: Verify };
 type Session = {
   controller: AbortController;
   opening?: Promise<void>;
@@ -88,10 +90,35 @@ type Session = {
   unclaimed: boolean;
   attempts: Map<string, Attempt>;
   requests: AbortController;
+  // The listener's host as checked at launch.
+  anchor?: Identity;
+  // The one viewer served. Unset while unclaimed: each request is checked alone.
   expected?: Identity;
+  label?: string;
+  checks: Map<string, Checks>;
   ready?: boolean;
   pinned?: { key: string; grant: ReturnType<typeof createRequestGrant> };
 };
+
+// The forwarded address only selects which unambiguous peer to check. WhoIs
+// and the signed callback must still prove that it is the caller.
+function claimant(anchor: Identity, from: string[] | undefined, status: unknown) {
+  if (from?.length !== 1) return;
+  const matches = listViewers(status, Date.now())
+    .map(({ id }) => identity(status, id))
+    .filter((peer) => peer?.ip === from[0]);
+  const peer = matches.length === 1 ? matches[0] : undefined;
+  if (
+    !peer ||
+    peer.ticket.hostId !== anchor.ticket.hostId ||
+    peer.ticket.userId !== anchor.ticket.userId ||
+    peer.hostNode !== anchor.hostNode ||
+    peer.authority !== anchor.authority ||
+    peer.login !== anchor.login
+  )
+    return;
+  return peer;
+}
 
 async function readFrame(req: IncomingMessage, expected: Identity) {
   const headers = req.headersDistinct;
@@ -191,6 +218,7 @@ export function createDataHost(ports: Ports) {
   let quarantine: Session | undefined;
   let closing: Promise<void> | undefined;
   let inFlight = 0;
+  const readPeers = batchReads(() => ports.status());
   const active = (s: Session) => current === s && !!s.route && Date.now() < s.deadline;
   // Use a new batch after dispatch. A concurrent revoke, reassignment or
   // ambiguous status must suppress even an already completed service reply.
@@ -208,7 +236,6 @@ export function createDataHost(ports: Ports) {
         if (signal.aborted || !active(session) || approved !== session.approved) return 503;
         if (enrollment) {
           if (
-            !fresh.exclusive ||
             fresh.dnsName !== expected.dnsName ||
             fresh.hostNode !== expected.hostNode ||
             fresh.viewerNode !== expected.viewerNode
@@ -218,7 +245,7 @@ export function createDataHost(ports: Ports) {
             if ((await automatic?.canRecover?.(signal)) !== true) return 403;
           } else if (
             !session.unclaimed ||
-            (await automatic?.eligible(signal)) !== fresh.ticket.viewerId
+            ![await automatic?.eligible(signal)].flat().includes(fresh.ticket.viewerId)
           )
             return 403;
           if (signal.aborted || !active(session) || approved !== session.approved) return 503;
@@ -240,7 +267,23 @@ export function createDataHost(ports: Ports) {
     });
   }
 
-  function issue(attempts: Map<string, Attempt>, hello: Hello) {
+  // Each viewer identity has its own batches. A candidate's Orca checks must
+  // never gate the approved viewer's batch.
+  function checksFor(session: Session, expected: Identity) {
+    const id = expected.ticket.viewerId;
+    let checks = session.checks.get(id);
+    if (!checks || !isDeepStrictEqual(checks.expected, expected)) {
+      checks = {
+        expected,
+        verify: verifier(session, expected),
+        verifyCandidate: verifier(session, expected, true),
+      };
+      session.checks.set(id, checks);
+    }
+    return checks;
+  }
+
+  function issue(attempts: Map<string, Attempt>, viewer: Identity, hello: Hello) {
     const now = Date.now();
     for (const [id, entry] of attempts) if (entry.expires <= now) attempts.delete(id);
     if (!automatic || attempts.size >= 8) throw Error();
@@ -248,13 +291,13 @@ export function createDataHost(ports: Ports) {
     const nonce = randomUUID();
     const input = { ...hello.target, publicKey: hello.publicKey, attempt, nonce };
     automatic.publish(enrollmentLine(attempt, nonce));
-    attempts.set(attempt, { hello, input, expires: now + ATTEMPT_MS });
+    attempts.set(attempt, { viewer, hello, input, expires: now + ATTEMPT_MS });
     return { attempt };
   }
 
   // Both approval paths hold the single writer until the durable marker is
   // verified, or until a canceled or partial write has been withdrawn.
-  async function commit(session: Session, grant: Grant, valid: () => boolean) {
+  async function commit(session: Session, grant: Grant, viewer: Identity, valid: () => boolean) {
     // Only the winning writer crosses generations. Cancel old dispatches and
     // competing proofs before the first storage await, even on rollback.
     if (!session.pending) session.requests.abort();
@@ -278,20 +321,15 @@ export function createDataHost(ports: Ports) {
     session.pinned = undefined;
     session.ready = false;
     remembered = session.approved = grant;
+    session.expected = viewer;
+    session.label = viewer.label;
     session.pending = undefined;
     session.unclaimed = false;
     session.deadline = Infinity;
     clearTimeout(session.timer);
   }
 
-  async function serve(
-    session: Session,
-    expected: Identity,
-    verify: ReturnType<typeof verifier>,
-    verifyCandidate: ReturnType<typeof verifier>,
-    req: IncomingMessage,
-    res: ServerResponse,
-  ) {
+  async function serve(session: Session, req: IncomingMessage, res: ServerResponse) {
     const controller = new AbortController();
     const connection = AbortSignal.any([controller.signal, session.controller.signal]);
     const signal = AbortSignal.any([connection, session.requests.signal]);
@@ -321,6 +359,14 @@ export function createDataHost(ports: Ports) {
     if (blocked || (approving && !session.pending)) return reply(403);
     inFlight++;
     try {
+      let viewer = session.expected;
+      if (!viewer) {
+        const status = await readPeers(signal).catch(() => undefined);
+        if (status === undefined || !active(session)) return reply(503);
+        viewer = claimant(session.anchor!, req.headersDistinct['x-forwarded-for'], status);
+        if (!viewer) return reply(403);
+      }
+      const { expected, verify, verifyCandidate } = checksFor(session, viewer);
       const frame = await readFrame(req, expected);
       if (signal.aborted || !active(session)) return reply(503);
       const { approved, attempts } = session;
@@ -333,7 +379,7 @@ export function createDataHost(ports: Ports) {
         const before = await (enroll ? verifyCandidate : verify)(signal);
         if (signal.aborted || !active(session)) return reply(503);
         if (before !== 200) return reply(before);
-        if (enroll) return reply(200, issue(attempts, hello));
+        if (enroll) return reply(200, issue(attempts, expected, hello));
         const result = challenge(session, hello);
         return result ? reply(200, result) : reply(409);
       }
@@ -341,7 +387,9 @@ export function createDataHost(ports: Ports) {
         const { attempt } = frame;
         if (!automatic || Object.keys(frame).length !== 1 || !isUuid(attempt)) return reply(403);
         const entry = attempts.get(attempt);
-        if (!entry || !attempts.delete(attempt) || entry.expires <= Date.now()) return reply(403);
+        // Only the same unchanged device can use or consume its attempt.
+        if (!entry || !isDeepStrictEqual(entry.viewer, expected)) return reply(403);
+        if (!attempts.delete(attempt) || entry.expires <= Date.now()) return reply(403);
         const { hello, input, expires } = entry;
         clearTimeout(timer);
         timer = setTimeout(timeout, expires - Date.now()).unref();
@@ -366,7 +414,7 @@ export function createDataHost(ports: Ports) {
         approving = true;
         try {
           const grant = { ticket: expected.ticket, publicKey: hello.publicKey };
-          session.saving = commit(session, grant, valid);
+          session.saving = commit(session, grant, expected, valid);
           try {
             await session.saving;
           } catch {
@@ -453,27 +501,31 @@ export function createDataHost(ports: Ports) {
       });
     return closing;
   }
-  async function open(session: Session, viewerId: string) {
-    const expected = identity(await ports.status(), viewerId);
+  async function open(session: Session, ids: string[]) {
+    const status = await ports.status();
     const { signal } = session.controller;
     signal.throwIfAborted();
+    const anchor = identity(status, ids[0]!);
     if (
-      !expected ||
-      (session.unclaimed && !expected.exclusive) ||
-      (session.approved && !sameDevice(expected.ticket, session.approved.ticket))
+      !anchor ||
+      // An unclaimed host must still see exactly the peers eligibility offered.
+      (session.unclaimed &&
+        (listViewers(status, Date.now()).length !== ids.length ||
+          !ids.every((id) => identity(status, id)))) ||
+      (session.approved && !sameDevice(anchor.ticket, session.approved.ticket))
     )
       throw new Error();
-    session.expected = expected;
-    const verify = verifier(session, expected);
-    // A candidate's Orca checks must never gate the approved viewer's batch.
-    const verifyCandidate = verifier(session, expected, true);
+    session.anchor = anchor;
+    if (!session.unclaimed) session.expected = anchor;
+    // Never name one candidate of several.
+    if (ids.length === 1) session.label = anchor.label;
     const exit = () => {
       if (current === session) void stop().catch(() => {});
     };
     const server = createServer(
       { requestTimeout: DEADLINE_MS, headersTimeout: DEADLINE_MS, maxHeaderSize: 8192 },
       (req, res) => {
-        void serve(session, expected, verify, verifyCandidate, req, res);
+        void serve(session, req, res);
       },
     );
     server.maxConnections = 64;
@@ -488,7 +540,7 @@ export function createDataHost(ports: Ports) {
     session.route = await ports.openRoute(
       PORT,
       'http://127.0.0.1:' + address.port,
-      expected.authority,
+      anchor.authority,
       signal,
       exit,
       server,
@@ -504,7 +556,7 @@ export function createDataHost(ports: Ports) {
     session.deadline = Date.now() + WINDOW_MS;
     session.timer = setTimeout(exit, WINDOW_MS).unref();
   }
-  async function start(viewerId: string, approved?: Grant, unclaimed = false) {
+  async function start(ids: string[], approved?: Grant, unclaimed = false) {
     if (current || closing || quarantine) throw new Error('Host already running.');
     const session: Session = {
       controller: new AbortController(),
@@ -513,9 +565,10 @@ export function createDataHost(ports: Ports) {
       approved,
       unclaimed,
       attempts: new Map(),
+      checks: new Map(),
     };
     current = session;
-    session.opening = open(session, viewerId);
+    session.opening = open(session, ids);
     try {
       await session.opening;
       session.controller.signal.throwIfAborted();
@@ -542,19 +595,17 @@ export function createDataHost(ports: Ports) {
     discovery = new AbortController();
     const { signal } = discovery;
     try {
-      const id = await automatic.eligible(signal);
+      const offered = await automatic.eligible(signal);
       if (waiting) {
-        if (
-          current === waiting &&
-          waiting.unclaimed &&
-          !approving &&
-          id !== waiting.expected?.ticket.viewerId
-        )
-          await stop();
+        if (current === waiting && waiting.unclaimed && !approving) {
+          // Requests are checked alone, so peers coming or going keep the listener.
+          if (!offered) await stop();
+          else if (offered !== waiting.anchor?.ticket.viewerId) waiting.label = undefined;
+        }
         return;
       }
-      if (!id || signal.aborted || remembered || !idle()) return;
-      await start(id, undefined, true);
+      if (!offered || signal.aborted || remembered || !idle()) return;
+      await start([offered].flat(), undefined, true);
     } catch {
       // No proof or unavailable route. Leave manual access available.
     } finally {
@@ -579,7 +630,7 @@ export function createDataHost(ports: Ports) {
     }
     if (turn !== generation || blocked || current || closing || quarantine || approving) return;
     remembered = record;
-    if (record) await start(record.ticket.viewerId, record).catch(() => {});
+    if (record) await start([record.ticket.viewerId], record).catch(() => {});
   }
   async function revoke() {
     interrupt();
@@ -598,7 +649,7 @@ export function createDataHost(ports: Ports) {
     async start(id: string) {
       if (remembered || !idle()) throw Error();
       interrupt();
-      await start(id);
+      await start([id]);
     },
     async approve(displayed: string) {
       const session = current;
@@ -617,7 +668,7 @@ export function createDataHost(ports: Ports) {
         const fresh = identity(await ports.status(), pending.ticket.viewerId);
         if (!fresh || !session.expected || !sameRoute(fresh, session.expected) || !active(session))
           throw Error();
-        await commit(session, pending, () => active(session));
+        await commit(session, pending, session.expected, () => active(session));
       } finally {
         approving = false;
       }
@@ -638,7 +689,7 @@ export function createDataHost(ports: Ports) {
     state: () => ({
       active: !!current && active(current),
       automatic: !!current?.unclaimed,
-      viewerLabel: current?.expected?.label ?? null,
+      viewerLabel: current?.label ?? null,
       // Orca validates nested fields as JSON before delivering a panel reply.
       pending: current?.pending ? fingerprint(current.pending.publicKey) : null,
       remembered: !!remembered,

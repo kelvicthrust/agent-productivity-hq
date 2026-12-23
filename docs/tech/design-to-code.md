@@ -337,3 +337,19 @@ These settle the items Design handed to Tech Spec (DESIGN.md › Open decisions 
 | `data.js` fixture world and 9 scenarios | **Not shipped.** Re-implemented as a **test seed** (`test/fixtures/seed.ts`) that writes the same deterministic world into a temp SQLite DB for Playwright | Keeps D3 showcase PRs (Nov 2–4) and every required state, so E2E tests cover the design's states |
 | `containment-check.js` | **Not product UI.** Adapted into a Playwright helper `test/e2e/helpers/containment.ts` run at 1280/390/320 | Implements DESIGN.md's Capture checklist as an automated check (Verification obligation) |
 | Prototype states panel | **Not shipped** | Review tool only |
+
+## Orca machine overview
+
+The universal Orca panel opens on **Machines**. The compact layout keeps this Mac first
+and gives each paired Mac one independent card. Machine names stay visible during loading.
+The two-column sidebar expands to one row of metrics in a wider panel. Today and the
+last successful sync use the data Mac’s reporting timezone. The dashboard and Setup share
+the same machine selector. On narrow panels the selector takes priority over the brand mark.
+
+To check the experience, run `pnpm exec playwright test test/e2e/orca-machines.spec.ts`.
+Use the same synthetic data for light and dark mode at 320, 390 and 1200 pixels. Include
+a slow Mac alongside ready machines, a missing plugin, partial coverage, a failed summary,
+keyboard selection, remote-to-local switching, reconnect, Setup and access management.
+Verify that the header identifies the active Mac and old figures disappear on a switch.
+The extra screen and selector are specific to Orca. The browser and Paseo retain their
+existing dashboard entry points.

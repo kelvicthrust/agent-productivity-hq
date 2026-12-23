@@ -1,9 +1,10 @@
 import { BrandMark } from '../components/BrandMark';
 import { cx } from '../lib/cx';
-import { isUniversal, manageConnection } from '../lib/orcaConnection';
+import { activeDestination, isUniversal, manageConnection } from '../lib/orcaConnection';
 import { remoteOrcaHost } from '../lib/orcaPanel';
 import { AboutButton } from './AboutButton';
 import { AppBarLinks } from './AppBarLinks';
+import { MachineSwitcher } from './MachineSwitcher';
 import { RefreshButton } from './RefreshButton';
 import { PRODUCT_NAME } from './routes';
 
@@ -20,10 +21,11 @@ export function AppBar({
   actionsRef?: (element: HTMLElement | null) => void;
 }) {
   const host = remoteOrcaHost();
+  const destination = isUniversal() ? activeDestination()?.destination : undefined;
   return (
     <header className="sticky top-0 z-30 col-span-full row-start-1 flex h-[var(--appbar-h)] items-center justify-between gap-4 bg-canvas pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] min-[720px]:pl-[max(1.5rem,env(safe-area-inset-left))] min-[720px]:pr-[max(1.5rem,env(safe-area-inset-right))]">
       <div className="flex min-w-0 items-center gap-2">
-        <BrandMark className="flex-none" />
+        <BrandMark className={cx('flex-none', destination?.machines && 'max-[399px]:hidden')} />
         <span
           className={cx(
             'min-w-0 truncate font-display text-[15px] font-bold text-ink min-[720px]:text-[17px]',
@@ -32,7 +34,9 @@ export function AppBar({
         >
           {PRODUCT_NAME}
         </span>
-        {isUniversal() ? (
+        {destination?.id && destination.machines ? (
+          <MachineSwitcher id={destination.id} machines={destination.machines} />
+        ) : isUniversal() ? (
           <button
             type="button"
             className="min-h-11 min-w-0 cursor-pointer truncate rounded-md px-1 text-caption font-semibold text-ink underline underline-offset-4"

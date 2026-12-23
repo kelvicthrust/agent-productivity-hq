@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { operation, type Caller } from '../../src/shared/orca-request.ts';
 import type { createDataHost } from './data-host.ts';
 import type { createViewer } from './viewer.ts';
+import type { createMachines } from './machines.ts';
 
 type Host = Pick<
   ReturnType<typeof createDataHost>,
@@ -13,21 +14,35 @@ type Viewer = Pick<ReturnType<typeof createViewer>, 'list' | 'scan' | 'choose' |
 // nor the panel can supply network settings, credentials, operations or a command.
 export function panelHandler(
   host: Host,
-  viewer: Viewer,
+  source: Viewer | ReturnType<typeof createMachines>,
   devices: () => Promise<{ id: string; label: string }[]>,
-  local: { selected(): Promise<boolean>; select(): Promise<void>; request: Viewer['request'] },
+  local?: { selected(): Promise<boolean>; select(): Promise<void>; request: Viewer['request'] },
 ) {
+  const machines = 'summary' in source ? source : undefined;
+  const viewer = 'scan' in source ? source : undefined;
   let offer: { panel: string; ids: Map<string, string> } | undefined;
   let viewing: string | undefined;
   let active:
-    { panel: string; session: string; local: boolean; controller: AbortController } | undefined;
+    | {
+        panel: string;
+        session: string;
+        local: boolean;
+        controller: AbortController;
+        target?: { request: Viewer['request']; close(): void };
+      }
+    | undefined;
   function invalidate() {
     active?.controller.abort();
+    active?.target?.close();
     active = undefined;
   }
-  function bind(panel: string, isLocal: boolean) {
+  function bind(
+    panel: string,
+    isLocal: boolean,
+    target?: { request: Viewer['request']; close(): void },
+  ) {
     const session = randomUUID();
-    active = { panel, session, local: isLocal, controller: new AbortController() };
+    active = { panel, session, local: isLocal, controller: new AbortController(), target };
     return { session, local: isLocal };
   }
   let busy: { panel: string; cancel?: AbortController } | undefined;
@@ -47,14 +62,28 @@ export function panelHandler(
       throw new Error();
     signal.throwIfAborted();
     const { action, id } = input as Record<string, unknown>;
-    const needsId = action === 'allow' || action === 'choose' || action === 'approve';
+    const needsId =
+      action === 'allow' ||
+      action === 'choose' ||
+      action === 'approve' ||
+      action === 'select' ||
+      action === 'summary';
     if (
       !Object.hasOwn(input, 'action') ||
       Object.keys(input).length !== (needsId ? 2 : 1) ||
       (needsId && (!Object.hasOwn(input, 'id') || typeof id !== 'string'))
     )
       throw new Error();
-    if (action === 'status') return { ...host.state(), local: await local.selected() };
+    if (action === 'status')
+      return {
+        ...host.state(),
+        local: local ? await local.selected() : false,
+        ...(machines ? { fleet: true } : {}),
+      };
+    if (machines && action === 'summary' && typeof id === 'string') {
+      if (active || busy) throw Error();
+      return machines.summary(id, { panel, signal });
+    }
     if (action === 'cleanup') {
       if (host.state().cleanupPending) await host.stop();
       return host.state();
@@ -70,19 +99,45 @@ export function panelHandler(
       if (
         !busy.cancel ||
         busy.panel !== panel.id ||
-        !['manage', 'local', 'devices', 'open', 'choose'].includes(String(action))
+        !['manage', 'local', 'devices', 'open', 'choose', 'select', 'machines'].includes(
+          String(action),
+        )
       )
         throw Error();
       busy.cancel.abort();
     }
     const cancel =
-      action === 'open' || action === 'choose' || action === 'scan'
+      action === 'open' ||
+      action === 'choose' ||
+      action === 'scan' ||
+      action === 'machines' ||
+      action === 'select'
         ? new AbortController()
         : undefined;
     if (cancel) signal = AbortSignal.any([signal, cancel.signal]);
     const task = (busy = { panel: panel.id, cancel });
     const current = generation;
     try {
+      if (machines && action === 'machines') {
+        invalidate();
+        return await machines.list({ panel, signal });
+      }
+      if (machines && action === 'select' && typeof id === 'string') {
+        invalidate();
+        const selected = await machines.select(id, { panel, signal });
+        if (selected.state !== 'ready') return selected;
+        const { request, close, ...reply } = selected;
+        if (signal.aborted || disposed || current !== generation) {
+          close();
+          throw Error();
+        }
+        return { ...reply, ...bind(panel.id, reply.local, { request, close }) };
+      }
+      // The fleet's per-device pins cannot be bypassed through the old picker.
+      if (machines && (action === 'choose' || action === 'open' || action === 'local'))
+        throw Error();
+      if (machines && action === 'scan') return { state: 'choose' as const, hosts: [] };
+      if (action === 'manage' || action === 'local' || action === 'devices') machines?.cancel();
       if (action === 'retry-storage') {
         await host.retryRestore();
         return host.state();
@@ -137,6 +192,7 @@ export function panelHandler(
       // A reconnect leaves the previous picker visible until discovery completes.
       if (action !== 'open' || viewing !== panel.id) viewing = undefined;
       if (action === 'manage') return host.state();
+      if (!viewer || !local) throw Error();
       if (action === 'local') await local.select();
       if ((action === 'open' || action === 'local') && (await local.selected())) {
         signal.throwIfAborted();
@@ -188,9 +244,11 @@ export function panelHandler(
     const signal = AbortSignal.any([current.controller.signal, caller.signal]);
     const source = { signal, panel: { ...caller.panel } };
     const op = operation(input.operation, source);
-    if (current.local !== (await local.selected())) throw Error();
+    const target = current.target ?? (current.local ? local : viewer);
+    if (!target || (!current.target && (!local || current.local !== (await local.selected()))))
+      throw Error();
     signal.throwIfAborted();
-    const reply = await (current.local ? local : viewer).request(op, source);
+    const reply = await target.request(op, source);
     signal.throwIfAborted();
     return reply;
   }
@@ -199,6 +257,7 @@ export function panelHandler(
     dispose() {
       disposed = true;
       busy?.cancel?.abort();
+      machines?.reset();
       invalidate();
       generation++;
       offer = undefined;

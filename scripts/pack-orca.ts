@@ -17,7 +17,7 @@ export function universalManifest() {
     version,
     repository: 'https://github.com/kelvicthrust/orca-agent-hq',
     description:
-      'View and manage Agent HQ on this Mac or automatically share full dashboard access with one verified Orca-paired Mac on your Tailscale account.',
+      'View this Mac and paired Macs in Agent HQ. Each data Mac can automatically grant one verified viewer on your Tailscale account full dashboard access.',
     main: 'universal.ts',
     engines: { orca: '>=1.4.316' },
     capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
@@ -68,6 +68,9 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
       'verification-route',
       'data-host',
       'viewer',
+      'viewer-pins',
+      'machines',
+      'daily-summary',
       'private-route',
       'panel-handler',
       'discovery',

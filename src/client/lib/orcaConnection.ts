@@ -6,6 +6,8 @@ export function isUniversal() {
   return isOrcaPanel() && typeof __HQ_UNIVERSAL__ !== 'undefined' && __HQ_UNIVERSAL__;
 }
 export type Choice = { id: string; label: string };
+/** One Mac in the worker's current list. The id is opaque and lasts only as long as that list. */
+export type Machine = Choice & { local: boolean };
 export type HostState = {
   local?: boolean;
   active: boolean;
@@ -16,6 +18,8 @@ export type HostState = {
   blocked: boolean;
   canRetry?: boolean;
   viewerLabel?: string | null;
+  /** The worker can list several data Macs. */
+  fleet?: boolean;
 };
 export type Destination = {
   state: 'ready';
@@ -23,6 +27,9 @@ export type Destination = {
   session: string;
   local: boolean;
   hosts: Choice[];
+  /** A fleet selection: which Mac this session reads, and the list it was chosen from. */
+  id?: string;
+  machines?: Machine[];
 };
 export type View =
   | Destination
@@ -74,19 +81,30 @@ export async function connection<T>(action: string, id?: string, signal?: AbortS
 // A new document gets a single data session. Reload before activating another
 // one so late sign-in polls, mutations and cached reports cannot cross hosts.
 let current:
-  { destination: Destination; leave: (manage: boolean) => void; signal: AbortSignal } | undefined;
+  | {
+      destination: Destination;
+      leave: (manage: boolean) => void;
+      signal: AbortSignal;
+      switchTo: (id?: string) => void;
+    }
+  | undefined;
 export function bindDestination(
   destination: Destination,
   leave: (manage: boolean) => void,
   signal: AbortSignal,
+  switchTo: (id?: string) => void,
 ) {
   if (!destination.session || !destination.label || typeof destination.local !== 'boolean')
     throw Error();
-  current = { destination, leave, signal };
+  current = { destination, leave, signal, switchTo };
 }
 export function activeDestination() {
   return current?.signal.aborted ? undefined : current;
 }
 export function manageConnection() {
   activeDestination()?.leave(true);
+}
+/** Leave this session for another Mac, or for the list of all of them when no id is given. */
+export function switchMachine(id?: string) {
+  activeDestination()?.switchTo(id);
 }

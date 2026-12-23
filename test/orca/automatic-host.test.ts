@@ -12,7 +12,7 @@ function setup() {
   };
   return ports;
 }
-it('only offers enrollment on a pristine Mac with no outgoing pairings and one candidate', async () => {
+it('only offers enrollment on a pristine Mac with no outgoing pairings and distinct candidates', async () => {
   const p = setup();
   expect(await automaticViewer(p, signal)).toBe('nViewer');
   p.noPairings.mockResolvedValue(false);
@@ -21,6 +21,8 @@ it('only offers enrollment on a pristine Mac with no outgoing pairings and one c
   p.devices.mockResolvedValue([]);
   expect(await automaticViewer(p, signal)).toBeNull();
   p.devices.mockResolvedValue([{ id: 'nViewer' }, { id: 'another' }]);
+  expect(await automaticViewer(p, signal)).toEqual(['nViewer', 'another']);
+  p.devices.mockResolvedValue([{ id: 'nViewer' }, { id: 'nViewer' }]);
   expect(await automaticViewer(p, signal)).toBeNull();
 });
 it.each([
@@ -28,6 +30,7 @@ it.each([
   ['sharing-enabled-v1', true],
   ['selected-mac-v1', 'local'],
   ['selected-mac-v1', {}],
+  ['viewer-mac-pins-v1', []],
   ['sharing-enabled-v1', undefined],
 ] as const)('preserves existing selection and off markers for %s = %j', async (key, value) => {
   const p = setup();

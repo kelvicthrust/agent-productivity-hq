@@ -216,3 +216,40 @@ it('retries protected storage separately from changing the grant', async () => {
   expect(host.retryRestore).toHaveBeenCalledOnce();
   expect(host.revoke).not.toHaveBeenCalled();
 });
+
+it('binds machine choices to this panel and never dispatches stale writes after switching', async () => {
+  const { host, viewer, devices } = setup();
+  const select = vi.fn(async () => ({
+    state: 'ready' as const,
+    label: 'Desk',
+    local: false,
+    id: 'choice',
+    machines: [],
+    hosts: [],
+    close: vi.fn(),
+    request: viewer.request,
+  }));
+  const machines = { list: vi.fn(), summary: vi.fn(), select, cancel: vi.fn(), reset: vi.fn() };
+  const api = panelHandler(host, machines, devices);
+  expect(await api({ action: 'status' }, caller)).toMatchObject({ fleet: true });
+  const first = await api({ action: 'select', id: 'choice' }, caller);
+  if (!('session' in first)) throw Error();
+  const write = { session: first.session, operation: { method: 'POST', url: '/api/refresh' } };
+  await expect(api.request(write, second)).rejects.toThrow();
+  await api.request(write, caller);
+  await api({ action: 'machines' }, caller);
+  await expect(api.request(write, caller)).rejects.toThrow();
+  expect(viewer.request).toHaveBeenCalledOnce();
+  await expect(
+    api({ action: 'summary', id: 'x', operation: write.operation }, caller),
+  ).rejects.toThrow();
+  await expect(
+    api(
+      { action: 'summary', id: 'x' },
+      { ...caller, panel: { ...caller.panel, contributionId: 'unrelated' } },
+    ),
+  ).rejects.toThrow();
+  expect(machines.summary).not.toHaveBeenCalled();
+  await api.dispose();
+  expect(machines.reset).toHaveBeenCalled();
+});
