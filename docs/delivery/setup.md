@@ -127,6 +127,20 @@ installation should be enabled on each Mac. The new identity has separate Orca s
 verifies access again. Your existing HQ data directory stays on the data Mac.
 Never copy plugin secrets or delete your dashboard history to migrate.
 
+### Reinstall on the same viewing Mac
+
+Leave Agent HQ on the data Mac and keep the existing Orca connection. Install the same build
+from the same source on the laptop, accept Orca’s installation prompt if shown and open HQ.
+The mini checks the new installation through Orca and private Tailscale HTTPS. With one eligible
+viewer and access still enabled on the mini, the laptop reconnects without a separate HQ prompt.
+Confirm the mini’s name and a familiar project in **Overview**.
+
+If verification stops, check that the mini is still connected in Orca, both copies match,
+Keychain is unlocked and the laptop can briefly use private HTTPS on port 44691. Leave the
+mini’s access enabled while troubleshooting. If the mini is asleep, HQ retries when it wakes.
+Removing the laptop copy alone does not end its permission. To end access, use **Revoke access**
+on the data Mac. Reinstalling on the laptop cannot undo that decision.
+
 ### Open the dashboard on the viewing Mac
 
 For a fresh two-Mac setup, pair the mini in Orca on your MacBook first. Install Agent HQ
@@ -144,12 +158,15 @@ closed. Existing approved devices reconnect without another setup.
 
 On the mini, choose **Turn off automatic access** before verification or **Revoke access**
 afterward to keep it off across restarts. To connect again after withdrawal, use manual
-pairing. If either device cannot verify the other, check the Orca pairing, Keychain,
-Tailscale HTTPS and port availability. When the setup is ambiguous or private verification
-is unavailable, use the manual steps below. Turn off automatic access on the mini first
-if offered.
+pairing. For a reinstall on the same laptop, follow the
+[automatic recovery steps](#reinstall-on-the-same-viewing-mac).
 
 ### Pair manually
+
+Use these steps only to grant access after withdrawal or authorize a different physical Mac.
+Before switching laptops, open Agent HQ on the mini and select the Mac name if the dashboard
+is open. Choose **Revoke access** for the previous laptop, or **Turn off automatic access**
+if the mini is waiting for verification. Wait for sharing to stop.
 
 1. On the Mac mini, open **Agent HQ → Share this Mac’s dashboard**. If the dashboard is
    already open, select the Mac name in its top bar first. Choose **Pair with** your MacBook.
@@ -165,12 +182,12 @@ The mini starts or reuses its private service on demand. Connecting remotely gra
 viewer the dashboard’s full actions. It does not expose the browser listener. Keep port 4317 private.
 The grant survives a restart. To remove it, select **Revoke access** on the data Mac. Closing the
 panel or removing a pairing on the viewer does not delete the mini’s approval. Revoke before
-uninstalling. If withdrawal cannot be verified, keep Orca open and choose **Check route removal**.
+uninstalling the data Mac’s plugin. If withdrawal cannot be verified, keep Orca open and choose **Check route removal**.
 This check does not revoke a remembered grant.
 
 If the mini sleeps, leave it selected. HQ retries when the connection returns. A failed write may
 have completed, so check the latest state before repeating it. For incompatible versions, update
-both copies. For a changed device or lost protected key, revoke the old grant and pair again.
+both copies. A different physical Mac cannot inherit the previous laptop’s permission.
 Use **Use this Mac** only to switch deliberately to local records.
 
 ### Try the Orca development panel

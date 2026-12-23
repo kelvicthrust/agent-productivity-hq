@@ -54,10 +54,13 @@ const whois = {
 const target = { hostId: 'host', viewerId: 'viewer', version: '1.8.0' };
 const authority = 'mini.test.ts.net:44691';
 const key = generateKeyPairSync('ed25519');
-const hello = {
-  ...target,
-  publicKey: key.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
-};
+function greeting(signer: typeof key) {
+  return {
+    ...target,
+    publicKey: signer.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url'),
+  };
+}
+const hello = greeting(key);
 const refresh = { method: 'POST', url: '/api/refresh' };
 const bootstrap = { method: 'GET', url: '/api/bootstrap' };
 const bootReply = { status: 200, body: JSON.stringify({ version: target.version }) };
@@ -138,10 +141,10 @@ function setup(store = secretStore(), automatic?: Automatic) {
       dispatch(req, res);
     });
   }
-  async function sign(request = refresh) {
-    const { status, data } = await post('/challenge', hello);
+  async function sign(request = refresh, signer = key) {
+    const { status, data } = await post('/challenge', greeting(signer));
     expect(status).toBe(200);
-    return signOperation(target, String(data.challenge), request, key.privateKey);
+    return signOperation(target, String(data.challenge), request, signer.privateKey);
   }
   return { host, ports, listen, closed, close, post, sign };
 }
@@ -152,6 +155,7 @@ afterEach(() => {
 
 function automaticHost(store = secretStore()) {
   const eligible = vi.fn<Automatic['eligible']>(async () => peer.ID);
+  const canRecover = vi.fn<NonNullable<Automatic['canRecover']>>(async () => true);
   const publish = vi.fn<Automatic['publish']>();
   function proof(attempt: string) {
     const line = publish.mock.calls.find(([s]) => s.split(' ')[1] === attempt)?.[0];
@@ -163,7 +167,7 @@ function automaticHost(store = secretStore()) {
   const confirm = vi.fn<Automatic['confirm']>(async (_, __, attempt, probe) =>
     signEnrollment(proof(attempt), probe, key.privateKey),
   );
-  const h = setup(store, { eligible, publish, confirm });
+  const h = setup(store, { eligible, canRecover, publish, confirm });
   async function begin(frame = hello) {
     const { status, data } = await h.post('/challenge', frame);
     expect(status).toBe(200);
@@ -173,8 +177,219 @@ function automaticHost(store = secretStore()) {
     expect(proof(attempt).nonce).not.toBe(attempt);
     return { attempt };
   }
-  return { ...h, begin, eligible, publish, confirm, proof };
+  return { ...h, begin, eligible, canRecover, publish, confirm, proof };
 }
+
+async function recoverable() {
+  const h = automaticHost();
+  const old = generateKeyPairSync('ed25519');
+  const oldSign = (request = refresh) => h.sign(request, old);
+  await h.host.start(peer.ID);
+  expect((await h.post('/operation', await oldSign(bootstrap))).status).toBe(202);
+  await h.host.approve(h.host.state().pending!);
+  expect((await h.post('/operation', await oldSign(bootstrap))).status).toBe(200);
+  h.ports.dispatch.mockClear();
+  h.ports.store.set.mockClear();
+  h.eligible.mockResolvedValue(null);
+  return { ...h, old, oldSign };
+}
+
+it('replaces a manual grant only after proof and requires a fresh signed bootstrap', async () => {
+  const { host, ports, old, oldSign, sign, post, begin, eligible, canRecover } =
+    await recoverable();
+  const stale = await oldSign();
+  const offer = await begin();
+  expect(host.state()).toMatchObject({ automatic: false, remembered: true, pending: null });
+  expect(ports.store.set).not.toHaveBeenCalled();
+  const enrolled = await post('/enroll', offer);
+  expect(enrolled.status).toBe(200);
+  expect(eligible).not.toHaveBeenCalled();
+  expect(canRecover).toHaveBeenCalledTimes(3);
+  expect(ports.store.set).toHaveBeenCalledOnce();
+  expect((await post('/operation', stale)).status).toBe(403);
+  expect((await post('/operation', await sign())).status).toBe(403);
+  expect(ports.dispatch).not.toHaveBeenCalled();
+  const boot = signOperation(target, String(enrolled.data.challenge), bootstrap, key.privateKey);
+  expect(await post('/operation', boot)).toEqual({ status: 200, data: bootReply });
+  const fresh = await sign();
+  const retired = signOperation(target, fresh.challenge, refresh, old.privateKey);
+  expect((await post('/operation', retired)).status).toBe(403);
+  expect((await post('/operation', fresh)).status).toBe(403);
+  expect(await post('/operation', await sign())).toEqual({ status: 200, data: accepted });
+  await host.stop();
+  const resumed = automaticHost(ports.store);
+  await resumed.host.restore();
+  expect((await resumed.post('/operation', await resumed.sign(bootstrap))).status).toBe(200);
+  expect(resumed.canRecover).not.toHaveBeenCalled();
+  await resumed.host.stop();
+});
+
+it('keeps the approved session usable through rejected and replayed recovery proofs', async () => {
+  const { host, post, ports, begin, oldSign, confirm, canRecover, publish } = await recoverable();
+  const checking = deferred<void>();
+  const decision = deferred<boolean>();
+  canRecover.mockImplementationOnce(() => {
+    checking.resolve();
+    return decision.promise;
+  });
+  const candidate = post('/challenge', hello);
+  await checking.promise;
+  expect((await post('/operation', await oldSign())).status).toBe(200);
+  decision.resolve(false);
+  expect((await candidate).status).not.toBe(200);
+  expect(publish).not.toHaveBeenCalled();
+  const first = await begin();
+  canRecover.mockResolvedValueOnce(false);
+  expect((await post('/enroll', first)).status).not.toBe(200);
+  expect((await post('/enroll', first)).status).toBe(403);
+  expect(confirm).not.toHaveBeenCalled();
+  const offer = await begin();
+  confirm.mockImplementationOnce(async (_, __, attempt, probe) =>
+    signEnrollment({ ...hello, attempt, nonce: randomUUID() }, probe, key.privateKey),
+  );
+  expect((await post('/enroll', offer)).status).toBe(403);
+  expect((await post('/enroll', offer)).status).toBe(403);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(ports.store.set).not.toHaveBeenCalled();
+  expect((await post('/operation', await oldSign())).status).toBe(200);
+  expect(ports.dispatch).toHaveBeenCalledTimes(2);
+  await host.stop();
+});
+
+it.each(['pairing', 'peer', 'route', 'grant', 'disabled'] as const)(
+  'rejects recovery if the %s evidence changes during the callback',
+  async (change) => {
+    const { host, ports, post, begin, canRecover, proof, confirm } = await recoverable();
+    const offer = await begin();
+    confirm.mockImplementationOnce(async (_, __, attempt, probe) => {
+      if (change === 'pairing') canRecover.mockResolvedValue(false);
+      if (change === 'peer') {
+        const other = {
+          ...peer,
+          ID: 'other',
+          NodeID: 4,
+          DNSName: 'other.test.ts.net.',
+          TailscaleIPs: ['100.65.0.3'],
+        };
+        ports.status.mockResolvedValue({ ...status, Peer: { viewer: peer, other } });
+      }
+      if (change === 'route') ports.whois.mockResolvedValue({});
+      if (change === 'disabled') await ports.store.mark(false);
+      if (change === 'grant') {
+        const saved = JSON.parse(ports.store.map.get('approved-viewer-v1')!);
+        const changed = JSON.stringify({ ...saved, publicKey: hello.publicKey });
+        ports.store.map.set('approved-viewer-v1', changed);
+      }
+      return signEnrollment(proof(attempt), probe, key.privateKey);
+    });
+    expect((await post('/enroll', offer)).status).not.toBe(200);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(ports.store.set).not.toHaveBeenCalled();
+    await host.stop();
+  },
+);
+
+it('retires competing proofs, unused attempts and late bootstrap replies', async () => {
+  const { host, ports, begin, post, oldSign, sign, confirm, proof } = await recoverable();
+  const dispatching = deferred<AbortSignal>();
+  const result = deferred<typeof bootReply>();
+  ports.dispatch.mockImplementationOnce((_, signal) => {
+    dispatching.resolve(signal);
+    return result.promise;
+  });
+  const reading = post('/operation', await oldSign(bootstrap));
+  const signal = await dispatching.promise;
+  const competitor = generateKeyPairSync('ed25519');
+  const frame = greeting(competitor);
+  const entered = deferred<AbortSignal>();
+  const finish = deferred<void>();
+  confirm.mockImplementationOnce(async (_, __, attempt, probe, signal) => {
+    entered.resolve(signal);
+    await finish.promise;
+    return signEnrollment({ ...proof(attempt), ...frame }, probe, competitor.privateKey);
+  });
+  const late = post('/enroll', await begin(frame));
+  const competing = await entered.promise;
+  const unused = await begin(frame);
+  expect((await post('/enroll', await begin())).status).toBe(200);
+  expect(competing.aborted).toBe(true);
+  expect(signal.aborted).toBe(true);
+  finish.resolve();
+  result.resolve(bootReply);
+  expect((await late).status).not.toBe(200);
+  expect((await post('/enroll', unused)).status).toBe(403);
+  expect(await reading).toEqual({ status: 503, data: {} });
+  expect((await post('/operation', await sign())).status).toBe(403);
+  expect(ports.store.set).toHaveBeenCalledOnce();
+  expect(ports.dispatch).toHaveBeenCalledOnce();
+  await host.stop();
+});
+
+it.each(['stop', 'revoke'] as const)('cancels recovery proof on %s', async (action) => {
+  const { host, ports, begin, post, proof, confirm } = await recoverable();
+  const entered = deferred<AbortSignal>();
+  const finish = deferred<void>();
+  confirm.mockImplementationOnce(async (_, __, attempt, probe, signal) => {
+    entered.resolve(signal);
+    await finish.promise;
+    return signEnrollment(proof(attempt), probe, key.privateKey);
+  });
+  const pending = post('/enroll', await begin());
+  const signal = await entered.promise;
+  await host[action]();
+  expect(signal.aborted).toBe(true);
+  finish.resolve();
+  expect((await pending).status).not.toBe(200);
+  expect(await ports.store.enabled()).toBe(action === 'stop');
+  expect(ports.store.set).toHaveBeenCalledTimes(action === 'stop' ? 0 : 1);
+});
+
+it('blocks old writes during replacement and lets concurrent revocation win', async () => {
+  const { host, ports, post, begin, oldSign } = await recoverable();
+  const stale = await oldSign();
+  const queued = await oldSign();
+  const checking = deferred<void>();
+  const evidence = deferred<unknown>();
+  ports.whois.mockImplementationOnce(() => {
+    checking.resolve();
+    return evidence.promise;
+  });
+  const pending = post('/operation', queued);
+  await checking.promise;
+  const writing = deferred<void>();
+  const finish = deferred<void>();
+  ports.store.set.mockImplementationOnce(async (k, value) => {
+    writing.resolve();
+    await finish.promise;
+    ports.store.map.set(k, value);
+  });
+  const enrolling = post('/enroll', await begin());
+  await writing.promise;
+  evidence.resolve(whois);
+  expect((await pending).status).toBe(503);
+  expect((await post('/operation', stale)).status).not.toBe(200);
+  const revoking = host.revoke();
+  finish.resolve();
+  await revoking;
+  expect((await enrolling).status).not.toBe(200);
+  expect(ports.dispatch).not.toHaveBeenCalled();
+  expect(await ports.store.enabled()).toBe(false);
+  expect([...ports.store.map.values()]).toEqual(['revoked']);
+  await host.restore();
+  expect(host.state()).toMatchObject({ remembered: false, active: false });
+});
+
+it('fails closed across restart when replacement storage fails', async () => {
+  const { host, ports, post, begin } = await recoverable();
+  ports.store.set.mockRejectedValueOnce(Error('locked'));
+  expect((await post('/enroll', await begin())).status).not.toBe(200);
+  expect(host.state()).toMatchObject({ remembered: false, active: false });
+  expect(await ports.store.enabled()).toBe(false);
+  expect([...ports.store.map.values()]).toEqual(['revoked']);
+  const resumed = automaticHost(ports.store);
+  await resumed.host.restore();
+  expect(resumed.ports.openRoute).not.toHaveBeenCalled();
+});
 
 it('withdraws the unclaimed route after rollback and permits manual recovery', async () => {
   const { host, ports, begin, post, close } = automaticHost();

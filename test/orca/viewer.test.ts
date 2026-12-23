@@ -575,6 +575,19 @@ it('does not contact a host without protected viewer keys', async () => {
   expect((await viewer.scan(signal)).state).toBe('locked');
   expect(wire).toHaveLength(0);
 });
+it.each(['mini.example.ts.net', '100.65.1.2'])(
+  'waits for a sleeping data Mac after reinstall with no saved selection (%s)',
+  async (tailnetHost) => {
+    const { io, viewer, wire } = fixture();
+    io.inventory.mockResolvedValue({ complete: true, hosts: [{ ...mini, tailnetHost }] });
+    io.status.mockResolvedValueOnce({ ...status, Peer: { mac: { ...mac, Online: false } } });
+    expect((await viewer.scan(signal)).state).toBe('unavailable');
+    expect(wire).toHaveLength(0);
+    expect(io.save).not.toHaveBeenCalled();
+    expect((await viewer.scan(signal)).state).toBe('ready');
+    expect(io.save).toHaveBeenCalledOnce();
+  },
+);
 it('waits for a sleeping pinned Mac and reconnects without sending to another device', async () => {
   const { io, viewer, wire } = fixture();
   await viewer.scan(signal);
