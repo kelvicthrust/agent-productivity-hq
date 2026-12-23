@@ -1,14 +1,26 @@
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import type { RequestOptions } from 'node:https';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import {
+  automaticViewer,
+  sharingSlot,
+} from '../../plugins/orca-agent-productivity/automatic-host.ts';
 import { createDataHost } from '../../plugins/orca-agent-productivity/data-host.ts';
+import {
+  folderKey,
+  publisherKey,
+  readEnrollmentNonce,
+  type OrcaHost,
+} from '../../plugins/orca-agent-productivity/discovery.ts';
+import type { openRoute } from '../../plugins/orca-agent-productivity/private-route.ts';
+import { accessStore } from '../../plugins/orca-agent-productivity/remembered-access.ts';
 import { createViewer } from '../../plugins/orca-agent-productivity/viewer.ts';
+import { viewerKeySlot } from '../../plugins/orca-agent-productivity/viewer-identity.ts';
 import {
   createVerificationRoute,
   confirmViewer,
 } from '../../plugins/orca-agent-productivity/verification-route.ts';
-import { readEnrollmentNonce } from '../../plugins/orca-agent-productivity/discovery.ts';
 
 const { createServer, request } = vi.hoisted(() => ({ createServer: vi.fn(), request: vi.fn() }));
 vi.mock('node:http', () => ({ createServer }));
@@ -31,11 +43,31 @@ const mini = mac('mini', 1),
 const version = '1.8.0';
 const signal = new AbortController().signal;
 const caller = { panel: { id: 'p', surface: 'panel', contributionId: 'hq' }, signal };
-function device(self: typeof mini, peer: typeof mini) {
+function device(self: typeof mini, peer: typeof mini, routes: Map<string, EventEmitter>) {
   const secrets = new Map<string, string>();
-  let enabled = false;
+  let enabled: boolean | null = null;
+  let selection: unknown = null;
   const close = vi.fn(async () => {});
+  const bind: typeof openRoute = async (_port, _target, _authority, _signal, _exit, listener) => {
+    const ip = self.TailscaleIPs[0]!;
+    if (routes.has(ip)) throw Error('Route already open');
+    routes.set(ip, listener);
+    return {
+      async close() {
+        if (routes.get(ip) !== listener) throw Error('Stale listener');
+        routes.delete(ip);
+        await close();
+      },
+    };
+  };
   return {
+    get selection() {
+      return selection;
+    },
+    save: vi.fn(async (v: unknown) => {
+      selection = v;
+    }),
+    read: async (key: string) => (key === sharingSlot ? enabled : selection),
     status: async () => ({
       BackendState: 'Running',
       Self: self,
@@ -48,13 +80,13 @@ function device(self: typeof mini, peer: typeof mini) {
         StableID: peer.ID,
         ID: peer.NodeID,
         User: 1,
-        Online: true,
+        Online: peer.Online,
         Addresses: [peer.TailscaleIPs[0] + '/32'],
       },
     }),
     store: {
       protection: async () => true,
-      enabled: async () => enabled,
+      enabled: async () => enabled === true,
       mark: async (v: boolean) => {
         enabled = v;
       },
@@ -63,7 +95,7 @@ function device(self: typeof mini, peer: typeof mini) {
         secrets.set(k, v);
       },
     },
-    openRoute: vi.fn(async () => ({ close })),
+    openRoute: bind,
     close,
   };
 }
@@ -71,21 +103,21 @@ function device(self: typeof mini, peer: typeof mini) {
 // Only the two sockets, CLI, protected storage and dashboard are simulated.
 // Both workers exchange the real request bodies, challenge and signature.
 function network() {
+  const routes = new Map<string, EventEmitter>();
   const paths: string[] = [];
-  createServer.mockReset().mockImplementation(() => {
+  createServer.mockReset().mockImplementation((_options, handle) => {
     const server = Object.assign(new EventEmitter(), {
       listen: () => queueMicrotask(() => server.emit('listening')),
       address: () => ({ address: '127.0.0.1', port: 50002 }),
       close: (done: () => void) => done(),
       closeAllConnections: () => {},
     });
-    return server;
+    return server.on('request', handle);
   });
   request
     .mockReset()
     .mockImplementation((options: RequestOptions, respond: (response: Readable) => void) => {
       const reverse = options.hostname === laptop.TailscaleIPs[0];
-      const handle = createServer.mock.calls.at(reverse ? -1 : 0)![1];
       return Object.assign(new EventEmitter(), {
         end(body: string) {
           paths.push(String(options.path));
@@ -118,73 +150,99 @@ function network() {
               );
             },
           });
-          handle(req, res);
+          const listener = routes.get(String(options.hostname));
+          if (!listener) throw Error('Route closed');
+          listener.emit('request', req, res);
         },
       });
     });
-  return paths;
+  return { routes, paths };
 }
-it.each(['paired', 'paired git', 'paired after install', 'no Orca access', 'different challenge'])(
-  'first connection with %s',
-  async (mode) => {
-    const pluginKey =
-      mode === 'paired git' ? 'kelvicthrust.agent-productivity-hq' : 'local.agent-productivity-hq';
-    const paths = network();
-    const data = device(mini, laptop),
-      screen = device(laptop, mini);
-    const logs: string[] = [];
-    const dispatch = vi.fn(async () => ({
+
+const enrollment = ['/challenge', '/enroll', '/verify', '/operation'];
+const refresh = { method: 'POST', url: '/api/refresh', body: '{}' };
+
+function connection(mode = 'paired') {
+  const { paths, routes } = network();
+  const remote = { ...mini };
+  const peer = { ...laptop };
+  const data = device(remote, peer, routes);
+  const install = () => device(peer, remote, routes);
+  const pluginKey = mode === 'paired git' ? publisherKey : folderKey;
+  const environment: OrcaHost = {
+    id: '211d7917-2b77-4b9f-909a-9cf1bab71016',
+    installationId: 'install',
+    pairedDeviceId: 'device',
+    pairingRevision: 1,
+    runtimeId: 'runtime',
+    label: 'Mini',
+    tailnetHost: 'mini.example.ts.net',
+    status: 'installed',
+    pluginKey,
+    sourceId: 'release',
+  };
+  const orca = {
+    paired: mode !== 'paired after install',
+    wrongNonce: mode === 'different challenge',
+  };
+  const logs: string[] = [];
+  const dispatch = vi.fn<Parameters<typeof createDataHost>[0]['dispatch']>();
+  const confirm = vi.fn(confirmViewer);
+  let host: ReturnType<typeof createDataHost> | undefined;
+  let closeLaptop: (() => Promise<void>) | undefined;
+
+  async function startHost(build = version) {
+    await host?.stop();
+    dispatch.mockImplementation(async () => ({
       status: 200,
-      body: JSON.stringify({ version, marker: 'mini only' }),
+      body: JSON.stringify({ version: build, marker: 'mini only' }),
     }));
-    const host = createDataHost({
+    host = createDataHost({
       ...data,
-      version,
+      version: build,
       dispatch,
       automatic: {
-        eligible: async () => laptop.ID,
+        eligible: (stop) =>
+          automaticViewer(
+            {
+              ...data.store,
+              read: data.read,
+              noPairings: async () => true,
+              devices: async () => [{ id: peer.ID }],
+            },
+            stop,
+          ),
+        canRecover: async () => true,
         publish: (line) => logs.push(line),
-        confirm: confirmViewer,
+        confirm,
       },
     });
+    await host.restore();
+    await host.autoStart();
+    return host;
+  }
+
+  async function open(screen: ReturnType<typeof install>, build = version) {
+    await closeLaptop?.();
     const callback = createVerificationRoute(screen);
-    let paired = mode !== 'paired after install';
     const laptopHost = createDataHost({
       ...screen,
-      version,
+      version: build,
       dispatch,
       automatic: {
-        eligible: async () => (paired ? null : mini.ID),
+        eligible: async () => (orca.paired ? null : mini.ID),
         publish: vi.fn(),
         confirm: confirmViewer,
       },
     });
-    const save = vi.fn(async (v: unknown) => {
-      preference = v;
-    });
-    let preference: unknown = null;
     const viewer = createViewer({
       ...screen,
-      version,
+      version: build,
       enroll: callback.enroll,
-      save,
-      read: async () => preference,
+      read: async () => screen.selection,
       inventory: async () => ({
         complete: true,
-        hosts: [
-          {
-            id: '211d7917-2b77-4b9f-909a-9cf1bab71016',
-            installationId: 'install',
-            pairedDeviceId: 'device',
-            pairingRevision: 1,
-            runtimeId: 'runtime',
-            label: 'Mini',
-            tailnetHost: 'mini.example.ts.net',
-            status: 'installed',
-            pluginKey,
-            sourceId: 'release',
-          },
-        ],
+        hosts: orca.paired ? [environment] : [],
       }),
       readNonce: (id, key, attempt, stop) =>
         readEnrollmentNonce(id, key, attempt, stop, async () => ({
@@ -193,61 +251,214 @@ it.each(['paired', 'paired git', 'paired after install', 'no Orca access', 'diff
             pluginKey,
             cursor: '1',
             lines:
-              mode === 'no Orca access'
+              mode === 'no Orca access' || !orca.paired
                 ? []
                 : logs.map((line) => ({
                     level: 'info',
                     ts: Date.now(),
-                    line: mode.startsWith('paired')
-                      ? line
-                      : line.slice(0, -36) + '12345678-1234-4321-8321-123456789abc',
+                    line: orca.wrongNonce
+                      ? line.slice(0, -36) + '12345678-1234-4321-8321-123456789abc'
+                      : line,
                   })),
           },
         })),
     });
-    try {
-      await host.autoStart();
-      await laptopHost.autoStart();
-      if (!paired) {
-        expect(laptopHost.state().automatic).toBe(true);
-        paired = true;
-        await laptopHost.autoStart();
-        expect(screen.close).toHaveBeenCalledOnce();
-      }
-      expect(laptopHost.state().active).toBe(false);
-      screen.close.mockClear();
-      expect(host.state()).toMatchObject({ active: true, automatic: true, remembered: false });
-      const result = await viewer.scan(signal);
-      expect(logs).toHaveLength(1);
-      expect(logs[0]).toMatch(/^hq-enroll-v1 [a-f\d-]{36} [a-f\d-]{36}$/);
-      if (!mode.startsWith('paired')) {
-        expect(result.state).not.toBe('ready');
-        expect(dispatch).not.toHaveBeenCalled();
-        expect(save).not.toHaveBeenCalled();
-        expect(await data.store.enabled()).toBe(false);
-        return;
-      }
-      expect(result.state).toBe('ready');
-      expect(paths).toEqual(['/challenge', '/enroll', '/verify', '/operation']);
-      expect(screen.close).toHaveBeenCalledOnce();
-      expect(data.close).not.toHaveBeenCalled();
-      expect(host.state()).toMatchObject({ remembered: true, automatic: false });
-      expect(save).toHaveBeenCalledOnce();
-      if (mode === 'paired git') expect(preference).toMatchObject({ pluginKey });
-      expect(dispatch).toHaveBeenCalledOnce();
-      expect(
-        (await viewer.request({ method: 'GET', url: '/api/bootstrap' }, caller)).body,
-      ).toContain('mini only');
-      await host.revoke();
-      await expect(
-        viewer.request({ method: 'GET', url: '/api/bootstrap' }, caller),
-      ).rejects.toThrow();
-      expect(dispatch).toHaveBeenCalledTimes(2);
-    } finally {
+    closeLaptop = async () => {
       viewer.close();
       await callback.close();
       await laptopHost.stop();
-      await host.stop();
+    };
+    await laptopHost.autoStart();
+    if (mode === 'paired after install' && !orca.paired) {
+      expect(laptopHost.state().automatic).toBe(true);
+      orca.paired = true;
+      await laptopHost.autoStart();
+      expect(screen.close).toHaveBeenCalledOnce();
     }
+    expect(laptopHost.state().active).toBe(false);
+    screen.close.mockClear();
+    return viewer;
+  }
+
+  onTestFinished(async () => {
+    await closeLaptop?.();
+    await host?.stop();
+    expect(routes.size).toBe(0);
+  });
+  const grant = accessStore(data.store).read;
+  return {
+    startHost,
+    install,
+    open,
+    remote,
+    peer,
+    data,
+    orca,
+    paths,
+    logs,
+    dispatch,
+    confirm,
+    grant,
+  };
+}
+
+it.each(['paired', 'paired git', 'paired after install', 'no Orca access', 'different challenge'])(
+  'first connection with %s',
+  async (mode) => {
+    const { paths, data, install, startHost, open, logs, dispatch } = connection(mode);
+    const screen = install();
+    const host = await startHost();
+    const viewer = await open(screen);
+    expect(host.state()).toMatchObject({ active: true, automatic: true, remembered: false });
+    const result = await viewer.scan(signal);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^hq-enroll-v1 [a-f\d-]{36} [a-f\d-]{36}$/);
+    if (!mode.startsWith('paired')) {
+      expect(result.state).not.toBe('ready');
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(screen.save).not.toHaveBeenCalled();
+      expect(await data.store.enabled()).toBe(false);
+      return;
+    }
+    expect(result.state).toBe('ready');
+    expect(paths).toEqual(enrollment);
+    expect(screen.close).toHaveBeenCalledOnce();
+    expect(data.close).not.toHaveBeenCalled();
+    expect(host.state()).toMatchObject({ remembered: true, automatic: false });
+    expect(screen.save).toHaveBeenCalledOnce();
+    if (mode === 'paired git') expect(screen.selection).toMatchObject({ pluginKey: publisherKey });
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect((await viewer.request({ method: 'GET', url: '/api/bootstrap' }, caller)).body).toContain(
+      'mini only',
+    );
+    await host.revoke();
+    await expect(
+      viewer.request({ method: 'GET', url: '/api/bootstrap' }, caller),
+    ).rejects.toThrow();
+    expect(dispatch).toHaveBeenCalledTimes(2);
   },
 );
+
+async function connected() {
+  const f = connection();
+  const original = f.install();
+  const host = await f.startHost();
+  const viewer = await f.open(original);
+  expect((await viewer.scan(signal)).state).toBe('ready');
+  expect(f.paths.splice(0)).toEqual(enrollment);
+  const grant = await f.grant();
+  expect(grant).toMatchObject({ ticket: { hostId: mini.ID, viewerId: laptop.ID } });
+  return { f, original, host, viewer, grant };
+}
+
+it('keeps the grant on upgrade and replaces only the lost laptop installation', async () => {
+  const { f, original, grant } = await connected();
+  const build = '1.8.1';
+  await f.data.save('local');
+  await f.startHost(build);
+  const upgraded = await f.open(original, build);
+  expect((await upgraded.scan(signal)).state).toBe('ready');
+  expect(f.paths.splice(0)).toEqual(['/challenge', '/operation']);
+  expect(await f.grant()).toEqual(grant);
+  expect(original.save).toHaveBeenCalledOnce();
+  expect(f.logs).toHaveLength(1);
+
+  // Reinstall on the same Mac. Only Orca's pairing and the mini's state survive.
+  const clean = f.install();
+  expect(clean.selection).toBeNull();
+  expect(await clean.store.get(viewerKeySlot)).toBeNull();
+  const replacement = await f.open(clean, build);
+  f.dispatch.mockClear();
+  expect((await replacement.scan(signal)).state).toBe('ready');
+  expect(f.paths.splice(0)).toEqual(enrollment);
+  expect(f.dispatch).toHaveBeenCalledExactlyOnceWith(
+    { method: 'GET', url: '/api/bootstrap' },
+    expect.any(AbortSignal),
+  );
+  expect(f.logs).toHaveLength(2);
+  const [, attempt, nonce] = f.logs[1]!.split(' ');
+  expect(f.logs[0]!.split(' ')).not.toContain(attempt);
+  expect(f.logs[0]!.split(' ')).not.toContain(nonce);
+  const renewed = await f.grant();
+  expect(renewed?.ticket).toEqual(grant?.ticket);
+  expect(renewed?.publicKey).not.toBe(grant?.publicKey);
+  expect(clean.save).toHaveBeenCalledOnce();
+  expect((await replacement.request({ method: 'GET', url: '/api/hq' }, caller)).body).toContain(
+    'mini only',
+  );
+  f.dispatch.mockClear();
+  await replacement.request(refresh, caller);
+  expect(f.dispatch).toHaveBeenCalledExactlyOnceWith(refresh, expect.any(AbortSignal));
+
+  // A saved copy of the old installation cannot use its key or silently re-enroll.
+  f.dispatch.mockClear();
+  f.paths.length = 0;
+  const stale = await f.open(original, build);
+  expect((await stale.scan(signal)).state).not.toBe('ready');
+  expect(f.paths.splice(0)).toEqual(['/challenge']);
+  expect(f.dispatch).not.toHaveBeenCalled();
+  expect(await f.grant()).toEqual(renewed);
+
+  await f.startHost(build);
+  const reopened = await f.open(clean, build);
+  expect((await reopened.scan(signal)).state).toBe('ready');
+  f.remote.Online = false;
+  expect((await reopened.scan(signal)).state).toBe('unavailable');
+  f.remote.Online = true;
+  expect((await reopened.scan(signal)).state).toBe('ready');
+  expect(f.paths).toEqual(['/challenge', '/operation', '/challenge', '/operation']);
+  expect(clean.save).toHaveBeenCalledOnce();
+  expect(await f.grant()).toEqual(renewed);
+});
+
+it.each(['wrong nonce', 'different device'])(
+  'rejects recovery with a %s and keeps the original grant usable',
+  async (fault) => {
+    const { f, original, grant } = await connected();
+    if (fault === 'wrong nonce') f.orca.wrongNonce = true;
+    else f.peer.ID = 'other-laptop'; // Same name, IP and owner.
+    const clean = f.install();
+    const replacement = await f.open(clean);
+    expect((await replacement.scan(signal)).state).not.toBe('ready');
+    expect(f.paths).toEqual(
+      fault === 'wrong nonce' ? ['/challenge', '/enroll', '/verify'] : ['/challenge'],
+    );
+    expect(clean.save).not.toHaveBeenCalled();
+    expect(f.dispatch).toHaveBeenCalledOnce();
+    expect(await f.grant()).toEqual(grant);
+    f.peer.ID = laptop.ID;
+    const restored = await f.open(original);
+    expect((await restored.scan(signal)).state).toBe('ready');
+  },
+);
+
+it('stops the viewer when Orca removes the pairing', async () => {
+  const { f, viewer, grant } = await connected();
+  f.orca.paired = false;
+  await expect(viewer.request(refresh, caller)).rejects.toThrow();
+  expect((await viewer.scan(signal)).state).toBe('revoked');
+  expect(f.paths).toEqual([]);
+  expect(await f.grant()).toEqual(grant);
+});
+
+it('honors HQ revocation during recovery and after restart', async () => {
+  const { f, host } = await connected();
+  f.confirm.mockImplementationOnce(async (...args) => {
+    const signature = await confirmViewer(...args);
+    await host.revoke();
+    return signature;
+  });
+  const clean = f.install();
+  const replacement = await f.open(clean);
+  expect((await replacement.scan(signal)).state).not.toBe('ready');
+  expect(f.paths).toEqual(['/challenge', '/enroll', '/verify']);
+  expect(clean.save).not.toHaveBeenCalled();
+  expect(await f.grant()).toBeNull();
+  const restarted = await f.startHost();
+  expect(restarted.state()).toMatchObject({ active: false, remembered: false });
+  const fresh = await f.open(f.install());
+  expect((await fresh.scan(signal)).state).not.toBe('ready');
+  expect(await f.grant()).toBeNull();
+  expect(f.logs).toHaveLength(2);
+  expect(f.dispatch).toHaveBeenCalledOnce();
+});

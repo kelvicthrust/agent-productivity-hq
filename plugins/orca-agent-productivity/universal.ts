@@ -63,6 +63,9 @@ export default function activate(orca: Orca) {
     automatic: {
       eligible: (signal) =>
         automaticViewer(eligibility, AbortSignal.any([signal, lifetime.signal])),
+      // A previously authorized data Mac can have its own dashboard open.
+      // The host checks the protected grant instead of requiring pristine storage.
+      canRecover: (signal) => noOrcaPairings(version, AbortSignal.any([signal, lifetime.signal])),
       publish: (line) => orca.log(line),
       confirm: confirmViewer,
     },

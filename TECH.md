@@ -242,8 +242,9 @@ installs must match the intended Git repository or its Orca community mirror. Th
 identities have independent protected storage. See [switching sources](docs/delivery/setup.md#update-or-switch-sources).
 A [fresh data host](plugins/orca-agent-productivity/automatic-host.ts)
 can grant one verified viewer automatic access through paired Orca discovery and a temporary
-[private callback](plugins/orca-agent-productivity/verification-route.ts). Existing approvals,
-revocation and explicit selections take precedence. Manual approval remains available.
+[private callback](plugins/orca-agent-productivity/verification-route.ts). The same checks can
+replace a reinstalled viewer’s key only for the exact Mac and account in an active grant.
+Revocation and explicit selections take precedence. Manual approval remains available.
 The [data host](plugins/orca-agent-productivity/data-host.ts) requires a verified device key and uses
 [bounded operations](docs/tech/local-api.md#orca-panel-connection) over a dedicated private
 Tailscale Serve route. The local service remains on loopback. The panel never supplies a network

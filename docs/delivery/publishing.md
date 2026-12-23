@@ -54,8 +54,10 @@ bash scripts/check-orca-release.sh "$zip" dist/orca-universal /Applications/Orca
 
 Use `--smoke` in place of `--offline` to run the extracted embedded service with isolated data.
 Before approving a release, exercise the [user installation steps](setup.md#install-agent-hq-in-orca)
-on clean profiles and upgrade a folder install. Verify the selected Mac, a remote report,
-one refresh, restart and withdrawal. Confirm the same data folder still has one collector.
+on clean profiles and upgrade a folder install. Remove and reinstall the viewing copy while the
+test data Mac retains its grant. Verify the selected Mac, a remote report, one refresh, restart
+and recovery after sleep without any HQ pairing prompt. Revoke on the test data Mac and confirm
+that reinstalling the viewer cannot restore access. Confirm the same data folder still has one collector.
 Do not disturb an active grant for this test. Record the commit, version, ZIP checksum and
 Orca content hash. On failure retain the original files and fix the candidate before publishing.
 

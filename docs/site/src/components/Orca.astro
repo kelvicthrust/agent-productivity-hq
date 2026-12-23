@@ -53,18 +53,19 @@ import { assets } from '../data/paths';
     </div>
   </section>
 
-  <section class="showcase-section site-width paseo-install" aria-labelledby="pair-manually">
+  <section class="showcase-section site-width paseo-install" aria-labelledby="reinstall">
     <div>
-      <h2 id="pair-manually">Pair manually</h2>
+      <h2 id="reinstall">Reinstall on your laptop</h2>
       <ol class="setup-steps">
-        <li>If verification fails, check both versions, the Orca pairing, Keychain and Tailscale HTTPS. Port 44691 must be free on the data Mac and briefly on the laptop for automatic verification. On the mini, select the Mac name if the dashboard is open. Choose <strong>Turn off automatic access</strong> if offered.</li>
-        <li>Choose <strong>Share this Mac’s dashboard</strong> and <strong>Pair with</strong> your laptop. Within 15 minutes, open Agent HQ on the laptop and select the mini.</li>
-        <li>Compare the fingerprints on both screens. Only if they match, choose <strong>Approve and remember</strong> on the mini. Check the header again.</li>
+        <li>Keep the existing Orca connection and leave access enabled on the mini.</li>
+        <li>Install the same build from the same source on the same laptop. Open Agent HQ. The two Macs verify the new installation automatically.</li>
+        <li>Check the mini’s name and a familiar project in <strong>Overview</strong>. If verification stops, check Keychain and private Tailscale HTTPS. The laptop needs port 44691 briefly. <a href={`${links.setup}#reinstall-on-the-same-viewing-mac`}>Check the connection</a></li>
       </ol>
     </div>
     <div class="runtime-note">
-      <h3>Revoke access before removing HQ</h3>
-      <p>Choose <strong>Revoke access</strong> on the mini. Closing the panel or unpairing on the laptop leaves the grant in place. If HQ can’t confirm removal of the private route, keep Orca open and choose <strong>Check route removal</strong>.</p>
+      <h3>How to stop sharing</h3>
+      <p>Choose <strong>Revoke access</strong> on the mini. Removing the laptop copy alone leaves access enabled. After revocation, reinstalling cannot restore access. If HQ can’t confirm removal of the private route, keep Orca open and choose <strong>Check route removal</strong>.</p>
+      <p>To deliberately grant access again after revoking it, see <a id="pair-manually" href={`${links.setup}#pair-manually`}>manual setup</a>.</p>
       <p><strong>Switching from a folder install to a community release?</strong> Revoke access on the mini, wait for private route removal, then disable the folder plugin on both Macs. The community plugin has separate storage. Select the Mac and verify access again. Keep your dashboard history in place and never copy plugin secrets.</p>
       <p>Updates from the same source keep your selection and grants. Update both Macs to the same release.</p>
     </div>
