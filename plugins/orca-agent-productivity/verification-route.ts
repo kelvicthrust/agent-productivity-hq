@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { request } from 'node:https';
 import { isIPv4 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
-import { listViewers, verifyViewer, viewerTicket } from './device.ts';
+import { verifyViewer, viewerTicket } from './device.ts';
 import type { Enrollment } from './enrollment.ts';
 import { cancellable } from './remote-session.ts';
 
@@ -127,10 +127,9 @@ type Ports = {
 
 // Here the laptop is the listener, so the mini occupies the peer side of the ticket.
 function identity(status: unknown, hostId: string, viewerId: string) {
-  const now = Date.now();
-  const ticket = viewerTicket(status, hostId, now);
-  if (!ticket || ticket.hostId !== viewerId || listViewers(status, now).length !== 1)
-    throw unavailable();
+  // Other peers may be present. The ticket requires this host to be unambiguous.
+  const ticket = viewerTicket(status, hostId, Date.now());
+  if (!ticket || ticket.hostId !== viewerId) throw unavailable();
   const { Self, Peer, User } = status as {
     Self: { DNSName: string; NodeID: number; TailscaleIPs: string[] };
     Peer: Record<string, { ID: string; NodeID: number; DNSName: string; TailscaleIPs: string[] }>;

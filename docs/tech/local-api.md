@@ -58,6 +58,22 @@ Orca environment. The worker binds `hq.request` to the current panel instance an
 The viewer checks its saved pairing, installation, device and account identity. Only the legacy
 SSH build pins a destination at build time.
 
+The universal worker advertises `fleet: true` in its status. A `machines` request returns
+the local Mac and user-paired environments with names and opaque IDs scoped to that panel.
+The names come from local inventory before any remote probes. If inventory fails,
+`incomplete` is true and the local Mac is still available.
+
+- `summary` accepts only an offered ID. It starts a separate read for that machine, using
+  its bootstrap day and timezone and a single-day `GET /api/overview` with default filters.
+  The worker returns root sessions, tokens by provider, authored merges, the most recent
+  successful source sync, coverage and refresh status. The card receives no account records,
+  PR details or credential material. A machine awaiting setup or verification returns its
+  state without figures. A summary never sends a mutation.
+- `select` accepts only an offered ID. The worker cancels outstanding previews, invalidates
+  the last dashboard session and verifies the selected target again. Only this action opens
+  a dashboard from a card. The caller cannot supply an endpoint or use the card ID to
+  authorize `hq.request`. Switching clears the old document before the new dashboard mounts.
+
 After a successful signed startup read and final device checks, a remote `ready` reply can
 include the `GET /api/bootstrap` body in `bootstrap` (up to 64 KiB as a JSON string).
 The panel validates it against the standalone contract and seeds the new session’s query cache
@@ -77,7 +93,7 @@ uses the same exclusive Serve ownership and teardown checks on both machines.
 
 If the viewer was reinstalled and has no saved selection, a different key can use the same
 challenge and callback protocol for the existing grant's exact host, viewer and owner.
-The data Mac checks the active protected grant and exclusive peer again before replacing the
+The data Mac checks the active protected grant and the exact viewer again before replacing the
 key. A failed proof cannot replace the old key. A successful replacement invalidates outstanding
 challenges and requires a new signed bootstrap. Revocation stops pending recovery. Neither the
 old key alone nor a matching device name authorizes a replacement.

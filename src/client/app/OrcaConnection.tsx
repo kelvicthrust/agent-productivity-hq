@@ -3,6 +3,16 @@ import type { BootstrapResponse } from '../../shared/contracts/bootstrap';
 import { panelRequest } from '../lib/orcaPanel';
 import { BrandMark } from '../components/BrandMark';
 import {
+  MACHINE_PROBLEMS,
+  isSelection,
+  reloadForMachine,
+  takeMachineMarker,
+  watchMachines,
+  type Overview,
+  type ProblemState,
+} from '../lib/orcaFleet';
+import { MachineOverview } from './OrcaMachines';
+import {
   bindDestination,
   connection,
   splitBootstrap,
@@ -27,18 +37,36 @@ const reasons = {
   incompatible: 'Use the same version of Agent HQ on both Macs.',
   choose: 'Select where HQ should read records and apply changes.',
 };
+const INTERRUPTED = 'Connection interrupted. Check the latest data before repeating any change.';
+const EXPIRED =
+  'Couldn’t open that machine. Its selection may no longer be valid. Choose it again.';
+/** Why a chosen Mac did not open, in the words its card uses. */
+function openFailure(state: string, name = 'That Mac') {
+  return state in MACHINE_PROBLEMS
+    ? `${name}: ${MACHINE_PROBLEMS[state as ProblemState]}`
+    : EXPIRED;
+}
+/** A fleet's chosen Mac that dropped, asked for again by the same id. */
+type Waiting = { id: string; label: string };
 type Run = (action: string, id?: string) => void;
 function Controls({
   host,
   view,
   devices,
   error,
+  fleet,
+  access,
+  waiting,
   run,
 }: {
   host?: HostState;
   view?: View;
   devices?: Choice[];
   error?: string;
+  fleet: boolean;
+  /** A fleet's access screen when this Mac is not sharing. */
+  access: boolean;
+  waiting?: Waiting;
   run: Run;
 }) {
   const button = (label: string, cmd: string, id?: string, primary = false) => (
@@ -59,7 +87,12 @@ function Controls({
   const title = (value: string) => (
     <h1 className="font-display text-title-page text-ink">{value}</h1>
   );
-  const hosting = host && (host.active || host.remembered || host.blocked || host.cleanupPending);
+  // A fleet viewer can be sharing and waiting on another Mac's approval at once: show what was just asked for.
+  const hosting =
+    host &&
+    (host.active || host.remembered || host.blocked || host.cleanupPending) &&
+    !(fleet && view?.state === 'pending');
+  const allMachines = (primary = false) => button('All machines', 'overview', undefined, primary);
   return (
     <main className="mx-auto max-w-[32rem] px-4 py-6 text-copy text-ink-muted [overflow-wrap:anywhere]">
       <header className="mb-5 flex items-center gap-2 font-display text-title-section text-ink">
@@ -68,7 +101,15 @@ function Controls({
       </header>
       <section className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4">
         {error && <p role="alert">{error}</p>}
-        {hosting ? (
+        {waiting && view?.state !== 'pending' ? (
+          <>
+            {title('Waiting for ' + waiting.label)}
+            <p role="alert">{INTERRUPTED}</p>
+            <p>{reasons.unavailable}</p>
+            {button('Check again', 'select', waiting.id)}
+            {allMachines()}
+          </>
+        ) : hosting ? (
           <>
             {host.cleanupPending ? (
               <>
@@ -92,7 +133,7 @@ function Controls({
                   {host.viewerLabel ?? 'The approved Mac'} can read this dashboard and perform its
                   actions when online. Revoking stops access and forgets the device.
                 </p>
-                {button('Open this Mac’s dashboard', 'local', undefined, true)}
+                {!fleet && button('Open this Mac’s dashboard', 'local', undefined, true)}
               </>
             ) : host.automatic ? (
               <>
@@ -129,6 +170,7 @@ function Controls({
               ? button('Revoke access', 'stop')
               : !host.cleanupPending &&
                 button(host.automatic ? 'Turn off automatic access' : 'Cancel pairing', 'stop')}
+            {fleet && allMachines()}
           </>
         ) : devices ? (
           <>
@@ -152,7 +194,21 @@ function Controls({
               there.
             </p>
             {code(view.fingerprint)}
-            {button('Choose another Mac', 'manage')}
+            {fleet ? allMachines() : button('Choose another Mac', 'manage')}
+          </>
+        ) : access ? (
+          <>
+            {title('Manage access')}
+            {!error && (
+              <>
+                <p>
+                  This Mac isn’t sharing its dashboard. Each data Mac accepts one viewing Mac at a
+                  time.
+                </p>
+                {button('Share this Mac’s dashboard', 'devices')}
+              </>
+            )}
+            {allMachines(true)}
           </>
         ) : view ? (
           <>
@@ -206,9 +262,45 @@ export function startOrcaPanel(
   let view: View | undefined;
   let devices: Choice[] | undefined;
   let error: string | undefined;
-  let busy: { background: boolean; controller: AbortController } | undefined;
+  let busy: { action: string; background: boolean; controller: AbortController } | undefined;
+  let fleet = false;
+  let access = false;
+  let marker = takeMachineMarker();
+  let overview: Overview | undefined;
+  let watcher: ReturnType<typeof watchMachines> | undefined;
+  let opening: string | undefined;
+  let waiting: Waiting | undefined;
   function paint() {
-    render(<Controls {...{ host, view, devices, error, run }} />);
+    render(
+      overview ? (
+        <MachineOverview
+          {...{ overview, host, error, opening }}
+          onOpen={(id) => void run('select', id)}
+          onRetry={(id) => watcher?.retry(id)}
+          onRelist={() => watcher?.relist()}
+          onManage={() => void run('manage')}
+        />
+      ) : (
+        <Controls {...{ host, view, devices, error, fleet, access, waiting, run }} />
+      ),
+    );
+  }
+  function showOverview(message?: string) {
+    error = message;
+    view = devices = opening = waiting = undefined;
+    watcher?.stop();
+    overview = { incomplete: false, failed: false };
+    paint();
+    watcher = watchMachines(
+      (next) => {
+        overview = next;
+        paint();
+      },
+      (next) => {
+        host = next;
+        paint();
+      },
+    );
   }
   function schedule(action: string, ms: number, id?: string) {
     clearTimeout(timer);
@@ -234,14 +326,35 @@ export function startOrcaPanel(
         view = undefined;
         host = undefined;
         devices = undefined;
-        error = manage
-          ? undefined
-          : 'Connection interrupted. Check the latest data before repeating any change.';
+        error = manage ? undefined : INTERRUPTED;
+        if (fleet && !manage) {
+          if (destination.local || !destination.id) showOverview(INTERRUPTED);
+          else {
+            // Listing again would retire this id, so ask only for the Mac that was open until it answers.
+            error = undefined;
+            waiting = { id: destination.id, label: destination.label };
+            paint();
+            schedule('select', 6000, destination.id);
+          }
+          return;
+        }
         paint();
         if (manage) void run('manage');
         else if (!destination.local) schedule('open', 6000);
       },
       lifetime.signal,
+      (id) => {
+        if (lifetime.signal.aborted) return;
+        lifetime.abort();
+        epoch++;
+        clear();
+        render(
+          <p role="status" className="p-4 text-copy text-ink-muted">
+            Switching machines…
+          </p>,
+        );
+        reloadForMachine(id);
+      },
     );
     dashboard(bootstrap);
     // Even a static report must disappear after revocation or a lost pairing.
@@ -259,22 +372,48 @@ export function startOrcaPanel(
     }
   }
   async function run(action: string, id?: string, background = false) {
+    const leaving = action === 'manage' || action === 'overview';
     if (busy) {
-      if (!busy.background || background) return;
+      // Access and the list stay reachable while a Mac is slow to open.
+      const interrupts = busy.background || (busy.action === 'select' && leaving);
+      if (!interrupts || background) return;
       busy.controller.abort();
     }
-    const task = (busy = { background, controller: new AbortController() });
+    // Asking to leave also gives up on the Mac a reload was going to open.
+    if (leaving) marker = undefined;
+    const task = (busy = { action, background, controller: new AbortController() });
     const call = <T,>(name: string, choice?: string) =>
       connection<T>(name, choice, task.controller.signal);
     clearTimeout(timer);
+    watcher?.stop();
+    watcher = undefined;
     const turn = ++epoch;
     error = undefined;
+    access = false;
+    // The list stays on screen while one of its Macs opens, and a dropped Mac stays awaited while asked for.
+    if (action !== 'select') overview = waiting = undefined;
     try {
-      if (action === 'open') {
+      if (action === 'open' || action === 'overview') {
+        action = 'open';
         const info = await call<HostState>('status');
         if (turn !== epoch) return;
         host = info;
-        if (
+        const marked = marker;
+        marker = undefined;
+        if (info.fleet) {
+          fleet = true;
+          if (!marked) {
+            showOverview();
+            return;
+          }
+          action = 'select';
+          id = marked;
+        } else if (marked) {
+          // Connecting some other way could open a Mac that was not chosen.
+          error = EXPIRED;
+          paint();
+          return;
+        } else if (
           info.cleanupPending ||
           info.blocked ||
           (info.active && !info.remembered) ||
@@ -284,6 +423,43 @@ export function startOrcaPanel(
           if (!info.cleanupPending && !info.blocked) schedule('status', 2500);
           return;
         }
+      }
+      if (action === 'select' && id) {
+        // A second session always starts in a new document. A dropped Mac is checked first, then reloaded into.
+        if (opened && !waiting) {
+          reloadForMachine(id);
+          return;
+        }
+        const name =
+          waiting?.label ??
+          overview?.machines?.find((machine) => machine.id === id)?.label ??
+          (view?.state === 'pending' ? view.label : undefined);
+        if (overview) {
+          opening = id;
+          paint();
+        }
+        const { view: next, bootstrap } = splitBootstrap(await call<Reply>('select', id));
+        if (turn !== epoch) return;
+        if (next.state === 'ready') {
+          // Only the Mac that was asked for, and never a local one in place of a dropped remote one.
+          if (!isSelection(next, id) || (waiting && next.local)) throw Error();
+          if (opened) {
+            reloadForMachine(id);
+            return;
+          }
+          overview = opening = undefined;
+          enter(next, bootstrap);
+        } else if (next.state === 'pending') {
+          overview = opening = undefined;
+          view = next;
+          paint();
+          schedule('select', 4500, id);
+        } else if (waiting && next.state === 'unavailable') {
+          view = undefined;
+          paint();
+          schedule('select', 12000, id);
+        } else showOverview(openFailure(next.state, name));
+        return;
       }
       if (action === 'devices') {
         const list = await call<{ devices: Choice[] }>('devices');
@@ -306,6 +482,17 @@ export function startOrcaPanel(
         if (state.active || state.remembered || state.cleanupPending || state.blocked) {
           paint();
           if (!state.cleanupPending && !state.blocked) schedule('status', 2500);
+          return;
+        }
+        if (fleet) {
+          view = undefined;
+          if (wasWaiting) showOverview();
+          else {
+            access = true;
+            paint();
+            // A fresh host can accept a viewer while this screen is open.
+            schedule('status', 2500);
+          }
           return;
         }
         action = wasWaiting ? 'open' : 'scan';
@@ -334,6 +521,12 @@ export function startOrcaPanel(
       if (next.state === 'unavailable' && action !== 'scan') schedule('open', 12000);
     } catch {
       if (turn !== epoch) return;
+      if (action === 'select') {
+        const name =
+          waiting?.label ?? overview?.machines?.find((machine) => machine.id === id)?.label;
+        showOverview(name ? `Couldn’t open ${name}. Choose it again from the list.` : EXPIRED);
+        return;
+      }
       if (action === 'choose') view = { state: 'choose', hosts: [] };
       error = 'Could not complete the request. Check Orca and Tailscale on both Macs.';
       if (['stop', 'approve', 'allow', 'cleanup', 'manage', 'retry-storage'].includes(action)) {
@@ -345,6 +538,11 @@ export function startOrcaPanel(
           if (turn !== epoch) return;
           error = 'Check the sharing status on the data Mac before continuing.';
         }
+      }
+      if (fleet && action !== 'open') {
+        // Retry only the status read, never an interrupted access change.
+        access = true;
+        schedule('status', 2500);
       }
       paint();
     } finally {

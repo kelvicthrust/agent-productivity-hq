@@ -11,11 +11,11 @@ import {
   type Operation,
 } from '../../src/shared/orca-request.ts';
 import { listViewers, resolveDataMac, viewerTicket } from './device.ts';
-import { readEnrollmentNonce, type OrcaInventory } from './discovery.ts';
+import { readEnrollmentNonce, samePairing, type OrcaInventory, type Pairing } from './discovery.ts';
 import { isUuid, signEnrollment, type Enrollment } from './enrollment.ts';
 import { batchReads, cancellable, checkedReply, createRemoteSession } from './remote-session.ts';
 import { signOperation, validBootstrap } from './request-grant.ts';
-import { candidateOrcaHost, orcaBinding, type OrcaBinding } from './selection.ts';
+import { candidateOrcaHost, orcaBinding, targetOrcaHost, type OrcaBinding } from './selection.ts';
 
 type Ports = {
   version: string;
@@ -24,6 +24,9 @@ type Ports = {
   status(): Promise<unknown>;
   read(): Promise<unknown>;
   save(binding: OrcaBinding): Promise<void>;
+  // Connect to this listed pairing only. read and save must hold its own pin.
+  target?: Pairing;
+  inspect?(identity: string): Promise<'fresh' | 'existing' | 'conflict'>;
   readNonce?: typeof readEnrollmentNonce;
   enroll?: (
     input: Enrollment,
@@ -212,8 +215,15 @@ function sameChoice(a: Choice, b: Choice) {
   );
 }
 
-function preflight(inventory: OrcaInventory, status: unknown, preference: unknown) {
-  const candidate = candidateOrcaHost(inventory, preference);
+function preflight(
+  inventory: OrcaInventory,
+  status: unknown,
+  preference: unknown,
+  target?: Pairing,
+) {
+  const candidate = target
+    ? targetOrcaHost(inventory, preference, target)
+    : candidateOrcaHost(inventory, preference);
   if (candidate.state !== 'candidate') return candidate;
   const { host, saved } = candidate;
   const route = resolveDataMac(host, status, Date.now());
@@ -266,6 +276,7 @@ function preflight(inventory: OrcaInventory, status: unknown, preference: unknow
 export function createViewer(ports: Ports) {
   const { version } = ports;
   if (typeof version !== 'string' || !version.trim()) throw Error();
+  const listed = ports.target && { ...ports.target };
   let offered = new Map<string, Choice>();
   let current: ReturnType<typeof createRemoteSession> | undefined;
   let active: AbortController | undefined;
@@ -307,6 +318,8 @@ export function createViewer(ports: Ports) {
   ): Promise<ViewerState> {
     caller.throwIfAborted();
     if (closed) throw new DOMException('Viewer closed', 'AbortError');
+    // A targeted viewer connects by scanning. A manual choice could replace its pin.
+    if (listed && action !== 'scan') return { state: 'unverified', hosts: [] };
     active?.abort();
     current?.close();
     current = undefined;
@@ -330,6 +343,8 @@ export function createViewer(ports: Ports) {
       const { inventory, status, saved } = await snapshot(signal);
       signal.throwIfAborted();
       for (const host of inventory.hosts) {
+        // A targeted viewer never offers or names another row.
+        if (listed && !samePairing(host, listed)) continue;
         const one = preflight({ complete: true, hosts: [host] }, status, null);
         if (one.state !== 'candidate') continue;
         const key = randomUUID();
@@ -341,7 +356,7 @@ export function createViewer(ports: Ports) {
         });
       }
       if (action === 'list') return { state: 'choose', hosts };
-      const selected = preflight(inventory, status, expected?.binding ?? saved);
+      const selected = preflight(inventory, status, expected?.binding ?? saved, listed);
       if (selected.state !== 'candidate') return { state: selected.state, hosts };
       const { choice } = selected;
       if (expected && !sameChoice(expected, choice)) return { state: 'changed', hosts };
@@ -349,10 +364,19 @@ export function createViewer(ports: Ports) {
       if (!key) return { state: 'changed', hosts };
       const { route, binding, label } = choice;
       const target = { version, hostId: route.identity, viewerId: route.viewerId };
+      async function inspectNew(stop: AbortSignal) {
+        if (!listed || !ports.inspect || saved !== null) return;
+        const state = await cancellable(ports.inspect(route.identity), stop);
+        stop.throwIfAborted();
+        if (state === 'conflict') deny('changed');
+        return state;
+      }
+      const identity = await inspectNew(signal);
+      signal.throwIfAborted();
       const publicKey = await cancellable(
         // A lost pinned key needs an explicit choice and manual approval.
         // Background reconnects must never silently generate a replacement.
-        (saved === null || (action === 'choose' && !resuming)
+        ((saved === null && identity !== 'existing') || (action === 'choose' && !resuming)
           ? viewerIdentity(ports.store)
           : loadKey(signal)
         ).then(
@@ -368,6 +392,8 @@ export function createViewer(ports: Ports) {
       let enrolling = false;
 
       function uniquePairing(devices: OrcaInventory, network: unknown) {
+        // Every check already holds a target to its own row and Mac.
+        if (listed) return true;
         const only = candidateOrcaHost(devices, null);
         return (
           only.state === 'candidate' &&
@@ -378,11 +404,12 @@ export function createViewer(ports: Ports) {
 
       async function check(stop: AbortSignal) {
         stop.throwIfAborted();
+        if (preference === null) await inspectNew(stop);
         const [fresh, keys] = await Promise.all([snapshot(stop), loadKey(stop)]);
         stop.throwIfAborted();
         if (keys.publicKey !== publicKey || !isDeepStrictEqual(fresh.saved, preference))
           deny('changed');
-        const now = preflight(fresh.inventory, fresh.status, binding);
+        const now = preflight(fresh.inventory, fresh.status, binding, listed);
         if (now.state !== 'candidate') deny(now.state);
         if (!sameChoice(now.choice, choice)) deny('changed');
         if (enrolling && !uniquePairing(fresh.inventory, fresh.status)) deny('unverified');

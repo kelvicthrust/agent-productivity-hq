@@ -195,7 +195,7 @@ it('answers a single verified callback and releases Serve before the held socket
   expect(server.closeAllConnections).toHaveBeenCalledOnce();
 });
 
-it('requires both identities and a unique eligible peer before opening', async () => {
+it('requires both identities and an unambiguous expected host before opening', async () => {
   const { route, answer, ports } = setup();
   const other = {
     ...host,
@@ -207,13 +207,36 @@ it('requires both identities and a unique eligible peer before opening', async (
   for (const value of [
     { ...status, Self: { ...self, ID: randomUUID() } },
     { ...status, Peer: { other } },
-    { ...status, Peer: { host, other } },
-    { ...status, Peer: { host: { ...host, UserID: 9 } } },
+    { ...status, Peer: { host, other: { ...other, TailscaleIPs: host.TailscaleIPs } } },
+    { ...status, Peer: { host, other: { ...other, ID: host.ID } } },
+    { ...status, Peer: { host: { ...host, UserID: 9 }, other } },
   ]) {
     ports.status.mockResolvedValueOnce(value);
     await expect(route.enroll(input, answer, vi.fn(), signal)).rejects.toThrow();
   }
   expect(ports.openRoute).not.toHaveBeenCalled();
+});
+
+it('answers only the expected host while other peers are present and changing', async () => {
+  const { route, answer, ports, post } = setup();
+  const other = {
+    ...host,
+    NodeID: 4,
+    ID: randomUUID(),
+    DNSName: 'other.test.ts.net.',
+    TailscaleIPs: ['100.65.0.3'],
+  };
+  ports.status.mockResolvedValue({ ...status, Peer: { host, other } });
+  const confirm = async () => {
+    expect((await post({ 'x-forwarded-for': other.TailscaleIPs })).status).not.toBe(200);
+    // An unrelated peer leaving is not identity drift.
+    ports.status.mockResolvedValue(status);
+    return post();
+  };
+  await expect(route.enroll(input, answer, confirm, signal)).resolves.toMatchObject({
+    status: 200,
+  });
+  expect(answer).toHaveBeenCalledExactlyOnceWith(probe);
 });
 
 it('rejects forged headers, wrong paths and malformed frames without signing', async () => {

@@ -6,7 +6,7 @@ import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import { isUuid } from './enrollment.ts';
 
-type Pairing = {
+export type Pairing = {
   id: string;
   label: string;
   pairingRevision: number;
@@ -198,6 +198,42 @@ function pairings(reply: unknown, hosts: Record<string, unknown>[]) {
   });
 }
 
+/** Everything a listing says about one pairing, apart from its editable name. */
+export function samePairing(a: Pairing, b: Pairing) {
+  return (
+    a.id === b.id &&
+    a.pairingRevision === b.pairingRevision &&
+    a.pairedDeviceId === b.pairedDeviceId &&
+    a.installationId === b.installationId &&
+    a.runtimeId === b.runtimeId &&
+    a.tailnetHost === b.tailnetHost
+  );
+}
+
+async function localPairings(run: Run, stop: AbortSignal) {
+  // Both lists only read this Mac's pairing store, so read them together and let both
+  // settle. The async wrapper also turns a synchronous launch failure into a rejection.
+  const list = async (kind: 'host' | 'environment') => run([kind, 'list', '--json'], stop);
+  const [hostList, environmentList] = await Promise.allSettled([list('host'), list('environment')]);
+  stop.throwIfAborted();
+  if (hostList.status === 'rejected' || environmentList.status === 'rejected') throw Error();
+  const hosts = rows(hostList.value, 'hosts');
+  return { hosts, entries: pairings(environmentList.value, hosts) };
+}
+
+/** This Mac's pairing store only. An empty list means no paired Macs; a failed read throws. */
+export async function listPairings(signal: AbortSignal, run: Run = runOrca): Promise<Pairing[]> {
+  signal.throwIfAborted();
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+  try {
+    return (await localPairings(run, stop)).entries;
+  } catch {
+    signal.throwIfAborted();
+    // Child process errors can carry stdout, stderr and the full command line.
+    throw Error();
+  }
+}
+
 function commit(value: unknown) {
   return typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value);
 }
@@ -294,27 +330,21 @@ async function localInstallation(run: Run, signal: AbortSignal, version: string)
   return installation(await run(['plugin', 'list', '--json'], signal), version);
 }
 
-/** Worker-only discovery. A compatible install is neither a device grant nor a live HQ service. */
+/** Worker-only discovery. A compatible install is neither a device grant nor a live HQ service.
+ * With a target, only that unchanged pairing is probed. The other rows are returned unprobed
+ * so the caller can detect conflicts; they are not candidates and are never shown.
+ */
 export async function discoverOrcaHosts(
   version: string,
   run: Run = runOrca,
   signal?: AbortSignal,
+  target?: Pairing,
 ): Promise<OrcaInventory> {
   signal?.throwIfAborted();
   const timeout = AbortSignal.timeout(15_000);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    // Both lists only read this Mac's pairing store, so read them together and let both
-    // settle. The async wrapper also turns a synchronous launch failure into a rejection.
-    const list = async (kind: 'host' | 'environment') => run([kind, 'list', '--json'], stop);
-    const [hostList, environmentList] = await Promise.allSettled([
-      list('host'),
-      list('environment'),
-    ]);
-    stop.throwIfAborted();
-    if (hostList.status === 'rejected' || environmentList.status === 'rejected') throw Error();
-    const hosts = rows(hostList.value, 'hosts');
-    const entries = pairings(environmentList.value, hosts);
+    const { hosts, entries } = await localPairings(run, stop);
     if (!entries.length) {
       stop.throwIfAborted();
       return { complete: true, hosts: [] };
@@ -322,10 +352,12 @@ export async function discoverOrcaHosts(
     const local = await localInstallation(run, stop, version);
     if (local.status !== 'installed') throw Error();
     const results: OrcaHost[] = [];
+    // A slow or offline sibling must not delay a targeted check.
+    const probed = target ? entries.filter((entry) => samePairing(entry, target)) : entries;
     // Limit concurrent CLI processes without truncating the inventory.
-    for (let i = 0; i < entries.length; i += 4) {
+    for (let i = 0; i < probed.length; i += 4) {
       stop.throwIfAborted();
-      const probes = entries.slice(i, i + 4).map(async (entry): Promise<OrcaHost> => {
+      const probes = probed.slice(i, i + 4).map(async (entry): Promise<OrcaHost> => {
         let reply;
         try {
           reply = await run(['plugin', 'list', '--environment', entry.id, '--json'], stop);
@@ -335,8 +367,10 @@ export async function discoverOrcaHosts(
         try {
           const remote = installation(reply, version);
           if (remote.status !== 'installed') return { ...entry, status: remote.status };
-          if (remote.pluginKey !== local.pluginKey || remote.contentHash !== local.contentHash)
-            return { ...entry, status: 'unverified' };
+          if (remote.pluginKey !== local.pluginKey) return { ...entry, status: 'unverified' };
+          // Same version, different files. Only a targeted check names it.
+          if (remote.contentHash !== local.contentHash)
+            return { ...entry, status: target ? 'incompatible' : 'unverified' };
           return {
             ...entry,
             status: 'installed',
@@ -351,12 +385,17 @@ export async function discoverOrcaHosts(
     }
     // The CLI also accepts names. Do not keep results if an ID was removed or re-paired mid-scan.
     stop.throwIfAborted();
-    const after = pairings(await list('environment'), hosts);
+    const after = pairings(await run(['environment', 'list', '--json'], stop), hosts);
     if (JSON.stringify(entries) !== JSON.stringify(after)) throw new Error();
     stop.throwIfAborted();
     return {
       complete: results.every(({ status }) => status !== 'unavailable' && status !== 'unverified'),
-      hosts: results,
+      hosts: target
+        ? entries.map(
+            (entry): OrcaHost =>
+              results.find(({ id }) => id === entry.id) ?? { ...entry, status: 'unavailable' },
+          )
+        : results,
     };
   } catch {
     signal?.throwIfAborted();

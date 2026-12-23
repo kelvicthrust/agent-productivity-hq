@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import type { OrcaHost, OrcaInventory } from '../../plugins/orca-agent-productivity/discovery.ts';
 import { verifyEnrollment } from '../../plugins/orca-agent-productivity/enrollment.ts';
 import { createViewer } from '../../plugins/orca-agent-productivity/viewer.ts';
+import { viewerPins } from '../../plugins/orca-agent-productivity/viewer-pins.ts';
 import { createRequestGrant } from '../../plugins/orca-agent-productivity/request-grant.ts';
 import type { OrcaBinding } from '../../plugins/orca-agent-productivity/selection.ts';
 
@@ -91,7 +92,7 @@ function fixture() {
     }),
   };
   const wire: { options: RequestOptions; frame: unknown }[] = [];
-  let grant: ReturnType<typeof createRequestGrant>;
+  const grants = new Map<string, ReturnType<typeof createRequestGrant>>();
   const intercept = vi.fn<() => FakeReply | undefined>();
   const verify = vi.fn<() => Promise<void>>(async () => {});
   request.mockImplementation((options: RequestOptions, respond: (stream: Readable) => void) => {
@@ -102,16 +103,22 @@ function fixture() {
         wire.push({ options, frame });
         const override = intercept();
         let body: unknown;
-        if (options.path === '/challenge') {
-          grant ??= createRequestGrant(
-            { hostId: 'nHost', viewerId: 'nViewer', version },
-            createPublicKey({
-              type: 'spki',
-              format: 'der',
-              key: Buffer.from(frame.publicKey, 'base64url'),
-            }),
+        const address = String(options.hostname);
+        if (options.path === '/challenge' && !grants.has(address)) {
+          const hostId = address === '100.65.1.3' ? 'nOther' : 'nHost';
+          grants.set(
+            address,
+            createRequestGrant(
+              { hostId, viewerId: 'nViewer', version },
+              createPublicKey({
+                type: 'spki',
+                format: 'der',
+                key: Buffer.from(frame.publicKey, 'base64url'),
+              }),
+            ),
           );
         }
+        const grant = grants.get(address)!;
         if (override) body = null;
         else if (options.path === '/challenge' || options.path === '/enroll') {
           body = { challenge: grant.challenge() };
@@ -812,4 +819,192 @@ it('bounds a fresh bootstrap retry to a pending choice and never repeats a write
   expect((await viewer.choose(result.id!, signal)).state).toBe('unverified');
   expect(wire).toHaveLength(6);
   expect(wire[3]!.frame).not.toEqual(wire[5]!.frame);
+});
+
+const office: OrcaHost = {
+  ...mini,
+  id: '35b2ee83-0095-491b-9635-467b8c50ce42',
+  label: 'Office',
+  runtimeId: 'runtime-two',
+  installationId: 'installation-two',
+  pairedDeviceId: 'device-two',
+  tailnetHost: 'other.example.ts.net',
+};
+const officeMac = {
+  ...mac,
+  ID: 'nOther',
+  NodeID: 103,
+  DNSName: 'other.example.ts.net.',
+  TailscaleIPs: ['100.65.1.3'],
+};
+const twoMacs = { ...status, Peer: { mac, officeMac } };
+
+function memory() {
+  const data = new Map<string, unknown>();
+  return {
+    get: async (key: string) => structuredClone(data.get(key) ?? null),
+    set: async (key: string, value: unknown) => {
+      data.set(key, structuredClone(value));
+    },
+  };
+}
+
+function multiple() {
+  const base = fixture();
+  base.io.inventory.mockResolvedValue({ complete: true, hosts: [mini, office] });
+  base.io.status.mockResolvedValue(twoMacs);
+  const pins = viewerPins(memory());
+  const open = (target: OrcaHost) =>
+    createViewer({ ...base.io, target, ...pins.forTarget(target) });
+  return { ...base, pins, open };
+}
+
+it('connects and pins each listed Mac separately while others stay eligible', async () => {
+  const { open, pins } = multiple();
+  const first = await open(mini).scan(signal);
+  expect(first).toMatchObject({ state: 'ready', label: 'Desk', bootstrap: JSON.stringify(boot) });
+  expect(first.hosts.map(({ label }) => label)).toEqual(['Desk']);
+  expect(await open(office).scan(signal)).toMatchObject({ state: 'ready', label: 'Office' });
+  expect((await open(mini).scan(signal)).state).toBe('ready');
+  expect(await pins.forTarget(mini).read()).toEqual(binding);
+  expect(await pins.forTarget(office).read()).toMatchObject({ id: office.id, identity: 'nOther' });
+});
+
+it('keeps one Mac usable while another is offline', async () => {
+  const { io, open, wire } = multiple();
+  io.inventory.mockResolvedValue({
+    complete: false,
+    hosts: [mini, { ...office, status: 'unavailable' }],
+  });
+  io.status.mockResolvedValue({
+    ...status,
+    Peer: { mac, officeMac: { ...officeMac, Online: false } },
+  });
+  expect((await open(mini).scan(signal)).state).toBe('ready');
+  expect((await open(office).scan(signal)).state).toBe('unavailable');
+  expect(wire.every(({ options }) => options.hostname === '100.65.1.2')).toBe(true);
+});
+
+it('enrolls a fresh target with another Mac present', async () => {
+  const { io, enroll, readNonce, probe, attempt } = automatic();
+  io.inventory.mockResolvedValue({ complete: true, hosts: [mini, office] });
+  io.status.mockResolvedValue(twoMacs);
+  enroll.mockImplementationOnce(async (_input, answer, confirm, stop) => {
+    await answer(probe);
+    return confirm(stop);
+  });
+  const viewer = createViewer({ ...io, enroll, readNonce, target: mini });
+  expect((await viewer.scan(signal)).state).toBe('ready');
+  expect(readNonce).toHaveBeenCalledExactlyOnceWith(
+    mini.id,
+    'local.agent-productivity-hq',
+    attempt,
+    expect.any(AbortSignal),
+  );
+  expect(io.save).toHaveBeenCalledExactlyOnceWith(binding);
+});
+
+it.each([
+  { tailnetHost: '100.65.1.2' },
+  { tailnetHost: 'mini.example.ts.net' },
+  { installationId: 'installation-one' },
+  { pairedDeviceId: 'device-one' },
+  { runtimeId: 'runtime-one' },
+  { id: mini.id },
+])('refuses a target that another row also names (%o)', async (alias) => {
+  const { io, wire } = multiple();
+  io.inventory.mockResolvedValue({
+    complete: true,
+    hosts: [mini, { ...office, status: 'unavailable', ...alias }],
+  });
+  expect((await createViewer({ ...io, target: mini }).scan(signal)).state).toBe('unverified');
+  expect(wire).toHaveLength(0);
+  expect(io.save).not.toHaveBeenCalled();
+});
+
+it.each(['missing', 'disabled', 'incompatible', 'unverified', 'unavailable'] as const)(
+  'reports a %s target without choosing another Mac',
+  async (state) => {
+    const { io, wire } = multiple();
+    io.inventory.mockResolvedValue({
+      complete: false,
+      hosts: [{ ...mini, status: state }, office],
+    });
+    expect((await createViewer({ ...io, target: mini }).scan(signal)).state).toBe(state);
+    expect(wire).toHaveLength(0);
+  },
+);
+
+it('refuses a changed or removed target, a foreign pin and any manual choice', async () => {
+  const { io, wire } = multiple();
+  const viewer = createViewer({ ...io, target: mini });
+  io.inventory.mockResolvedValueOnce({
+    complete: true,
+    hosts: [{ ...mini, pairingRevision: 13 }, office],
+  });
+  expect(await viewer.scan(signal)).toEqual({ state: 'changed', hosts: [] });
+  io.inventory.mockResolvedValueOnce({ complete: true, hosts: [office] });
+  expect(await viewer.scan(signal)).toEqual({ state: 'revoked', hosts: [] });
+  io.read.mockResolvedValue({ ...binding, id: office.id });
+  expect((await viewer.scan(signal)).state).toBe('changed');
+  io.read.mockResolvedValue('local');
+  expect((await viewer.scan(signal)).state).toBe('unverified');
+  expect((await viewer.choose('any', signal)).state).toBe('unverified');
+  expect((await viewer.list(signal)).state).toBe('unverified');
+  expect(wire).toHaveLength(0);
+  expect(io.save).not.toHaveBeenCalled();
+});
+
+it('stops replies once the connected target becomes ambiguous', async () => {
+  const { io, wire } = multiple();
+  const viewer = createViewer({ ...io, target: mini });
+  expect((await viewer.scan(signal)).state).toBe('ready');
+  io.inventory.mockResolvedValue({
+    complete: true,
+    hosts: [mini, { ...office, installationId: mini.installationId }],
+  });
+  await expect(viewer.request(refresh, caller)).rejects.toThrow();
+  expect(wire).toHaveLength(2);
+});
+
+it('drops a reply when an endpoint alias appears while it is awaited', async () => {
+  const { io, wire, intercept } = multiple();
+  const viewer = createViewer({ ...io, target: mini });
+  // Let the challenge through, then list the alias while the operation is in flight.
+  const aliasDuringOperation = () =>
+    intercept.mockReturnValueOnce(undefined).mockImplementationOnce(() => {
+      io.inventory.mockResolvedValue({
+        complete: true,
+        hosts: [mini, { ...office, status: 'unavailable', tailnetHost: '100.65.1.2' }],
+      });
+      return undefined;
+    });
+  aliasDuringOperation();
+  const first = await viewer.scan(signal);
+  expect(first.state).toBe('unverified');
+  expect(first).not.toHaveProperty('bootstrap');
+  expect(io.save).not.toHaveBeenCalled();
+  expect(wire).toHaveLength(2);
+  io.inventory.mockResolvedValue({ complete: true, hosts: [mini, office] });
+  expect((await viewer.scan(signal)).state).toBe('ready');
+  aliasDuringOperation();
+  await expect(viewer.request(refresh, caller)).rejects.toThrow();
+  expect(wire).toHaveLength(6);
+});
+
+it('blocks a new endpoint that resolves to another pin before any challenge', async () => {
+  const { pins, io, open, wire } = multiple();
+  await pins.forTarget(mini).save(binding);
+  const alias = { ...office, tailnetHost: mini.tailnetHost };
+  io.inventory.mockResolvedValue({ complete: true, hosts: [alias] });
+  expect((await open(alias).scan(signal)).state).toBe('changed');
+  expect(wire).toHaveLength(0);
+});
+it('never generates a fresh viewer key while another pairing is pinned', async () => {
+  const { pins, io, open, wire } = multiple();
+  await pins.forTarget(mini).save(binding);
+  const set = vi.spyOn(io.store, 'set');
+  expect((await open(office).scan(signal)).state).toBe('locked');
+  expect(set).not.toHaveBeenCalled();
+  expect(wire).toHaveLength(0);
 });

@@ -83,8 +83,8 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 Use the same **Agent HQ** build on both Macs. It contains the dashboard, its local service and
 the Orca worker. Orca Desktop 1.4.316 or later supplies the runtime. Use Apple Silicon macOS
-and matching builds. To keep a local dashboard private, select **Turn off automatic access**
-if offered, then choose **Use this Mac**.
+and matching builds. To keep a local dashboard private, open **Manage access** and turn off
+automatic access or revoke existing access. Select the **This Mac** card for local reports.
 
 ### Install the same build on both Macs
 
@@ -131,8 +131,8 @@ Never copy plugin secrets or delete your dashboard history to migrate.
 
 Leave Agent HQ on the data Mac and keep the existing Orca connection. Install the same build
 from the same source on the laptop, accept Orca’s installation prompt if shown and open HQ.
-The mini checks the new installation through Orca and private Tailscale HTTPS. With one eligible
-viewer and access still enabled on the mini, the laptop reconnects without a separate HQ prompt.
+The mini checks the new installation through Orca and private Tailscale HTTPS. With access still
+enabled on the mini for this laptop, the laptop reconnects without a separate HQ prompt.
 Confirm the mini’s name and a familiar project in **Overview**.
 
 If verification stops, check that the mini is still connected in Orca, both copies match,
@@ -143,22 +143,29 @@ on the data Mac. Reinstalling on the laptop cannot undo that decision.
 
 ### Open the dashboard on the viewing Mac
 
-For a fresh two-Mac setup, pair the mini in Orca on your MacBook first. Install Agent HQ
-on both Macs and open it on the MacBook. When the mini says **Ready for** your laptop,
-HQ is waiting for verification. You can leave that panel closed. On success the laptop
-shows the mini's name in the top bar. Check a known project in **Overview**. Choosing
-**Use this Mac** on the laptop deliberately switches to laptop records.
+Pair each data Mac in Orca on the viewing Mac first. Install the same HQ build on each
+and keep Orca running. Open **Agent HQ** on the laptop. You can leave the data Mac’s panel closed.
 
-**Automatic connection grants full dashboard access**, including account setup, settings,
-reviews, refresh and reset. The mini starts a private verification listener when it has
-no outgoing Orca pairings, no prior selection or grant and one eligible same-owner Mac.
-The laptop checks the paired Orca host and briefly answers a private HTTPS check. The
-mini grants access only after both checks succeed. The laptop keeps its own dashboard
-closed. Existing approved devices reconnect without another setup.
+1. Find **This Mac** first, followed by your paired Orca servers. A spinner means that Mac is still
+   loading. Each card uses its own reporting day and shows root sessions, recorded tokens by
+   provider, merged PRs authored by you and the last successful source sync. GitHub coverage can
+   overlap across Macs. Missing data stays distinct from zero.
+2. Select the mini’s card to open the mini’s HQ. You can finish setup there even if your laptop
+   has never collected data. Confirm the Mac name and a familiar project in **Overview**.
+3. Use the Mac name at the top to switch directly or return to **All machines**. Settings,
+   account sign-ins, refresh and reset affect the selected machine. If a remote fails to load,
+   HQ keeps that error with the remote. Choose the laptop’s own card for its local dashboard.
 
-On the mini, choose **Turn off automatic access** before verification or **Revoke access**
-afterward to keep it off across restarts. To connect again after withdrawal, use manual
-pairing. For a reinstall on the same laptop, follow the
+**Automatic connection grants full dashboard access** when the cards load, including account
+setup, settings, reviews, refresh and reset. Each fresh data Mac with no outgoing Orca pairings,
+prior selection or prior grant can verify a same-owner Mac privately. The laptop checks the
+specific Orca pairing and briefly answers a private HTTPS check. Each data Mac grants access
+to the first viewer to complete verification. Additional eligible machines may be online.
+A laptop can use several data Macs, but each data Mac remembers only one viewer.
+
+On each data Mac, open **Manage access** and choose **Turn off automatic access** before verification
+or **Revoke access** afterward to keep it off across restarts. To connect again after withdrawal,
+use manual pairing. For a reinstall on the same laptop, follow the
 [automatic recovery steps](#reinstall-on-the-same-viewing-mac).
 
 ### Pair manually
@@ -168,7 +175,7 @@ Before switching laptops, open Agent HQ on the mini and select the Mac name if t
 is open. Choose **Revoke access** for the previous laptop, or **Turn off automatic access**
 if the mini is waiting for verification. Wait for sharing to stop.
 
-1. On the Mac mini, open **Agent HQ → Share this Mac’s dashboard**. If the dashboard is
+1. On the Mac mini, open **Agent HQ → Manage access → Share this Mac’s dashboard**. If the dashboard is
    already open, select the Mac name in its top bar first. Choose **Pair with** your MacBook.
 2. Within 15 minutes, open **Agent HQ** on the MacBook. Pick the mini if several Macs are
    available. Compare the two fingerprints yourself. Only if they match, select
@@ -188,7 +195,7 @@ This check does not revoke a remembered grant.
 If the mini sleeps, leave it selected. HQ retries when the connection returns. A failed write may
 have completed, so check the latest state before repeating it. For incompatible versions, update
 both copies. A different physical Mac cannot inherit the previous laptop’s permission.
-Use **Use this Mac** only to switch deliberately to local records.
+To see local records, choose the **This Mac** card.
 
 ### Try the Orca development panel
 
