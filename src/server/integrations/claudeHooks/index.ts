@@ -186,7 +186,11 @@ export function createClaudeHooks(options: ClaudeHooksOptions): ClaudeHooks {
   const nodeUsable = options.nodeUsable ?? nodeIsUsable;
   // The command HQ writes, and recognises: one description (command.ts). A path it cannot quote and read back means no command at all,
   // and nothing is ever written for it (`unsupported_path`).
-  const description = { node, script: paths.script };
+  const description = {
+    node,
+    script: paths.script,
+    electron: !!process.versions['electron'] && node === process.execPath,
+  };
   const command: string | null = isSupportedCommand(description)
     ? renderHookCommand(description)
     : null;

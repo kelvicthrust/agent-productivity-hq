@@ -4,8 +4,12 @@ import { orcaBuildOptions } from '../../scripts/pack-orca.ts';
 
 const target = 'user@sample-host.example.ts.net';
 
-it('separates the explicit remote build from the local default', () => {
-  const local = orcaBuildOptions([]);
+it('uses one unpinned universal build and isolates explicit legacy targets', () => {
+  const universal = orcaBuildOptions([]);
+  expect(universal.universal).toBe(true);
+  expect(basename(universal.outDir)).toBe('orca-universal');
+  expect(universal.sshTarget).toBeUndefined();
+  const local = orcaBuildOptions(['--local-helper']);
   expect(basename(local.outDir)).toBe('orca');
   expect(local.sshTarget).toBeUndefined();
   const remote = orcaBuildOptions(['--ssh', target]);

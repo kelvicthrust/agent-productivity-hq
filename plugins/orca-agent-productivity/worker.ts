@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { userInfo } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { isAbsolute, join } from 'node:path';
 import {
   type Caller,
@@ -104,8 +105,25 @@ function replyFrom(line: Buffer) {
   return { id, reply: { status, body } };
 }
 
-function session(version: string, target: string, detach: () => void) {
-  const child = connect(version, target);
+type Embedded = { remote: boolean; signal: AbortSignal };
+function embeddedConnector() {
+  const { homedir, username } = userInfo();
+  const dir = fileURLToPath(new URL('./host/', import.meta.url));
+  return spawn(process.execPath, [join(dir, 'bin', 'orca-host.js')], {
+    cwd: dir,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: {
+      HOME: homedir,
+      USER: username,
+      PATH:
+        join(homedir, '.local/bin') +
+        ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+      ELECTRON_RUN_AS_NODE: '1',
+    },
+  });
+}
+function session(version: string, target: string, detach: () => void, embedded?: Embedded) {
+  const child = embedded ? embeddedConnector() : connect(version, target);
   const pending = new Map<number, Pending>();
   let idle: NodeJS.Timeout | undefined;
   let closed = false;
@@ -121,6 +139,7 @@ function session(version: string, target: string, detach: () => void) {
   function close() {
     if (closed) return;
     closed = true;
+    embedded?.signal.removeEventListener('abort', close);
     detach();
     clearTimeout(idle);
     for (const call of pending.values()) call.finish();
@@ -140,6 +159,7 @@ function session(version: string, target: string, detach: () => void) {
     else if ([...pending.values()].every(({ signal }) => signal.aborted)) close();
   }
 
+  embedded?.signal.addEventListener('abort', close, { once: true });
   child.on('error', close);
   child.once('exit', onExit);
   child.once('close', onExit);
@@ -199,18 +219,25 @@ function session(version: string, target: string, detach: () => void) {
     });
 }
 
-export function createWorkerHandler(version: string, target: string) {
+export function createWorkerHandler(version: string, target: string, embedded?: Embedded) {
   let active: ReturnType<typeof session> | undefined;
   let sequence = 0;
   return async (input: unknown, caller: Caller) => {
     try {
+      embedded?.signal.throwIfAborted();
       const request = operation(input, caller);
       const id = ++sequence;
-      const line = JSON.stringify({ id, version, remote: target !== '', request }) + '\n';
+      const line =
+        JSON.stringify({ id, version, remote: embedded?.remote ?? target !== '', request }) + '\n';
       if (!Number.isSafeInteger(id) || Buffer.byteLength(line) > REQUEST_LIMIT) throw new Error();
-      active ??= session(version, target, () => {
-        active = undefined;
-      });
+      active ??= session(
+        version,
+        target,
+        () => {
+          active = undefined;
+        },
+        embedded,
+      );
       return await active(id, line, caller.signal);
     } catch {
       throw new Error('Agent Productivity HQ is unavailable.');

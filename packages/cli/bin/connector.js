@@ -1,5 +1,5 @@
 import { fork } from 'node:child_process';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { childEnvironment } from '../runtime/app/src/server/lib/child-environment.js';
 import { loadConfig } from '../runtime/app/src/server/lib/config.js';
@@ -7,6 +7,14 @@ import { contactControl, contactPlugin, pluginRole, readControl } from './local-
 import { existingService } from './reuse.js';
 import { createIntent, finishIntent } from './launch-intent.js';
 import { packageVersion } from './runtime.js';
+
+// Only the worker-launched helper needs to repeat Electron's Node bootstrap
+// for its fork. Consume the switch before discovery can launch any other tool.
+const electronHelper =
+  process.argv[1] === join(import.meta.dirname, 'orca-host.js') &&
+  process.versions.electron !== undefined &&
+  process.env.ELECTRON_RUN_AS_NODE === '1';
+delete process.env.ELECTRON_RUN_AS_NODE;
 
 export function checkPlatform() {
   const match = /^(\d+)\.(\d+)\.\d+$/.exec(process.versions.node);
@@ -19,7 +27,7 @@ export function checkPlatform() {
   }
 }
 
-async function launch(intent) {
+async function launch(intent, role) {
   const { service, dataDir, port, id } = intent;
   const env = childEnvironment({
     ...process.env,
@@ -28,6 +36,8 @@ async function launch(intent) {
   });
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
+  delete env.ELECTRON_RUN_AS_NODE;
+  if (electronHelper && role === 'orca') env.ELECTRON_RUN_AS_NODE = '1';
   let child;
   try {
     child = fork(service, intent.terminal ? [id] : [id, '--plugin'], {
@@ -92,7 +102,7 @@ async function openOrStart(config, role) {
   if (existing) return existing;
 
   const intent = await createIntent(config, version, role === null);
-  const result = await launch(intent);
+  const result = await launch(intent, role);
   if (result.kind === 'ready') {
     const control = readControl(intent.dataDir, version);
     if (result.launchId === intent.id && control?.launchId === intent.id) {

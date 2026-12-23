@@ -227,13 +227,22 @@ A source checkout keeps its foreground process and Ctrl+C lifecycle.
 
 ### Orca data host
 
-The [Orca worker](plugins/orca-agent-productivity/worker.ts) runs on the viewing desktop. Each build
-uses either a local helper or one pinned SSH destination. The remote build never opens the local
-helper, even if a local workspace is selected or the network fails. The [host installer](packages/cli/bin/install-orca.js)
-pins a matching executable, runtime, data directory and port. SSH forwards only standard input and
-output to the same [connector](packages/cli/bin/orca-host.js) that local Orca uses. The service
-receives [allowlisted Orca operations](docs/tech/local-api.md#orca-panel-connection) on its private
-socket. No additional network listener, passcode, service login or database copy is needed.
+The [universal worker](plugins/orca-agent-productivity/universal.ts) runs on each desktop.
+The data Mac owns the service and its SQLite lease. The [packer](scripts/pack-orca-runtime.ts)
+stages a JS runtime and dependency notices beside the panel. The embedded connector starts under
+Orca’s Electron Node mode. It verifies the embedded inventory and reuses the same private control
+protocol as Terminal and Paseo. The [Keychain adapter](plugins/orca-agent-productivity/keychain.mjs)
+uses Security.framework through a fixed JXA program with request values on stdin. Only the
+existing GitHub and Work Review items are in scope. Other distributions retain their native binding.
+
+The [viewer](plugins/orca-agent-productivity/viewer.ts) discovers eligible paired environments
+before choosing a destination. Remote access requires a separate approval on the
+[data host](plugins/orca-agent-productivity/data-host.ts) and a verified device key. It uses
+[bounded operations](docs/tech/local-api.md#orca-panel-connection) over a dedicated private
+Tailscale Serve route. The local service remains on loopback. The panel never supplies a network
+destination. A new selection invalidates pending requests and clears the old view.
+[Legacy builds](docs/delivery/setup.md#legacy-helper-builds) can still use a local helper or
+a pinned SSH target with the same standard-input protocol.
 
 ### Annotated tree (proposed; nothing exists yet)
 

@@ -27,7 +27,9 @@ export const HOOK_PATH_MAX = 1024;
 /** The longest command HQ recognises: two copies of each of two longest paths, quoted, and the fixed words around them. */
 const COMMAND_MAX = 4 * HOOK_PATH_MAX * 4 + 256;
 
+const ELECTRON = '/usr/bin/env ELECTRON_RUN_AS_NODE=1 ';
 export interface HookCommand {
+  electron?: boolean;
   node: string;
   script: string;
 }
@@ -58,11 +60,11 @@ function quote(path: string): string {
 }
 
 /** The command for `command`. Throws for a path `isSupportedPath` refuses: check first (nothing unsupported is ever written). */
-export function renderHookCommand({ node, script }: HookCommand): string {
+export function renderHookCommand({ node, script, electron }: HookCommand): string {
   if (!isSupportedPath(node) || !isSupportedPath(script))
     throw new Error('a path HQ cannot put in a command');
   const q = { node: quote(node), script: quote(script) };
-  return `${HOOK_MARKER} if [ -x ${q.node} ] && [ -f ${q.script} ]; then ${q.node} ${q.script}; fi`;
+  return `${HOOK_MARKER} if [ -x ${q.node} ] && [ -f ${q.script} ]; then ${electron ? ELECTRON : ''}${q.node} ${q.script}; fi`;
 }
 
 export const buildHookCommand = (node: string, script: string): string =>
@@ -128,9 +130,10 @@ export function parseHookCommand(command: unknown): HookCommand | null {
   if (node === null || !reader.literal(' ] && [ -f ')) return null;
   const script = reader.word();
   if (script === null || !reader.literal(' ]; then ')) return null;
+  const electron = reader.literal(ELECTRON);
   if (reader.word() === null || !reader.literal(' ') || reader.word() === null) return null;
   if (!reader.literal('; fi') || !reader.atEnd()) return null;
-  const found = { node, script };
+  const found = electron ? { node, script, electron } : { node, script };
   if (!isSupportedCommand(found)) return null;
   return renderHookCommand(found) === command ? found : null;
 }

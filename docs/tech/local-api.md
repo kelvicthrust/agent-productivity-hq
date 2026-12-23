@@ -40,10 +40,10 @@ the dashboard API.
 ### Orca panel connection
 
 The normal-mode service accepts the authenticated Orca role over the private control socket.
-The local helper and SSH session relay newline-delimited JSON. Each request pairs a positive,
+The embedded connector, local helper and legacy SSH session relay newline-delimited JSON. Each request pairs a positive,
 increasing `id` with the build's `version`, a `remote` boolean and a `request` containing
 the method, relative URL and optional serialized JSON body. A missing or mismatched version closes
-the connection before dispatch. Only the worker chooses the mode from the packaged destination.
+the connection before dispatch. The data worker sets remote mode for every paired request before forwarding it.
 Success pairs the ID with status and body. An invalid operation returns only its ID and an error flag.
 Malformed frames, repeated IDs, too many in-flight operations or oversized frames close the connection.
 
@@ -53,7 +53,19 @@ The [worker and data host](../../src/shared/orca-request.ts) enforce the same st
 process with browser access still closed unless Terminal opens it. The Orca channel cannot request
 a Paseo ticket, attach a remote share, ingest hook events or send service control commands.
 An interrupted write may already have been accepted. Read the resulting state before trying again.
-The remote host is selected at build time, never from a message, client storage or active workspace.
+The universal panel starts with `hq.connection`. An opaque choice refers to a worker-discovered
+Orca environment. The worker binds `hq.request` to the current panel instance and data session.
+The viewer checks its saved pairing, installation, device and account identity. Only the legacy
+SSH build pins a destination at build time.
+
+The host opens a private HTTPS route on port 44691 only for pairing or a remembered grant.
+The loopback adapter verifies the selected device and owner using Tailscale status and WhoIs.
+A signed bootstrap proves possession of the proposed key. Until the owner confirms its fingerprint,
+the adapter returns only pairing status, with no dispatch. Each operation uses a fresh challenge
+and an Ed25519 signature scoped to version, host, viewer and validated request. The worker
+checks the current protected grant before dispatch. Revoke clears the enable flag and invalidates
+the encrypted record independently. Existing live grants must be revoked on the data Mac.
+The browser port and control socket are never forwarded.
 On a remote ChatGPT connect the service reuses an existing Codex sign-in or requests
 `chatgptDeviceCode` through the data Mac’s Codex app server. A fresh offer uses the existing
 `device` response shape. Browser input and headers cannot select the remote path.

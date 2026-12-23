@@ -81,13 +81,60 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 ## Try the Orca development panel
 
+Use one **Agent HQ** folder on both Macs. It contains the dashboard, its local service and
+the Orca worker. Orca Desktop 1.4.316 or later supplies the runtime. Use Apple Silicon macOS
+and matching builds. For a local dashboard, install the folder and choose **Use this Mac**.
+
+### Install the same build on both Macs
+
+1. Use a trusted build of `dist/orca-universal`. Developers can create it once with
+   `pnpm install --frozen-lockfile` and `pnpm pack:orca` from the repository root.
+   Copy the entire folder privately to the other Mac. There is no separate helper, Node installation
+   or SSH setup for a recipient of this build.
+2. On each Mac, open **Orca → Settings → Plugins → Add plugin → From a folder** and select
+   the folder containing `orca-plugin.json`. Approve only a build you trust. Its Full access
+   Node worker runs under your macOS account. It uses its own Orca storage for the selection and
+   encrypted plugin secrets for device approval. Keep Orca enabled on the data Mac.
+3. On the viewing Mac, pair the data Mac in Orca. Use a direct Tailscale address or full
+   MagicDNS name for the pairing. Both devices must be online, untagged Macs owned by the same
+   Tailscale account. Use the desktop Tailscale app with MagicDNS and HTTPS enabled and
+   permission to use private Serve. Port 44691 must be available on the data Mac.
+   A relay or tunnel that hides the peer identity cannot be selected automatically.
+
+### Pair once, then open the dashboard
+
+1. On the Mac mini, open **Agent HQ → Share this Mac’s dashboard**. If the dashboard is
+   already open, select the Mac name in its top bar first. Choose **Pair with** your MacBook.
+2. Within 15 minutes, open **Agent HQ** on the MacBook. Pick the mini if several Macs are
+   available. Compare the two fingerprints yourself. Only if they match, select
+   **Approve and remember** on the mini. Prior approvals for a different plugin do not transfer.
+3. Check the Mac name in the top bar and open **Overview**. Compare a known project on the mini.
+   **Refresh**, account setup, reviews, hook settings and reset all affect that Mac. A remote ChatGPT
+   connection first checks the mini’s existing sign-in and can use the provider’s device flow.
+   Keep provider codes private. The dashboard never needs a copy of the mini’s database on the viewer.
+
+The mini starts or reuses its private service on demand. Connecting remotely grants the approved
+viewer the dashboard’s full actions. It does not expose the browser listener. Keep port 4317 private.
+The grant survives a restart. To remove it, select **Revoke access** on the data Mac. Closing the
+panel or removing a pairing on the viewer does not delete the mini’s approval. Revoke before
+uninstalling. If withdrawal cannot be verified, keep Orca open and choose **Check route removal**.
+This check does not revoke a remembered grant.
+
+If the mini sleeps, leave it selected. HQ retries when the connection returns. A failed write may
+have completed, so check the latest state before repeating it. For incompatible versions, update
+both copies. For a changed device or lost protected key, revoke the old grant and pair again.
+Use **Use this Mac** only to switch deliberately to local records.
+
+### Legacy helper builds
+
+The following instructions apply only to explicit `--local-helper` and `--ssh` builds.
 Install the **host helper** on the Apple Silicon Mac that holds the agent history. Install the
 **panel** in Orca Desktop 1.4.274 or later on the Mac where you look at HQ. For example, a
 Mac mini can hold the data while a MacBook shows the panel. Selecting a paired workspace in
 Orca does not move an installed panel's worker to that workspace. See
 [Orca's worker documentation](https://github.com/stablyai/orca/blob/v1.4.316/docs/reference/plugin-authoring.md).
 
-### Prepare the data Mac
+#### Prepare the data Mac
 
 Use the account that runs the agents. Stop a foreground checkout or older exclusive dashboard
 using its own controls. Use matching builds for all installed clients. From the repository root
@@ -107,9 +154,9 @@ Node executable, the selected data folder and the port at installation. If you u
 Rerun the installation after moving Node or changing these settings. Opening the panel now
 starts or reuses the service on demand. No Terminal window needs to stay open.
 
-### Choose the right panel
+#### Choose the right panel
 
-- **Viewing HQ on the data Mac** — Run `pnpm pack:orca` and install `dist/orca`.
+- **Viewing HQ on the data Mac** — Run `pnpm pack:orca --local-helper` and install `dist/orca`.
 - **Viewing HQ from another Mac** — On the data Mac, run
   `pnpm pack:orca --ssh owner@mac-mini.example.ts.net` with your actual macOS short username and
   full [Tailscale MagicDNS name](https://tailscale.com/kb/1081/magicdns). Transfer the complete
@@ -130,7 +177,7 @@ available SSH agent. It ignores SSH configuration files and cannot answer a pass
 prompt. Keep the SSH keys on the viewing Mac. Do not forward port 4317, expose it through
 Tailscale Serve, or copy the database. An unreachable host produces an error without a local fallback.
 
-### Install and verify in Orca
+#### Install and verify a legacy panel
 
 1. In Orca Desktop, open **Settings → Plugins → Add plugin → From a folder**. Choose the built
    folder containing `orca-plugin.json`. Review the destination in the description. The Node worker
@@ -158,7 +205,7 @@ A Terminal launch keeps it running.
 Developers can run `pnpm test:e2e test/e2e/orca.spec.ts` with the project browser installed.
 The browser test simulates Orca and the helper transport. After building both archives with
 `pnpm pack:cli` and `pnpm pack:paseo`, run `pnpm test:orca-package` on the data Mac to check
-all six local startup orders with isolated data. Verify the remote SSH connection separately.
+all six local startup orders with isolated data. Run `pnpm test:orca-package --embedded` after `pnpm pack:orca` to test the embedded service using Orca Desktop. Verify the physical connection separately.
 
 ## Connect Work Review
 
@@ -457,6 +504,8 @@ Variables used by Agent Productivity HQ and its checks.
 | `CLAUDE_SECURESTORAGE_CONFIG_DIR` | On-demand Claude plan check                       | Uses the credential profile selected by Claude Code when its sign-in is stored separately from its transcript history.                                                                                                                       |
 | `USER`                            | On-demand Claude plan check on macOS              | Account name used to locate the active Claude Code Keychain entry.                                                                                                                                                                           |
 | `PATH`                            | Setup                                             | Setup discovery checks for a `codex` file without running it.                                                                                                                                                                                |
+| `WS_NO_BUFFER_UTIL`               | Orca packaging                                    | Fixed to 1 at build time so WebSocket masking uses JavaScript. No user setting is needed.                                                                                                                                                    |
+| `WS_NO_UTF_8_VALIDATE`            | Orca packaging                                    | Fixed to 1 at build time to avoid an optional native WebSocket dependency. No user setting is needed.                                                                                                                                        |
 | `NODE_OPTIONS`                    | Packaged CLI checks                               | The browser-failure test injects a stub into the test launcher. The launcher clears this variable before starting the dashboard service.                                                                                                     |
 | `NODE_ENV`                        | `pnpm test`, `pnpm build`                         | Tests always run as `test` and the build always builds for production, whatever the shell exported.                                                                                                                                          |
 | `PDLC_TEST_WORKERS`               | `pnpm test:e2e`                                   | How many Playwright workers to use (a number); default half the machine.                                                                                                                                                                     |

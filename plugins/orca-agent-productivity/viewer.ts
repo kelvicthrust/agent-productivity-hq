@@ -1,0 +1,362 @@
+import { viewerIdentity, fingerprint, type SecretStore } from './viewer-identity.ts';
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import { request } from 'node:https';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  DEADLINE_MS,
+  REPLY_LIMIT,
+  REQUEST_LIMIT,
+  type Caller,
+  type Operation,
+} from '../../src/shared/orca-request.ts';
+import { resolveDataMac, viewerTicket } from './device.ts';
+import type { OrcaInventory } from './discovery.ts';
+import { batchReads, cancellable, checkedReply, createRemoteSession } from './remote-session.ts';
+import { signOperation, validBootstrap } from './request-grant.ts';
+import { candidateOrcaHost, type OrcaBinding } from './selection.ts';
+
+type Ports = {
+  version: string;
+  store: SecretStore;
+  inventory(signal: AbortSignal): Promise<OrcaInventory>;
+  status(): Promise<unknown>;
+  read(): Promise<unknown>;
+  save(binding: OrcaBinding): Promise<void>;
+};
+type Route = NonNullable<ReturnType<typeof resolveDataMac>>;
+type Choice = { binding: OrcaBinding; route: Route; label: string; owner: number };
+type Blocked = Exclude<ReturnType<typeof candidateOrcaHost>['state'], 'candidate'>;
+type Picker = { hosts: { id: string; label: string }[] };
+export type ViewerState = Picker &
+  (
+    | { state: 'pending'; id?: string; label: string; fingerprint: string }
+    | { state: 'locked' }
+    | { state: Blocked }
+    | { state: 'ready'; id: string; label: string }
+  );
+
+function record(data: unknown): data is Record<string, unknown> {
+  return typeof data === 'object' && data !== null && !Array.isArray(data);
+}
+
+// Connect directly to the peer's validated IPv4 address. Use its MagicDNS
+// name for SNI, certificate verification and Host. Never follow a redirect.
+async function post(
+  route: Route,
+  path: '/challenge' | '/operation',
+  body: unknown,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const json = JSON.stringify(body);
+  if (Buffer.byteLength(json) > REQUEST_LIMIT) throw Error();
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    request(
+      {
+        method: 'POST',
+        path,
+        hostname: route.ip,
+        port: 44691,
+        servername: route.dnsName,
+        agent: false,
+        rejectUnauthorized: true,
+        signal,
+        headers: {
+          Host: route.dnsName + ':44691',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(json),
+        },
+      },
+      resolve,
+    )
+      .once('error', reject)
+      .end(json);
+  });
+  try {
+    const pending = response.statusCode === 202 && path === '/operation';
+    if (response.statusCode !== 200 && !pending) {
+      return {
+        state:
+          response.statusCode === 403
+            ? 'unverified'
+            : response.statusCode === 409
+              ? 'changed'
+              : 'unavailable',
+      } as const;
+    }
+    if (
+      response.headers['content-encoding'] ||
+      (response.headersDistinct && response.headersDistinct['content-type']?.length !== 1) ||
+      !/^application\/json(?:\s*;|$)/i.test(response.headers['content-type'] ?? '')
+    )
+      throw new Error();
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of response) {
+      if ((bytes += chunk.length) > REPLY_LIMIT) throw new Error();
+      chunks.push(chunk);
+    }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+    const data: unknown = JSON.parse(text);
+    if (!record(data) || JSON.stringify(data) !== text) throw new Error();
+    if (pending) {
+      if (Object.keys(data).length !== 1 || data.pending !== true) throw Error();
+      return { state: 'pending' } as const;
+    }
+    return { state: 'ok', data } as const;
+  } finally {
+    response.destroy();
+  }
+}
+
+function sameChoice(a: Choice, b: Choice) {
+  return (
+    a.owner === b.owner &&
+    a.binding.id === b.binding.id &&
+    a.binding.installationId === b.binding.installationId &&
+    a.binding.pairedDeviceId === b.binding.pairedDeviceId &&
+    a.binding.pairingRevision === b.binding.pairingRevision &&
+    a.route.identity === b.route.identity &&
+    a.route.ip === b.route.ip &&
+    a.route.dnsName === b.route.dnsName &&
+    a.route.viewerId === b.route.viewerId
+  );
+}
+
+function preflight(inventory: OrcaInventory, status: unknown, preference: unknown) {
+  const candidate = candidateOrcaHost(inventory, preference);
+  if (candidate.state !== 'candidate') return candidate;
+  const { host, saved } = candidate;
+  const route = resolveDataMac(host, status, Date.now());
+  // Offline is a retry hint only. It can never supply a route or grant.
+  if (
+    !route &&
+    saved &&
+    record(status) &&
+    record(status.Peer) &&
+    Object.values(status.Peer).some(
+      (peer) => record(peer) && peer.ID === saved.identity && peer.Online === false,
+    )
+  )
+    return { state: 'unavailable' } as const;
+  if (!route || !host.installationId || !host.pairedDeviceId)
+    return { state: 'unverified' } as const;
+  if (saved && saved.identity !== route.identity) return { state: 'changed' } as const;
+  const ticket = viewerTicket(status, route.identity, Date.now());
+  if (
+    !ticket ||
+    inventory.hosts.some(
+      (other) =>
+        other !== host && (other.tailnetHost === route.ip || other.tailnetHost === route.dnsName),
+    )
+  )
+    return { state: 'unverified' } as const;
+  const { id, installationId, pairedDeviceId, pairingRevision, label } = host;
+  const binding = { id, installationId, pairedDeviceId, pairingRevision, identity: route.identity };
+  if (!saved && candidateOrcaHost(inventory, binding).state !== 'candidate')
+    return { state: 'unverified' } as const;
+  const choice = { binding, route, label, owner: ticket.userId };
+  return { state: 'candidate', host, choice } as const;
+}
+
+export function createViewer(ports: Ports) {
+  const { version } = ports;
+  if (typeof version !== 'string' || !version.trim()) throw Error();
+  let offered = new Map<string, Choice>();
+  let current: ReturnType<typeof createRemoteSession> | undefined;
+  let active: AbortController | undefined;
+  let closed = false;
+  let pendingChoice: string | undefined;
+  let saving = Promise.resolve();
+
+  const snapshot = batchReads(async (signal) => {
+    // A selection change can cancel presentation but cannot undo an in-flight
+    // native save. Observe its final state before selecting again.
+    await saving;
+    signal.throwIfAborted();
+    const reads = [ports.inventory(signal), ports.status(), ports.read()] as const;
+    // Keep the batch occupied until its CLI calls settle, including on a
+    // fast storage failure. A failed pin read must never become a null pin.
+    const [inventory, status, saved] = await Promise.all(reads).catch(async () => {
+      await Promise.allSettled(reads);
+      throw Error();
+    });
+    signal.throwIfAborted();
+    return { inventory, status, saved };
+  });
+  // Only initial pairing may create an identity. A removed or rotated key
+  // during an operation must not silently enroll a replacement.
+  const loadKey = batchReads(() =>
+    viewerIdentity({
+      protection: () => ports.store.protection(),
+      get: (key) => ports.store.get(key),
+      set: async () => {
+        throw Error();
+      },
+    }),
+  );
+
+  async function run(
+    action: 'scan' | 'choose' | 'list',
+    caller: AbortSignal,
+    id?: string,
+  ): Promise<ViewerState> {
+    caller.throwIfAborted();
+    if (closed) throw new DOMException('Viewer closed', 'AbortError');
+    active?.abort();
+    current?.close();
+    current = undefined;
+    const task = (active = new AbortController());
+    const signal = AbortSignal.any([caller, task.signal, AbortSignal.timeout(DEADLINE_MS)]);
+    const resuming = action === 'choose' && !!id && id === pendingChoice;
+    pendingChoice = undefined;
+    const expected = action === 'choose' ? offered.get(id ?? '') : undefined;
+    // Keep the visible picker valid while automatic reconnect is in flight.
+    // A click still has to match fresh inventory and the exact original binding.
+    const nextOffers = new Map<string, Choice>();
+    if (action !== 'scan') offered.clear();
+    const hosts: Picker['hosts'] = [];
+    let failure: Blocked = 'unavailable';
+    function deny(state: Blocked): never {
+      failure = state;
+      throw Error();
+    }
+    try {
+      if (action === 'choose' && !expected) return { state: 'unverified', hosts };
+      const { inventory, status, saved } = await snapshot(signal);
+      signal.throwIfAborted();
+      for (const host of inventory.hosts) {
+        const one = preflight({ complete: true, hosts: [host] }, status, null);
+        if (one.state !== 'candidate') continue;
+        const key = randomUUID();
+        nextOffers.set(key, one.choice);
+        const duplicate = inventory.hosts.some((h) => h !== host && h.label === host.label);
+        hosts.push({
+          id: key,
+          label: duplicate ? host.label + ' · ' + host.id.slice(-6) : host.label,
+        });
+      }
+      if (action === 'list') return { state: 'choose', hosts };
+      const selected = preflight(inventory, status, expected?.binding ?? saved);
+      if (selected.state !== 'candidate') return { state: selected.state, hosts };
+      const { choice } = selected;
+      if (expected && !sameChoice(expected, choice)) return { state: 'changed', hosts };
+      const key = [...nextOffers].find(([, candidate]) => sameChoice(candidate, choice))?.[0];
+      if (!key) return { state: 'changed', hosts };
+      const { route, binding, label } = choice;
+      const target = { version, hostId: route.identity, viewerId: route.viewerId };
+      const publicKey = await cancellable(
+        viewerIdentity(ports.store).then(
+          (keys) => keys.publicKey,
+          () => null,
+        ),
+        signal,
+      );
+      signal.throwIfAborted();
+      if (!publicKey) return { state: 'locked', hosts };
+      let preference = saved;
+
+      async function check(stop: AbortSignal) {
+        stop.throwIfAborted();
+        const [fresh, keys] = await Promise.all([snapshot(stop), loadKey(stop)]);
+        stop.throwIfAborted();
+        if (keys.publicKey !== publicKey || !isDeepStrictEqual(fresh.saved, preference))
+          deny('changed');
+        const now = preflight(fresh.inventory, fresh.status, binding);
+        if (now.state !== 'candidate') deny(now.state);
+        if (!sameChoice(now.choice, choice)) deny('changed');
+        return {
+          inventory: fresh.inventory,
+          proofs: new Map([[now.host, { state: 'verified' as const, identity: route.identity }]]),
+          privateKey: keys.privateKey,
+        };
+      }
+
+      async function exchange(
+        op: Operation,
+        stop: AbortSignal,
+        retryPending = false,
+      ): Promise<{ status: number; body: string } | null> {
+        // Consent may change while verifying the peer or consuming its challenge.
+        // Share one fresh attempt across both stages for a pending read only.
+        const retry = retryPending && op.method === 'GET' && op.url === '/api/bootstrap';
+        const hello = await post(route, '/challenge', { ...target, publicKey }, stop);
+        if (retry && hello.state === 'unavailable') {
+          await check(stop);
+          return exchange(op, stop);
+        }
+        if (hello.state !== 'ok') deny(hello.state === 'pending' ? 'unverified' : hello.state);
+        const { challenge } = hello.data;
+        if (Object.keys(hello.data).length !== 1 || typeof challenge !== 'string')
+          deny('unverified');
+        // Discovery and the protected grant may change while awaiting a challenge.
+        const keys = await check(stop);
+        stop.throwIfAborted();
+        const frame = signOperation(target, challenge, op, keys.privateKey);
+        const response = await post(route, '/operation', frame, stop);
+        stop.throwIfAborted();
+        if (response.state === 'pending') return null;
+        if (retry && (response.state === 'unverified' || response.state === 'unavailable')) {
+          await check(stop);
+          return exchange(op, stop);
+        }
+        if (response.state !== 'ok') deny(response.state);
+        const result = checkedReply(response.data);
+        if (op.url.split('?')[0] === '/api/bootstrap' && !validBootstrap(result, version))
+          deny('unverified');
+        return result;
+      }
+
+      const result = await cancellable(
+        exchange({ method: 'GET', url: '/api/bootstrap' }, signal, resuming),
+        signal,
+      );
+      await check(signal);
+      signal.throwIfAborted();
+      if (!result) {
+        pendingChoice = key;
+        return { state: 'pending', id: key, hosts, label, fingerprint: fingerprint(publicKey) };
+      }
+      if (action === 'choose' || saved === null) {
+        const write = ports.save({ ...binding });
+        saving = write.catch(() => {});
+        await cancellable(write, signal);
+        preference = binding;
+        await check(signal);
+      }
+      signal.throwIfAborted();
+      current = createRemoteSession(binding, check, async (_, op, source) => {
+        const reply = await exchange(op, source.signal);
+        if (!reply) throw Error();
+        return reply;
+      });
+      return { state: 'ready', hosts, id: key, label };
+    } catch {
+      if (task.signal.aborted || caller.aborted)
+        throw new DOMException('Request canceled', 'AbortError');
+      return { state: failure, hosts };
+    } finally {
+      if (active === task) {
+        if (!closed && !caller.aborted) offered = nextOffers;
+        active = undefined;
+      }
+    }
+  }
+  return {
+    list: (signal: AbortSignal) => run('list', signal),
+    scan: (signal: AbortSignal) => run('scan', signal),
+    choose: (id: string, signal: AbortSignal) => run('choose', signal, id),
+    async request(input: unknown, caller: Caller) {
+      if (!current) throw new Error('Agent Productivity HQ is unavailable.');
+      return current.request(input, caller);
+    },
+    close() {
+      closed = true;
+      active?.abort();
+      offered.clear();
+      current?.close();
+      current = undefined;
+    },
+  };
+}

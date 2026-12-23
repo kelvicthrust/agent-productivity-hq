@@ -18,6 +18,7 @@ export function shellQuote(path: string): string {
 }
 
 export interface WrapperInput {
+  electron?: boolean;
   /** The Node that runs the dashboard, absolute: Claude Code's shell may not have `node` on its PATH. */
   node: string;
   script: string;
@@ -25,14 +26,14 @@ export interface WrapperInput {
   previousCommand: string | null;
 }
 
-export function buildWrapper({ node, script, previousCommand }: WrapperInput): string {
+export function buildWrapper({ node, script, previousCommand, electron }: WrapperInput): string {
   const fallback = previousCommand === null ? 'true' : previousCommand.trimEnd();
   // A trailing `# comment` or a command that spans lines would swallow a `; fi` on the same line, so `fi` goes on its own line.
   const end = /[#\n]/.test(fallback) ? '\nfi' : '; fi';
   const q = { node: shellQuote(node), script: shellQuote(script) };
   return (
     `${WRAPPER_MARKER} if [ -x ${q.node} ] && [ -f ${q.script} ]; ` +
-    `then ${q.node} ${q.script}; else ${fallback}${end}`
+    `then ${electron ? '/usr/bin/env ELECTRON_RUN_AS_NODE=1 ' : ''}${q.node} ${q.script}; else ${fallback}${end}`
   );
 }
 
@@ -44,7 +45,7 @@ export const isWrapper = (command: string): boolean =>
 const WORD = String.raw`(?:"[^"]*"|'(?:[^']|'\\'')*')`;
 const MARKER = WRAPPER_MARKER.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
 const SHAPE = new RegExp(
-  String.raw`^${MARKER} if \[ -x ${WORD} \] && \[ -f ${WORD} \]; then ${WORD} ${WORD}; else ([\s\S]*?)(?:; |\n)fi$`,
+  String.raw`^${MARKER} if \[ -x ${WORD} \] && \[ -f ${WORD} \]; then (?:/usr/bin/env ELECTRON_RUN_AS_NODE=1 )?${WORD} ${WORD}; else ([\s\S]*?)(?:; |\n)fi$`,
 );
 
 /**

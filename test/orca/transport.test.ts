@@ -256,3 +256,20 @@ it('forces a stalled helper to exit only while its original child handle remains
     else expect(child.kill).toHaveBeenLastCalledWith('SIGKILL');
   }
 });
+it('runs the embedded host only on demand and chooses remote operations in the worker', async () => {
+  const lifetime = new AbortController();
+  const handle = createWorkerHandler(version, '', { remote: true, signal: lifetime.signal });
+  expect(spawn).not.toHaveBeenCalled();
+  const child = helper();
+  const writes = vi.spyOn(child.stdin, 'write');
+  const result = handle({ method: 'GET', url: '/api/bootstrap' }, caller);
+  expect(spawn).toHaveBeenCalledWith(
+    process.execPath,
+    [expect.stringMatching(/host\/bin\/orca-host\.js$/)],
+    expect.objectContaining({ env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' }) }),
+  );
+  expect(JSON.parse(String(writes.mock.calls[0]?.[0]))).toMatchObject({ remote: true });
+  lifetime.abort();
+  await expect(result).rejects.toThrow(unavailable);
+  expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+});

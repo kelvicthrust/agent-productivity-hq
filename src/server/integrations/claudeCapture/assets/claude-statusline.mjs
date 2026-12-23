@@ -210,6 +210,7 @@ function chain(command, stdin, timeoutMs) {
       const env = Object.fromEntries(
         Object.entries(process.env).filter(
           ([name]) =>
+            name !== 'ELECTRON_RUN_AS_NODE' &&
             name !== 'GOOGLE_API_KEY' &&
             name !== 'GOOGLE_APPLICATION_CREDENTIALS' &&
             !excludedPrefix.test(name),

@@ -9,14 +9,17 @@ const root = resolve(import.meta.dirname, '..');
 const plugin = join(root, 'plugins/orca-agent-productivity');
 
 export function orcaBuildOptions(args: string[]) {
-  if (!args.length) return { outDir: join(root, 'dist/orca') };
+  if (!args.length) return { outDir: join(root, 'dist/orca-universal'), universal: true };
+  if (args.length === 1 && args[0] === '--local-helper') return { outDir: join(root, 'dist/orca') };
   if (args.length !== 2 || args[0] !== '--ssh' || !args[1]) {
-    throw new Error('Usage: pnpm pack:orca [--ssh user@machine.tailnet.ts.net]');
+    throw new Error('Usage: pnpm pack:orca [--local-helper | --ssh user@machine.tailnet.ts.net]');
   }
   return { outDir: join(root, 'dist/orca-remote'), sshTarget: validateSshTarget(args[1]) };
 }
 
-export async function packOrca(outDir: string, sshTarget?: string) {
+export async function packOrca(outDir: string, sshTarget?: string, universal = false) {
+  if (universal && sshTarget !== undefined)
+    throw Error('A universal build cannot have a pinned SSH target');
   const target = sshTarget === undefined ? '' : validateSshTarget(sshTarget);
   // Only the worker needs the account name. The panel displays the pinned host, even offline.
   const host = target.slice(target.indexOf('@') + 1);
@@ -32,25 +35,60 @@ export async function packOrca(outDir: string, sshTarget?: string) {
     worker = worker.replaceAll(marker, () => JSON.stringify(value));
   }
 
-  // Use the dashboard's production build and license notices, with all URLs local to the panel.
-  await build({
-    root,
-    mode: 'orca',
-    base: './',
-    define: { __HQ_ORCA_HOST__: JSON.stringify(host) },
-    logLevel: 'warn',
-    build: { outDir, sourcemap: false },
-  });
+  await buildOrcaPanel(outDir, host, universal);
   copyFileSync(join(root, 'LICENSE'), join(outDir, 'LICENSE'));
   copyFileSync(join(root, 'src/shared/orca-request.ts'), join(outDir, 'orca-request.ts'));
   writeFileSync(join(outDir, 'worker.ts'), worker);
+  if (universal) {
+    Object.assign(manifest, {
+      description: 'Use Agent HQ on this Mac or pair a private data Mac over Tailscale.',
+      main: 'universal.ts',
+      engines: { orca: '>=1.4.316' },
+      capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
+    });
+    manifest.contributes.statusBarItems = [{ id: 'sharing', text: 'Agent HQ', icon: 'activity' }];
+    for (const name of [
+      'universal',
+      'data-host',
+      'viewer',
+      'private-route',
+      'panel-handler',
+      'discovery',
+      'selection',
+      'device',
+      'remote-session',
+      'request-grant',
+      'viewer-identity',
+      'remembered-access',
+    ]) {
+      const file = name + '.ts';
+      const code = readFileSync(join(plugin, file), 'utf8')
+        .replaceAll('../../src/shared/orca-request.ts', './orca-request.ts')
+        .replaceAll("'__HQ_VERSION__'", JSON.stringify(version));
+      writeFileSync(join(outDir, file), code);
+    }
+    const { packOrcaRuntime } = await import('./pack-orca-runtime.ts');
+    await packOrcaRuntime(outDir);
+  }
   writeFileSync(
     join(outDir, 'orca-plugin.json'),
     JSON.stringify({ ...manifest, version }, null, 2) + '\n',
   );
 }
 
+export async function buildOrcaPanel(outDir: string, host = '', universal = true) {
+  // Use the dashboard's production build and license notices, with all URLs local to the panel.
+  await build({
+    root,
+    mode: 'orca',
+    base: './',
+    define: { __HQ_ORCA_HOST__: JSON.stringify(host), __HQ_UNIVERSAL__: JSON.stringify(universal) },
+    logLevel: 'warn',
+    build: { outDir, sourcemap: false },
+  });
+}
+
 if (import.meta.main) {
-  const { outDir, sshTarget } = orcaBuildOptions(process.argv.slice(2));
-  await packOrca(outDir, sshTarget);
+  const { outDir, sshTarget, universal } = orcaBuildOptions(process.argv.slice(2));
+  await packOrca(outDir, sshTarget, universal);
 }
