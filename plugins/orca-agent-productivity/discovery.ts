@@ -150,9 +150,8 @@ function tailnetHost(row: Record<string, unknown>): string | null {
   return isIPv4(host) && /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ? host : null;
 }
 
-async function pairings(run: Run, signal: AbortSignal, hosts: Record<string, unknown>[]) {
-  signal.throwIfAborted();
-  const entries = rows(await run(['environment', 'list', '--json'], signal), 'environments');
+function pairings(reply: unknown, hosts: Record<string, unknown>[]) {
+  const entries = rows(reply, 'environments');
   const ids = hosts.filter((h) => h.kind === 'environment').map((h) => h.id);
   if (!ids.every((id): id is string => typeof id === 'string' && environmentId.test(id)))
     throw Error();
@@ -305,8 +304,17 @@ export async function discoverOrcaHosts(
   const timeout = AbortSignal.timeout(15_000);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    const hosts = rows(await run(['host', 'list', '--json'], stop), 'hosts');
-    const entries = await pairings(run, stop, hosts);
+    // Both lists only read this Mac's pairing store, so read them together and let both
+    // settle. The async wrapper also turns a synchronous launch failure into a rejection.
+    const list = async (kind: 'host' | 'environment') => run([kind, 'list', '--json'], stop);
+    const [hostList, environmentList] = await Promise.allSettled([
+      list('host'),
+      list('environment'),
+    ]);
+    stop.throwIfAborted();
+    if (hostList.status === 'rejected' || environmentList.status === 'rejected') throw Error();
+    const hosts = rows(hostList.value, 'hosts');
+    const entries = pairings(environmentList.value, hosts);
     if (!entries.length) {
       stop.throwIfAborted();
       return { complete: true, hosts: [] };
@@ -342,8 +350,9 @@ export async function discoverOrcaHosts(
       results.push(...(await Promise.all(probes)));
     }
     // The CLI also accepts names. Do not keep results if an ID was removed or re-paired mid-scan.
-    if (JSON.stringify(entries) !== JSON.stringify(await pairings(run, stop, hosts)))
-      throw new Error();
+    stop.throwIfAborted();
+    const after = pairings(await list('environment'), hosts);
+    if (JSON.stringify(entries) !== JSON.stringify(after)) throw new Error();
     stop.throwIfAborted();
     return {
       complete: results.every(({ status }) => status !== 'unavailable' && status !== 'unverified'),
