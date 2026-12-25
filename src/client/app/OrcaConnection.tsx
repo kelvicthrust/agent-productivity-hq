@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import type { BootstrapResponse } from '../../shared/contracts/bootstrap';
+import type { HqResponse } from '../../shared/contracts/hq';
 import { panelRequest } from '../lib/orcaPanel';
 import { BrandMark } from '../components/BrandMark';
 import {
@@ -252,7 +253,7 @@ function Controls({
 // Start only once, outside StrictMode effects. The worker owns selection, not browser state.
 export function startOrcaPanel(
   render: (node: ReactNode) => void,
-  dashboard: (bootstrap?: BootstrapResponse) => void,
+  dashboard: (bootstrap?: BootstrapResponse, roster?: HqResponse) => void,
   clear: () => void,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -309,7 +310,7 @@ export function startOrcaPanel(
       else void run(action, id, true);
     }, ms);
   }
-  function enter(destination: Destination, bootstrap?: BootstrapResponse) {
+  function enter(destination: Destination, bootstrap?: BootstrapResponse, roster?: HqResponse) {
     if (opened) {
       window.location.reload();
       return;
@@ -356,7 +357,7 @@ export function startOrcaPanel(
         reloadForMachine(id);
       },
     );
-    dashboard(bootstrap);
+    dashboard(bootstrap, roster);
     // Even a static report must disappear after revocation or a lost pairing.
     if (!destination.local) {
       const check = async () => {
@@ -438,7 +439,7 @@ export function startOrcaPanel(
           opening = id;
           paint();
         }
-        const { view: next, bootstrap } = splitBootstrap(await call<Reply>('select', id));
+        const { view: next, bootstrap, roster } = splitBootstrap(await call<Reply>('select', id));
         if (turn !== epoch) return;
         if (next.state === 'ready') {
           // Only the Mac that was asked for, and never a local one in place of a dropped remote one.
@@ -448,7 +449,7 @@ export function startOrcaPanel(
             return;
           }
           overview = opening = undefined;
-          enter(next, bootstrap);
+          enter(next, bootstrap, roster);
         } else if (next.state === 'pending') {
           overview = opening = undefined;
           view = next;

@@ -2,6 +2,7 @@ import type { Caller, Operation } from '../../src/shared/orca-request.ts';
 import type { OverviewResponse } from '../../src/shared/contracts/overview.ts';
 
 type Read = (op: Operation, caller: Caller) => Promise<{ status: number; body: string }>;
+export type DailySummary = Awaited<ReturnType<typeof dailySummary>>;
 
 function count(value: unknown) {
   if (value == null) return null;
@@ -9,19 +10,19 @@ function count(value: unknown) {
   return value;
 }
 
-// Keep the worker dependency-free. Read only the two fixed operations and project
-// scalar fields, never issue a refresh or send the account and repository rows to cards.
-export async function dailySummary(read: Read, caller: Caller, bootstrap?: string) {
-  async function get(url: string) {
-    caller.signal.throwIfAborted();
-    const response = await read({ method: 'GET', url }, caller);
-    caller.signal.throwIfAborted();
-    if (response.status !== 200) throw Error();
-    return response.body;
-  }
-  const { today, timezone, setupComplete, paseoManaged } = JSON.parse(
-    bootstrap ?? (await get('/api/bootstrap')),
-  );
+function instant(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) ||
+    !Number.isFinite(Date.parse(value))
+  )
+    throw Error();
+  return value;
+}
+
+// The day a card covers, from a bootstrap. Throws on anything a card cannot show.
+function dailyScope(bootstrap: string) {
+  const { today, timezone, setupComplete, paseoManaged } = JSON.parse(bootstrap);
   if (
     paseoManaged !== undefined ||
     typeof setupComplete !== 'boolean' ||
@@ -35,6 +36,82 @@ export async function dailySummary(read: Read, caller: Caller, bootstrap?: strin
     throw Error();
   // Validate before a bad timezone can break rendering of other machines.
   new Intl.DateTimeFormat('en', { timeZone: timezone });
+  return { today, timezone, setupComplete };
+}
+
+function exactly(value: unknown, keys: string[]): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => Object.hasOwn(value, key))
+  );
+}
+
+const CARD = [
+  'state',
+  'today',
+  'timezone',
+  'sessions',
+  'tokens',
+  'mergedPrs',
+  'lastSync',
+  'partial',
+  'refreshFailed',
+];
+
+// A card projected on the data Mac is untrusted until it has exactly the shape and
+// day this module would produce from the same bootstrap. Rebuild it field by field.
+export function checkedSummary(value: unknown, bootstrap: string): DailySummary | undefined {
+  try {
+    const { today, timezone, setupComplete } = dailyScope(bootstrap);
+    if (
+      !setupComplete ||
+      !exactly(value, CARD) ||
+      value.state !== 'ready' ||
+      value.today !== today ||
+      value.timezone !== timezone ||
+      typeof value.partial !== 'boolean' ||
+      typeof value.refreshFailed !== 'boolean'
+    )
+      return undefined;
+    const { tokens, lastSync } = value;
+    const antigravity =
+      typeof tokens === 'object' && tokens !== null && Object.hasOwn(tokens, 'antigravity');
+    if (!exactly(tokens, ['codex', 'claude', ...(antigravity ? ['antigravity'] : [])]))
+      return undefined;
+    return {
+      state: 'ready',
+      today,
+      timezone,
+      sessions: count(value.sessions),
+      tokens: {
+        codex: count(tokens.codex),
+        claude: count(tokens.claude),
+        ...(antigravity ? { antigravity: count(tokens.antigravity) } : {}),
+      },
+      mergedPrs: count(value.mergedPrs),
+      lastSync: lastSync === null ? null : instant(lastSync),
+      partial: value.partial,
+      refreshFailed: value.refreshFailed,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+// Keep the worker dependency-free. Read only the two fixed operations and project
+// scalar fields, never issue a refresh or send the account and repository rows to cards.
+export async function dailySummary(read: Read, caller: Caller, bootstrap?: string) {
+  async function get(url: string) {
+    caller.signal.throwIfAborted();
+    const response = await read({ method: 'GET', url }, caller);
+    caller.signal.throwIfAborted();
+    if (response.status !== 200) throw Error();
+    return response.body;
+  }
+  const { today, timezone, setupComplete } = dailyScope(bootstrap ?? (await get('/api/bootstrap')));
   if (!setupComplete) return { state: 'setup' } as const;
   const { scope, kpis, coverage }: OverviewResponse = JSON.parse(
     await get('/api/overview?start=' + today + '&end=' + today),
@@ -62,13 +139,8 @@ export async function dailySummary(read: Read, caller: Caller, bootstrap?: strin
   for (const source of coverage.sources ?? []) {
     const at = source.lastSuccessAt;
     if (at == null) continue;
-    if (
-      typeof at !== 'string' ||
-      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(at) ||
-      !Number.isFinite(Date.parse(at))
-    )
-      throw Error();
-    if (!lastSync || Date.parse(at) > Date.parse(lastSync)) lastSync = at;
+    const success = instant(at);
+    if (!lastSync || Date.parse(success) > Date.parse(lastSync)) lastSync = success;
   }
   return {
     state: 'ready' as const,

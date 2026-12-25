@@ -1,4 +1,5 @@
 import { BootstrapResponse } from '../../shared/contracts/bootstrap';
+import { HqResponse } from '../../shared/contracts/hq';
 import { orcaFrame, isOrcaPanel } from './orcaPanel';
 
 declare const __HQ_UNIVERSAL__: boolean;
@@ -54,13 +55,24 @@ export type Reply = Exclude<View, Destination> | (Destination & { bootstrap?: st
  * Separate that one-time read so neither the view nor the bound destination keeps it.
  * Anything unreadable is dropped, and the dashboard reads bootstrap as usual.
  */
-export function splitBootstrap(reply: Reply): { view: View; bootstrap?: BootstrapResponse } {
+export function splitBootstrap(reply: Reply): {
+  view: View;
+  bootstrap?: BootstrapResponse;
+  roster?: HqResponse;
+} {
   if (reply.state !== 'ready') return { view: reply };
   const { bootstrap, ...view } = reply;
   if (view.local !== false || typeof bootstrap !== 'string') return { view };
   try {
-    const parsed = BootstrapResponse.safeParse(JSON.parse(bootstrap));
-    if (parsed.success && !parsed.data.paseoManaged) return { view, bootstrap: parsed.data };
+    const value = JSON.parse(bootstrap);
+    const parsed = BootstrapResponse.safeParse(value);
+    if (parsed.success && !parsed.data.paseoManaged) {
+      if (view.id && view.machines && parsed.data.setupComplete) {
+        const roster = HqResponse.safeParse(value.orcaHq);
+        if (roster.success) return { view, bootstrap: parsed.data, roster: roster.data };
+      }
+      return { view, bootstrap: parsed.data };
+    }
   } catch {
     // Not JSON: use the normal read.
   }

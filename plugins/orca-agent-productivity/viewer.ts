@@ -15,6 +15,8 @@ import { readEnrollmentNonce, samePairing, type OrcaInventory, type Pairing } fr
 import { isUuid, signEnrollment, type Enrollment } from './enrollment.ts';
 import { batchReads, cancellable, checkedReply, createRemoteSession } from './remote-session.ts';
 import { signOperation, validBootstrap } from './request-grant.ts';
+import { openStartup, startupKind, startupOperation, type Startup } from './startup.ts';
+import type { DailySummary } from './daily-summary.ts';
 import { candidateOrcaHost, orcaBinding, targetOrcaHost, type OrcaBinding } from './selection.ts';
 
 type Ports = {
@@ -35,9 +37,6 @@ type Ports = {
     signal: AbortSignal,
   ) => Promise<unknown>;
 };
-// The connection reply also carries the picker and session through Orca's RPC envelope.
-// A larger bootstrap is left for the panel to read as usual.
-const BOOTSTRAP_LIMIT = 64 * 1024;
 type Route = NonNullable<ReturnType<typeof resolveDataMac>>;
 type Choice = {
   binding: OrcaBinding;
@@ -56,7 +55,7 @@ export type ViewerState = Picker &
     | { state: 'pending'; id?: string; label: string; fingerprint: string }
     | { state: 'locked' }
     | { state: Blocked }
-    | { state: 'ready'; id: string; label: string; bootstrap?: string }
+    | { state: 'ready'; id: string; label: string; bootstrap?: string; summary?: DailySummary }
   );
 
 function record(data: unknown): data is Record<string, unknown> {
@@ -315,6 +314,7 @@ export function createViewer(ports: Ports) {
     action: 'scan' | 'choose' | 'list',
     caller: AbortSignal,
     id?: string,
+    startup?: Startup,
   ): Promise<ViewerState> {
     caller.throwIfAborted();
     if (closed) throw new DOMException('Viewer closed', 'AbortError');
@@ -427,7 +427,7 @@ export function createViewer(ports: Ports) {
       ): Promise<{ status: number; body: string } | null> {
         // Consent may change while verifying the peer or consuming its challenge.
         // Share one fresh attempt across both stages for a pending read only.
-        const bootstrap = op.method === 'GET' && op.url === '/api/bootstrap';
+        const bootstrap = !!startupKind(op) || (op.method === 'GET' && op.url === '/api/bootstrap');
         const retry = mode === 'resume' && bootstrap;
         const hello = await post(route, '/challenge', helloBody, stop);
         if (retry && hello.state === 'unavailable') {
@@ -477,7 +477,7 @@ export function createViewer(ports: Ports) {
       // Protected storage may have stalled since the picker snapshot.
       await check(signal);
       const result = await cancellable(
-        exchange({ method: 'GET', url: '/api/bootstrap' }, signal, resuming ? 'resume' : 'initial'),
+        exchange(startupOperation(startup), signal, resuming ? 'resume' : 'initial'),
         signal,
       );
       await check(signal);
@@ -496,15 +496,13 @@ export function createViewer(ports: Ports) {
       signal.throwIfAborted();
       enrolling = false;
       current = createRemoteSession(binding, check, async (_, op, source) => {
-        const reply = await exchange(op, source.signal);
+        // Only a scan asks for bundled reads. A panel's copy of that query is dropped.
+        const reply = await exchange(startupKind(op) ? startupOperation() : op, source.signal);
         if (!reply) throw Error();
         return reply;
       });
-      // Every check and any save has passed. Hand the panel its first read, keeping no copy.
-      const ready = { state: 'ready' as const, hosts, id: key, label };
-      return Buffer.byteLength(JSON.stringify(result.body)) > BOOTSTRAP_LIMIT
-        ? ready
-        : { ...ready, bootstrap: result.body };
+      // Every check and any save has passed. Hand on the first read, keeping no copy.
+      return { state: 'ready', hosts, id: key, label, ...openStartup(startup, result.body) };
     } catch {
       if (task.signal.aborted || caller.aborted)
         throw new DOMException('Request canceled', 'AbortError');
@@ -518,7 +516,8 @@ export function createViewer(ports: Ports) {
   }
   return {
     list: (signal: AbortSignal) => run('list', signal),
-    scan: (signal: AbortSignal) => run('scan', signal),
+    // Naming what is about to load bundles its first read with the connection.
+    scan: (signal: AbortSignal, startup?: Startup) => run('scan', signal, undefined, startup),
     choose: (id: string, signal: AbortSignal) => run('choose', signal, id),
     async request(input: unknown, caller: Caller) {
       if (!current) throw new Error('Agent Productivity HQ is unavailable.');
