@@ -1,11 +1,13 @@
 import type { HqFeed } from '../../../shared/contracts/hq';
 import { PageHeader } from '../../components/PageHeader';
 import { useHq } from '../../lib/hq';
+import { isUniversal } from '../../lib/orcaConnection';
 import { isPaseoBrowser } from '../../lib/paseoBrowser';
 import { useNow } from '../../lib/useNow';
 import { HQ_COPY, summaryLine } from './copy';
 import { FeedLine, SetupLine } from './FeedLine';
 import { HooksFirstRun } from './HooksFirstRun';
+import { mergeOrca, ORCA_COPY, OrcaActivity } from './OrcaActivity';
 import { RecentIdle, Roster } from './Roster';
 import { HqScene } from './HqScene';
 import { HqLoading, HqNotice, HqQuiet, HqRequestError, HqUnavailable } from './states';
@@ -38,7 +40,10 @@ export function HqRoute() {
   const { data, isError, refetch } = useHq();
   const nowMs = useNow();
 
-  const agents = data?.agents ?? [];
+  const orca = isUniversal() ? data?.orca : undefined;
+  const { agents, unmatched } = mergeOrca(data?.agents ?? [], orca?.agents ?? []);
+  // Orca lists agents the roster does not, or may have missed some: the page cannot then say that nobody is here.
+  const orcaHasMore = unmatched.length > 0 || orca?.partial === true;
   const { focus, recentIdle } = groupSessions(agents);
   const feeds = data?.feeds ?? [];
   const nothingLive = data !== undefined && allUnavailable(feeds);
@@ -70,19 +75,21 @@ export function HqRoute() {
               </div>
             )}
           {data.truncated && <HqNotice tone="info">{HQ_COPY.truncated}</HqNotice>}
+          {orca?.partial && <HqNotice tone="info">{ORCA_COPY.partial}</HqNotice>}
           {/* The illustrated scene is decorative (aria-hidden); the roster below stays the accessible account. */}
           {focus.length > 0 ? (
             <>
               <HqScene sessions={focus} nowMs={nowMs} />
               <Roster sessions={focus} nowMs={nowMs} />
             </>
-          ) : nothingLive ? (
+          ) : orcaHasMore ? null : nothingLive ? (
             <HqUnavailable />
           ) : !isError && isQuiet(feeds) ? (
             <HqQuiet />
           ) : (
             !setupIncomplete && <p className="text-copy text-ink-muted">{HQ_COPY.noAgents}</p>
           )}
+          {unmatched.length > 0 && <OrcaActivity agents={unmatched} nowMs={nowMs} />}
           {recentIdle.length > 0 && <RecentIdle sessions={recentIdle} nowMs={nowMs} />}
         </>
       )}

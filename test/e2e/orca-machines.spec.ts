@@ -80,6 +80,10 @@ async function openPanel(
         if (offline() || !input.session || !input.operation) throw Error('unreachable');
         sessions.add(input.session);
         reads.push(input.operation.url);
+        if (input.operation.url === '/api/hq') {
+          const roster = answer('roster', input.session);
+          if (roster) return { status: 200, body: JSON.stringify(roster) };
+        }
         const reply = handle(input.operation, {
           panel: { surface: 'panel', id: 'one', contributionId: 'hq' },
           signal: new AbortController().signal,
@@ -279,6 +283,55 @@ test('the first roster renders without another request and the next poll still r
   }
 });
 
+test('only the selected dashboard shows live Orca context @responsive @a11y', async ({
+  page,
+}, info) => {
+  const title = 'Review the release checklist';
+  const workspace = 'Studio-' + 'x'.repeat(70);
+  const since = '2026-12-23T18:02:00Z';
+  const roster = {
+    generatedAt: since,
+    feeds: [{ id: 'codex', status: 'live' }],
+    agents: [],
+    truncated: false,
+    exactPrompts: 'unavailable',
+    orca: {
+      partial: false,
+      agents: [{ agentId: null, provider: 'codex', title, workspace, state: 'working', since }],
+    },
+  };
+  const panel = await openPanel(page, info, (action, id) => {
+    if (action === 'roster' && id === 'session-mini-1') return roster;
+    if (action !== 'select' || id !== 'mini-1') return;
+    const bootstrap = JSON.stringify({
+      today: today.today,
+      timezone: today.timezone,
+      setupComplete: true,
+      lookbackStart: '2026-01-01',
+      issues: [],
+      orcaHq: roster,
+    });
+    return { ...selected(id), bootstrap };
+  });
+  try {
+    await page.getByRole('button', { name: 'Mac mini' }).click();
+    await expect(page.getByText(title)).toBeVisible();
+    await expect(page.getByText(new RegExp(workspace))).toBeVisible();
+    await expect(page.getByText(/A quiet one/)).toHaveCount(0);
+    expect(await violations(page)).toEqual([]);
+    for (const width of [1200, 320]) {
+      await page.setViewportSize({ width, height: 830 });
+      expect(await fits(page)).toBe(true);
+    }
+    await choose(page, 'MacBook Pro This Mac');
+    await expect(switcherIn(page)).toHaveAccessibleName(onMac('MacBook Pro'));
+    await expect(page.getByText(title)).toHaveCount(0);
+    await expect(page.getByText(new RegExp(workspace))).toHaveCount(0);
+  } finally {
+    panel.close();
+  }
+});
+
 test('the first Mac binds in place; every later switch starts a new document @responsive', async ({
   page,
 }, info) => {
@@ -460,6 +513,7 @@ test('an unconfigured Mac can switch directly from Setup without completing it @
     await expect(page.getByRole('heading', { level: 1, name: /^Setup/ })).toBeVisible();
     const switcher = switcherIn(page);
     await expect(switcher).toHaveAccessibleName(onMac('MacBook Pro'));
+    await expect(page.getByText(/Orca adds live agent/)).toBeVisible();
     await expect(page.getByText(/^1 of 2 sources found/)).toBeVisible();
     await expect(page.getByText(/Paseo/)).toHaveCount(0);
     expect(await fits(page)).toBe(true);
