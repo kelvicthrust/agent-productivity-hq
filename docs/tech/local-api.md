@@ -74,11 +74,21 @@ The names come from local inventory before any remote probes. If inventory fails
   a dashboard from a card. The caller cannot supply an endpoint or use the card ID to
   authorize `hq.request`. Switching clears the old document before the new dashboard mounts.
 
-After a successful signed startup read and final device checks, a remote `ready` reply can
-include the `GET /api/bootstrap` body in `bootstrap` (up to 64 KiB as a JSON string).
-The panel validates it against the standalone contract and seeds the new session’s query cache
-before the first render. A missing, oversized or invalid value leaves the usual read in place.
-Later checks still use signed requests. Switching machines clears the cache.
+To avoid a second challenge and signed operation, the viewer can sign one of two fixed
+startup queries. Only the private worker interprets them. The service sees the ordinary
+`GET /api/bootstrap` followed by at most one read, only after setup and authorization.
+
+- `GET /api/bootstrap?orca=card` reads the day’s Overview on the data Mac and adds only
+  the projected `orcaCard` fields to the reply. The viewer checks the reporting date,
+  timezone and fields before handing the summary to the panel.
+- `GET /api/bootstrap?orca=dashboard` can include the initial `GET /api/hq` roster in
+  `orcaHq`. It has one poll interval (two seconds) to supply this optional read.
+
+The host checks the grant between reads and again before releasing the result. On a
+successful connection, the remote `ready` reply can carry `bootstrap` (up to 64 KiB as
+a JSON string). The panel validates the standalone bootstrap and roster separately
+before seeding the new session’s query cache. Missing, oversized or invalid extra data
+leaves the normal signed read in place. Switching machines clears the cache.
 
 The host opens a private HTTPS route on port 44691 for verification or a remembered grant.
 The loopback adapter verifies the selected device and owner using Tailscale status and WhoIs.

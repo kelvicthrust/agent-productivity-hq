@@ -6,8 +6,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { DEADLINE_MS, REQUEST_LIMIT, type Operation } from '../../src/shared/orca-request.ts';
 import { listViewers, verifyViewer, viewerTicket, type ViewerTicket } from './device.ts';
 import { enrollmentLine, isUuid, verifyEnrollment, type Enrollment } from './enrollment.ts';
-import { batchReads, checkedReply } from './remote-session.ts';
+import { batchReads, cancellable, checkedReply } from './remote-session.ts';
 import { createRequestGrant, validBootstrap } from './request-grant.ts';
+import { bundleStartup, startupKind, startupOperation } from './startup.ts';
 import { accessStore, sameDevice, type Grant, type HostStore } from './remembered-access.ts';
 import { fingerprint } from './viewer-identity.ts';
 
@@ -439,17 +440,23 @@ export function createDataHost(ports: Ports) {
       const pinned = session.pinned;
       if (!pinned) return reply(403);
       const op = pinned.grant.consume(frame);
-      const bootstrap = op.method === 'GET' && op.url === '/api/bootstrap';
+      // The two startup reads are bootstraps that may carry one more fixed read.
+      const startup = startupKind(op);
+      const bootstrap = !!startup || (op.method === 'GET' && op.url === '/api/bootstrap');
       if (!session.approved) {
         if (!bootstrap) return reply(403);
         session.pending ??= { ticket: expected.ticket, publicKey: pinned.key };
         return reply(202, { pending: true });
       }
       if (!session.ready && !bootstrap) return reply(403);
-      const result = checkedReply(await ports.dispatch(op, signal));
-      if (signal.aborted || !active(session)) return reply(503);
-      const after = await verify(signal);
-      if (signal.aborted || !active(session)) return reply(503);
+      // After a read, the request must still be live and the grant must still hold.
+      const recheck = async () => {
+        if (signal.aborted || !active(session)) return 503;
+        const status = await verify(signal);
+        return signal.aborted || !active(session) ? 503 : status;
+      };
+      let result = checkedReply(await ports.dispatch(startup ? startupOperation() : op, signal));
+      const after = await recheck();
       if (after !== 200) return reply(after);
       if (op.url.split('?')[0] === '/api/bootstrap') {
         if (!validBootstrap(result, version)) {
@@ -457,6 +464,21 @@ export function createDataHost(ports: Ports) {
           return reply(409);
         }
         session.ready = true;
+      }
+      if (startup) {
+        // The live roster is optional. Give it one poll interval so a slow
+        // source cannot hold up the rest of an otherwise ready dashboard.
+        const read = (next: Operation) => {
+          if (startup === 'card') return ports.dispatch(next, signal);
+          const stop = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
+          return cancellable(ports.dispatch(next, stop), stop);
+        };
+        const bundled = await bundleStartup(startup, result, read, signal);
+        if (bundled) {
+          const last = await recheck();
+          if (last !== 200) return reply(last);
+          result = bundled;
+        }
       }
       reply(200, result);
     } catch {

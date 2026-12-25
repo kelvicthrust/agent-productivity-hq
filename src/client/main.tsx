@@ -11,6 +11,7 @@ import { isOrcaPanel } from './lib/orcaPanel';
 import { isPaseoBrowser } from './lib/paseoBrowser';
 import { createQueryClient, queryKeys } from './lib/queryClient';
 import type { BootstrapResponse } from '../shared/contracts/bootstrap';
+import type { HqResponse } from '../shared/contracts/hq';
 import { DashboardAppearance } from './theme/appearance';
 import './theme/globals.css';
 
@@ -31,9 +32,10 @@ function render(content: ReactNode) {
 }
 
 let router: ReturnType<typeof createAppRouter> | undefined;
-function renderDashboard(bootstrap?: BootstrapResponse) {
+function renderDashboard(bootstrap?: BootstrapResponse, roster?: HqResponse) {
   // Only a newly bound remote Orca session supplies this, before anything has read it.
   if (bootstrap) queryClient.setQueryData(queryKeys.bootstrap, bootstrap);
+  if (roster) queryClient.setQueryData(queryKeys.hq, roster);
   router = createAppRouter();
   render(<RouterProvider router={router} />);
 }
