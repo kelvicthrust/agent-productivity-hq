@@ -34,6 +34,7 @@ import { assets } from '../data/paths';
     <div class="runtime-note">
       <h3>What Full access means</h3>
       <p>Orca runs the plugin’s worker with your macOS account’s permissions on each Mac. Approve Orca’s <strong>Full access</strong> prompt only for a build you trust. Orca supplies the runtime.</p>
+      <p>Workspace and agent read permissions let HQ show live agent titles, workspace names and status on the selected dashboard. An authorized viewer can see these labels, which may contain personal text. HQ keeps them in memory and skips Orca chat history.</p>
       <p>If the guide lists a community install, check that it comes from <code>kelvicthrust/orca-agent-hq</code> or Orca’s community mirror of that repository. Stop if the publisher or source differs or you see duplicate installs.</p>
       <p>On a fresh setup, the mini can automatically grant one eligible laptop full dashboard access after both Macs verify each other. That includes account setup, reviews, refresh, settings and reset on the mini.</p>
     </div>
@@ -45,7 +46,7 @@ import { assets } from '../data/paths';
       <p>Open <strong>Agent HQ</strong> to see this Mac first, followed by each paired data Mac. Each card shows today’s sessions, tokens by provider, merged PRs and the last successful sync. Pick a ready machine while the others load.</p>
       <p>Keep Orca running on each data Mac. Opening the panel can verify several data Macs independently. Each data Mac remembers one viewer. To keep it private, open <strong>Manage access</strong> on that Mac and turn off automatic access or revoke access.</p>
       <p>Select the mini’s card for its dashboard. Open the machine menu in the header to switch Macs or return to <strong>All machines</strong>. A checkmark identifies the current Mac.</p>
-      <p>If Setup opens, confirm the Mac in the header before connecting accounts. Review the local agent records, optionally connect GitHub and choose <strong>Finish setup</strong>. Only the Paseo plugin checks for Paseo during setup.</p>
+      <p>If Setup opens, confirm the Mac in the header before connecting accounts. Review the local agent records, optionally connect GitHub and choose <strong>Finish setup</strong>. Open <strong>HQ</strong> for live Orca activity. It works automatically without configuring Paseo.</p>
     </div>
     <div>
       <h3>Check the Mac in the header</h3>

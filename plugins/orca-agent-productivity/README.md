@@ -13,6 +13,8 @@ Pair each remote data Mac in Orca using its direct Tailscale address first. Keep
 
 Open **Agent HQ**. The first card shows this Mac. Each paired Mac gets its own card with today’s sessions, recorded tokens by provider, merged PRs and last sync. Each card loads independently. Select a card for that dashboard, then use the Mac name at the top to switch or return to **All machines**. Check the name before changing settings.
 
+Open **HQ** to see live agent titles, workspace names and status from the selected Mac. HQ uses Orca’s workspace and agent read permissions automatically. Authorized viewers can see these labels, which may include user text. HQ keeps this information in memory and skips chat history. Agents without an exact session match appear separately and add nothing to usage totals.
+
 Automatic verification requires untagged Macs on the same Tailscale account, private HTTPS and Serve on both Macs. If verification fails, follow the [setup and recovery guide](https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/setup.md#install-agent-hq-in-orca).
 
 ## Access and removal

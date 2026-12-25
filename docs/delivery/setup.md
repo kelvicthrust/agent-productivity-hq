@@ -104,6 +104,10 @@ For a single Mac, skip to step 2. Pairing and Tailscale are only needed for remo
    Node worker runs under your macOS account. It uses its own Orca storage for the selection and
    encrypted plugin secrets for device approval. Keep Orca enabled on the data Mac.
 
+The universal plugin requests **Read workspaces** (`workspace:read`) and **Read agents** (`agent:read`).
+Orca may ask you to approve the updated plugin on each Mac. This installation prompt is separate
+from the existing dashboard connection. Keep the same installation source when updating.
+
 ### Choose an installation source
 
 - **Orca directory** — When the community listing is available, search for **Agent HQ**
@@ -157,6 +161,15 @@ and keep Orca running. Open **Agent HQ** on the laptop. You can leave the data M
 3. Use the Mac name at the top to switch directly or return to **All machines**. Settings,
    account sign-ins, refresh and reset affect the selected machine. If a remote fails to load,
    HQ keeps that error with the remote. Choose the laptop’s own card for its local dashboard.
+
+Open **HQ** to see live Orca activity from the selected Mac. No account or separate setup is
+needed for this feature. HQ matches agents to recorded sessions by provider and session ID.
+It lists unmatched agents separately. Neither list adds tokens, sessions or merges to your reports.
+
+The authorized viewer can see titles, workspace labels and current status. Labels can contain
+personal text. This feature keeps those details in memory, skips Orca chat history and leaves
+the machine cards unchanged. If some workspaces cannot be checked, HQ keeps showing the
+available data and tries again while the dashboard is open.
 
 **Automatic connection grants full dashboard access** when the cards load, including account
 setup, settings, reviews, refresh and reset. Each fresh data Mac with no outgoing Orca pairings,

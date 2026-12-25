@@ -12,7 +12,12 @@ it('publishes the repository at the shared version without changing folder ident
     repository: 'https://github.com/kelvicthrust/orca-agent-hq',
     main: 'universal.ts',
     id: 'agent-productivity-hq',
-    capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
+    capabilities: [
+      { kind: 'storage:own' },
+      { kind: 'secrets:own' },
+      { kind: 'workspace:read' },
+      { kind: 'agent:read' },
+    ],
   });
   expect(manifest).not.toHaveProperty('publisher');
 });

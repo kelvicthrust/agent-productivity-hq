@@ -64,7 +64,9 @@ Set up Agent HQ in Orca on my data Mac and viewing Mac. Follow https://github.co
 Orca supplies its own runtime. Pair each remote in Orca first and use the same Tailscale account.
 Open **Agent HQ** to see today’s sessions, tokens by provider, merged PRs and last sync for each Mac.
 Choose the mini’s card for its dashboard, or **This Mac** for local records. Use the Mac name at
-the top to switch. Reports and changes apply to that Mac. To keep a dashboard private, open
+the top to switch. Reports and changes apply to that Mac. In HQ, Orca automatically adds live
+agent titles, workspace names and status from the selected Mac. These can include personal text
+and are visible to its authorized viewer. To keep a dashboard private, open
 **Manage access** there and choose **Turn off automatic access** or **Revoke access** if offered.
 
 The Terminal command opens HQ in your browser. If needed, copy the address it prints into your browser. [Downloadable releases](https://github.com/kelvicthrust/agent-productivity-hq/releases/latest)

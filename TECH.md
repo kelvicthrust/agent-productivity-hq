@@ -235,6 +235,12 @@ protocol as Terminal and Paseo. The [Keychain adapter](plugins/orca-agent-produc
 uses Security.framework through a fixed JXA program with request values on stdin. Only the
 existing GitHub and Work Review items are in scope. Other distributions retain their native binding.
 
+For live HQ reads, the selected data Mac’s [Orca adapter](plugins/orca-agent-productivity/orca-agents.ts)
+uses host API 1.10 or later in the universal worker. It reads local workspaces and their agents,
+then attaches bounded display fields to the roster in memory. The private service, database,
+machine summaries and legacy helper builds never receive this context. A remote read still passes
+the host’s existing grant checks before dispatch and after enrichment.
+
 The [viewer](plugins/orca-agent-productivity/viewer.ts) discovers eligible paired environments
 before choosing a destination. [Discovery](plugins/orca-agent-productivity/discovery.ts) reads
 the local host and environment lists in parallel, validates both before probing remote plugins

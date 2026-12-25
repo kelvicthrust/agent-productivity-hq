@@ -69,7 +69,7 @@ def check_package(files, version):
         raise ValueError("Expected a stable X.Y.Z version")
     required = {
         "README.md", "LICENSE", "orca-plugin.json", "index.html", "universal.ts", "worker.ts",
-        "orca-request.ts", "host/package.json", "host/bin/orca-host.js",
+        "orca-request.ts", "orca-agents.ts", "host/package.json", "host/bin/orca-host.js",
         "host/runtime/app/package.json", "host/runtime/app/src/server/boot.js",
         "host/runtime/app/dist/client/index.html",
     }
@@ -89,7 +89,9 @@ def check_package(files, version):
         "orca-plugin.json", manifestVersion=2, id="agent-productivity-hq", name="Agent HQ",
         repository="https://github.com/kelvicthrust/orca-agent-hq",
         license="MIT", main="universal.ts", execution="trusted-worker", pluginApi=1,
-        engines={"orca": ">=1.4.316"}, capabilities=[{"kind": "storage:own"}, {"kind": "secrets:own"}],
+        engines={"orca": ">=1.4.316"},
+        capabilities=[{"kind": "storage:own"}, {"kind": "secrets:own"},
+                      {"kind": "workspace:read"}, {"kind": "agent:read"}],
     )
     contributes = plugin.get("contributes")
     panels = contributes.get("panels") if isinstance(contributes, dict) else None

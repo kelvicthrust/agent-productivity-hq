@@ -90,6 +90,15 @@ a JSON string). The panel validates the standalone bootstrap and roster separate
 before seeding the new session’s query cache. Missing, oversized or invalid extra data
 leaves the normal signed read in place. Switching machines clears the cache.
 
+Only the universal worker augments successful `GET /api/hq` replies (including `orcaHq`) with
+optional `orca` data. The underlying HTTP service stays unchanged. The object contains
+`partial` and up to 60 `agents`. Each carries an opaque matching HQ `agentId` or null,
+`provider`, optional text in `title` (null when absent), `workspace`, `state` (working,
+waiting, blocked or done) and `since` (ISO time). The worker scopes `agents.list` by
+workspace and accepts only explicit local entries from `workspace.list`. It leaves out raw
+identifiers, paths, task details and chat history. No display fields are sent to the collector
+or added to usage records. The viewer can still display the ordinary roster on a failed read.
+
 The host opens a private HTTPS route on port 44691 for verification or a remembered grant.
 The loopback adapter verifies the selected device and owner using Tailscale status and WhoIs.
 On a fresh eligible host, `/challenge` issues an opaque attempt ID. Only the attempt ID and

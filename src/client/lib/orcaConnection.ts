@@ -1,5 +1,5 @@
 import { BootstrapResponse } from '../../shared/contracts/bootstrap';
-import { HqResponse } from '../../shared/contracts/hq';
+import { OrcaHqResponse } from '../../shared/contracts/hq';
 import { orcaFrame, isOrcaPanel } from './orcaPanel';
 
 declare const __HQ_UNIVERSAL__: boolean;
@@ -58,7 +58,7 @@ export type Reply = Exclude<View, Destination> | (Destination & { bootstrap?: st
 export function splitBootstrap(reply: Reply): {
   view: View;
   bootstrap?: BootstrapResponse;
-  roster?: HqResponse;
+  roster?: OrcaHqResponse;
 } {
   if (reply.state !== 'ready') return { view: reply };
   const { bootstrap, ...view } = reply;
@@ -68,7 +68,7 @@ export function splitBootstrap(reply: Reply): {
     const parsed = BootstrapResponse.safeParse(value);
     if (parsed.success && !parsed.data.paseoManaged) {
       if (view.id && view.machines && parsed.data.setupComplete) {
-        const roster = HqResponse.safeParse(value.orcaHq);
+        const roster = OrcaHqResponse.safeParse(value.orcaHq);
         if (roster.success) return { view, bootstrap: parsed.data, roster: roster.data };
       }
       return { view, bootstrap: parsed.data };
