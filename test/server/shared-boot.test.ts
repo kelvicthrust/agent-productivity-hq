@@ -193,7 +193,9 @@ it('uses one borrowed connection for discovery, batch, quota and live data, keep
   expect(await response.json()).toMatchObject({ paseoManaged: true });
   expect(remote.issueBrowserTicket()).not.toBeNull();
   const post = { method: 'POST', headers: WRITE };
-  expect((await call(managed, '/api/setup/discover', post)).ok).toBe(true);
+  expect(await (await call(managed, '/api/setup/discover', post)).json()).toMatchObject({
+    sources: expect.arrayContaining([expect.objectContaining({ id: 'paseo', status: 'ok' })]),
+  });
   expect((await call(server.app, '/api/refresh', post)).status).toBe(202);
   await server.idle!();
   expect(server.db!.prepare('SELECT id FROM paseo_agent').all()).toEqual([{ id: 'private-1' }]);
@@ -217,7 +219,47 @@ it('uses one borrowed connection for discovery, batch, quota and live data, keep
   await call(server.app, '/api/setup/discover', post);
   await call(server.app, '/api/refresh', post);
   await server.idle!();
-  expect(open).toHaveBeenCalledTimes(2);
+  // The regular refresh still opens Paseo; first-run discovery outside the managed app does not.
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('leaves Paseo out of first-run discovery outside the managed app: no probe and no record', async () => {
+  const { server, browser, plugin, open, listeners, config } = await start();
+  browser(true);
+  const discover = async (app: RunningServer['app']) =>
+    (await call(app, '/api/setup/discover', { method: 'POST', headers: WRITE })).json() as Promise<{
+      sources: Array<{ id: string }>;
+    }>;
+  const paseoRows = () =>
+    server.db!.prepare("SELECT source_id FROM source_state WHERE source_id = 'paseo'").all();
+
+  expect((await discover(server.app)).sources.map((s) => s.id)).not.toContain('paseo');
+  expect(open).not.toHaveBeenCalled();
+  expect(paseoRows()).toEqual([]);
+
+  // The owner browser shares managed quota with the plugin, but runs web Setup.
+  plugin(reader('managed', 20));
+  const access = { host: 'host.home.ts.net:8443', ownerLogin: 'owner@example.com' };
+  const remote = await server.attachRemote!(access);
+  const headers = await unlockBrowser(listeners[1]!, config.dataDir, access);
+  const response = await listeners[1]!(
+    new Request(`https://${access.host}/api/setup/discover`, {
+      method: 'POST',
+      headers: { ...WRITE, ...headers },
+    }),
+  );
+  await remote.close();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ sources: [] });
+  expect(paseoRows()).toEqual([]);
+
+  // A row the managed app wrote stays stored, and the web dashboard's answer still leaves it out.
+  expect((await discover(server.paseoApp!)).sources.map((s) => s.id)).toContain('paseo');
+  expect(paseoRows()).toHaveLength(1);
+  plugin();
+  expect((await discover(server.app)).sources.map((s) => s.id)).not.toContain('paseo');
+  expect(paseoRows()).toHaveLength(1);
+  expect(open).not.toHaveBeenCalled();
 });
 
 it.each([

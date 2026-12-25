@@ -15,7 +15,6 @@ import { SetupSourceRow } from './SetupSourceRow';
 const ROWS = [
   { id: 'codex', name: PROVIDER_NAMES.codex },
   { id: 'claude', name: PROVIDER_NAMES.claude },
-  { id: 'paseo', name: 'Paseo' },
 ] as const;
 
 export function SourcesStep({
@@ -32,9 +31,10 @@ export function SourcesStep({
   onLookAgain: () => void;
 }) {
   const copy = SETUP_COPY.sources;
-  const answered = answer?.sources ?? [];
-  // The server leaves out a source it did not look at (a process with no Paseo), so a row is drawn only for what it answered; before
-  // any answer all three rows say "Looking…".
+  // Only the sources that have a row here are drawn or counted, whatever else an answer names (the managed app's names Paseo).
+  const answered = (answer?.sources ?? []).filter((s) => ROWS.some((row) => row.id === s.id));
+  // The server leaves out a source it did not look at, so a row is drawn only for what it answered; before any answer every row
+  // says "Looking…".
   const rows = answer === null ? ROWS : ROWS.filter((row) => answered.some((s) => s.id === row.id));
   const antigravity = answer?.antigravityDiscovery;
   const found =

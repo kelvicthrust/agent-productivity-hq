@@ -39,6 +39,8 @@ export interface Machine {
   homeOptions?: SetupHomeOptions;
   /** Paseo's daemon. `absent` is a process with no Paseo integration at all. Default: running. */
   paseo?: PaseoState;
+  /** Whether this is the managed Paseo app, the only one whose discovery looks at Paseo. Default: the web dashboard. */
+  paseoManaged?: boolean;
   /** Whether `codex` is on the PATH. Default: it is. */
   codexOnPath?: boolean;
   /** Whether `gh` is signed in, for the account card discovery reads. Default: signed in. */
@@ -160,6 +162,7 @@ export async function mountSetup(
       local: { env: home.env, home: home.home },
       antigravityDiscovery: () => antigravityDiscovery(true),
       paseo: paseo === 'absent' ? undefined : { open: daemon(paseo, calls) },
+      paseoManaged: machine.paseoManaged,
       codexOnPath: () => {
         calls.codexChecks += 1;
         return machine.codexOnPath ?? true;

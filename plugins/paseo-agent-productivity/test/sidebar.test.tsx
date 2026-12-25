@@ -1047,7 +1047,10 @@ it('discovers sources, connects both providers, tracks and removes a repo, then 
       case 'discover':
         transcriptCount += 1;
         return ok({
-          sources: [{ id: 'codex', name: 'Codex', status: 'ok', location: '~/.codex/sessions' }],
+          sources: [
+            { id: 'codex', name: 'Codex', status: 'ok', location: '~/.codex/sessions' },
+            { id: 'paseo', name: 'Paseo', status: 'ok' },
+          ],
           accounts: [github, chatgpt],
           antigravityDiscovery: antigravityDiscovery(),
         });
@@ -1112,6 +1115,7 @@ it('discovers sources, connects both providers, tracks and removes a repo, then 
   fireEvent.click(screen.getByRole('button', { name: 'Agent HQ' }));
   await screen.findByText('~/.codex/sessions');
   await screen.findByText('CLI · 1 transcript file');
+  expect(screen.getByText('Paseo')).toBeTruthy();
   expect(screen.getByText('Plan limits unavailable')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Check again for Antigravity records' }));
   await screen.findByText('CLI · 2 transcript files');
