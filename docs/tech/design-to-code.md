@@ -20,6 +20,8 @@ layout, type hierarchy, spacing, surfaces, button dimensions and alignment, and
 the styling and interaction of links and disclosures. Check keyboard focus and
 touch targets on the supported surfaces.
 
+Setup shows the Paseo discovery row only in the native Paseo plugin. The browser and Orca omit it even while loading and count only the sources they display.
+
 For Work Review, compare Delivery and the Overview dialog. Exercise first
 generation and consent, progress, saved reports, history and regeneration,
 evidence expansion, coverage, errors, and empty scopes as affected by the change.

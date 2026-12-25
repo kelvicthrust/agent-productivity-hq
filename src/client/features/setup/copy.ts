@@ -1,7 +1,7 @@
 // The words only Setup uses. What the design already wrote and other screens share (the status words, "Connect {name}", the repository
 // manager's labels and errors, "Merged PRs will import after setup") comes from lib/copy.ts; these are the Setup sentences from the D7
 // prototype (docs/design/prototype/app.js › setupDiscover, setupAccounts, setupRepos, pageSetup) with the fixture phrases left out, plus
-// the lines the prototype has no words for (a look that failed, Paseo not running, the finish that could not be saved).
+// the lines the prototype has no words for (a look that failed, the finish that could not be saved).
 
 export const SETUP_COPY = {
   /** The page's name. The prototype's headline sits under it as the lead line. */
@@ -36,10 +36,6 @@ export const SETUP_COPY = {
       `No records in its usual locations. If you use ${name} here, run it once, then check again.`,
     denied: (name: string) =>
       `${name}’s data is here but couldn’t be read (permission denied). Allow read access, then retry. You can continue without it.`,
-    notRunning:
-      'Paseo isn’t running on this machine. Start it, then check again. You can continue without it.',
-    needsPassword:
-      'Paseo is asking for a password, which this dashboard doesn’t support. You can continue without it.',
     partial: 'Some of its records can’t be read. What can be read will be imported.',
     location: 'Location',
     foundAutomatically: 'found automatically',

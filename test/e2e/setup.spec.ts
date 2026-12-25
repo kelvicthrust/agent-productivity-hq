@@ -175,7 +175,7 @@ test.describe('a first launch', () => {
     await expect(banner.getByText('Step 2 of 3', { exact: true })).toBeVisible();
   });
 
-  test('finds Codex, Claude Code and Paseo with nothing to pick: no folder, no path, no picker', async ({
+  test('finds Codex and Claude Code with nothing to pick: no folder, no path, no picker', async ({
     page,
     world,
   }) => {
@@ -190,9 +190,8 @@ test.describe('a first launch', () => {
       await expect(row).toContainText(machine.home.home);
       await expect(row).toContainText('found automatically');
     }
-    await expect(sourceRow(page, 'Paseo').getByText('Found', { exact: true })).toBeVisible();
     await expect(card(page, SOURCES_CARD)).toContainText(
-      '3 of 4 sources found. History starts where each source’s records start.',
+      '2 of 3 sources found. History starts where each source’s records start.',
     );
     const antigravity = sourceRow(page, 'Antigravity');
     await expect(antigravity.getByText('Discovery only')).toBeVisible();
@@ -204,9 +203,9 @@ test.describe('a first launch', () => {
     expect(await fields(page)).toEqual([]);
 
     // Discovery only looked (G10_1): it wrote each source's word and place and nothing else. No attempt, no usage, no session, and the
-    // daemon was connected to and hung up on, never asked for its agents. Nothing was started, and `codex` was only looked for.
+    // Paseo daemon was left alone. Nothing was started, and `codex` was only looked for.
     expect(machine.calls.setup).toEqual(['POST /api/setup/discover']);
-    expect(machine.calls.paseoConnects).toBe(1);
+    expect(machine.calls.paseoConnects).toBe(0);
     expect(machine.calls.paseoLists).toBe(0);
     expect(machine.calls.appServerLaunches).toBe(0);
     expect(count(world, 'usage_event')).toBe(0);
@@ -218,7 +217,6 @@ test.describe('a first launch', () => {
     expect(rows.map((r) => [r.source_id, r.status, r.last_attempt_at])).toEqual([
       ['claude', 'ok', null],
       ['codex', 'ok', null],
-      ['paseo', 'ok', null],
     ]);
     const transcript = join(
       machine.home.home,
@@ -228,7 +226,7 @@ test.describe('a first launch', () => {
     writeFileSync(transcript, 'this is a synthetic transcript');
     await antigravity.getByRole('button', { name: 'Check again for Antigravity records' }).click();
     await expect(antigravity.getByText('CLI · 1 transcript file', { exact: true })).toBeVisible();
-    await expect(card(page, SOURCES_CARD)).toContainText('4 of 4 sources found.');
+    await expect(card(page, SOURCES_CARD)).toContainText('3 of 3 sources found.');
     expect(count(world, 'session')).toBe(0);
   });
 
@@ -363,13 +361,12 @@ test.describe('the page keeps D7’s measures', () => {
 });
 
 test.describe('when there is nothing to find', () => {
-  test('says Not found, Not running and the designed empty state, offers Check again, and goes on: nothing here is required', async ({
+  test('says Not found and the designed empty state, offers Check again, and goes on: nothing here is required', async ({
     page,
     world,
   }) => {
     const machine = await mountSetup(page, world, {
       homeOptions: { claude: 'absent', codex: 'absent' },
-      paseo: 'down',
       codexOnPath: false,
     });
     await openFirstLaunch(page);
@@ -379,7 +376,6 @@ test.describe('when there is nothing to find', () => {
     await expect(
       sourceRow(page, 'Claude Code').getByText('Not found', { exact: true }),
     ).toBeVisible();
-    await expect(sourceRow(page, 'Paseo').getByText('Not running', { exact: true })).toBeVisible();
     await expect(sourceRow(page, 'Codex')).toContainText(
       'No records in its usual locations. If you use Codex here, run it once, then check again.',
     );
@@ -387,10 +383,9 @@ test.describe('when there is nothing to find', () => {
       'No local agent records found on this machine. You can still connect accounts for account-reported usage and track repos for merged PRs.',
     );
     await expect(card(page, SOURCES_CARD).getByRole('button', { name: 'Check again' })).toHaveCount(
-      4,
+      3,
     );
-    // The crew looks around instead of waking: nothing to wake.
-    expect(machine.calls.paseoLists).toBe(0);
+    expect(machine.calls.paseoConnects).toBe(0);
 
     // Without `codex` on the PATH ChatGPT cannot be connected, and the row says so instead of offering a Connect that cannot work.
     await button(page, 'Continue').click();
@@ -426,28 +421,12 @@ test.describe('when there is nothing to find', () => {
     expect(machine.calls.setup).toEqual(['POST /api/setup/discover', 'POST /api/setup/discover']);
   });
 
-  test('a process with no Paseo leaves Paseo out, and never claims a state nobody looked at', async ({
-    page,
-    world,
-  }) => {
-    await mountSetup(page, world, { paseo: 'absent' });
-    await openFirstLaunch(page);
-    await lookDone(page);
-    await expect(card(page, SOURCES_CARD).getByRole('listitem')).toHaveCount(3);
-    await expect(sourceRow(page, 'Antigravity').getByText('Discovery only')).toBeVisible();
-    await expect(sourceRow(page, 'Paseo')).toHaveCount(0);
-    await expect(card(page, SOURCES_CARD)).toContainText('2 of 3 sources found.');
-  });
-
-  test('says Access denied for a folder that is there and cannot be read, and Needs a password for a protected Paseo, then Retry sees the folder once it can be read', async ({
+  test('says Access denied for a folder that is there and cannot be read, then Retry sees the folder once it can be read', async ({
     page,
     world,
   }) => {
     test.skip(!CAN_DENY, 'a user that can read everything cannot be denied a folder');
-    const machine = await mountSetup(page, world, {
-      homeOptions: { claude: 'denied' },
-      paseo: 'password',
-    });
+    const machine = await mountSetup(page, world, { homeOptions: { claude: 'denied' } });
     await openFirstLaunch(page);
     await lookDone(page);
 
@@ -455,11 +434,8 @@ test.describe('when there is nothing to find', () => {
     await expect(claude.getByText('Access denied', { exact: true })).toBeVisible();
     await expect(claude).toContainText('Claude Code’s data is here but couldn’t be read');
     await expect(sourceRow(page, 'Codex').getByText('Found', { exact: true })).toBeVisible();
-    const paseo = sourceRow(page, 'Paseo');
-    await expect(paseo.getByText('Needs a password', { exact: true })).toBeVisible();
-    await expect(paseo).toContainText('which this dashboard doesn’t support');
-    await expect(card(page, SOURCES_CARD)).toContainText('1 of 4 sources found.');
-    // A password is never asked for: not a field, not a prompt.
+    await expect(card(page, SOURCES_CARD)).toContainText('1 of 3 sources found.');
+    // Nothing is asked for: not a field, not a prompt.
     expect(await fields(page)).toEqual([]);
 
     // The owner allows read access (outside the app, as the sentence says), then presses Retry.
@@ -819,7 +795,7 @@ test.describe('choosing repositories', () => {
 // ---- the server's half, asked directly ----
 
 test.describe('the setup routes', () => {
-  test('discover answers the three sources and the two accounts from an empty body, and takes nothing the client sends', async ({
+  test('discover answers the two sources and the two accounts from an empty body, and takes nothing the client sends', async ({
     page,
     world,
   }) => {
@@ -833,7 +809,6 @@ test.describe('the setup routes', () => {
     expect(body.sources.map((s) => [s.id, s.status])).toEqual([
       ['codex', 'ok'],
       ['claude', 'ok'],
-      ['paseo', 'ok'],
     ]);
     expect(body.accounts.map((a) => [a.id, a.status])).toEqual([
       ['github', 'existing'],

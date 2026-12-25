@@ -128,7 +128,7 @@ PR/session drill-down. [Source findings and limits](docs/product/discovery-evide
 
 ### Automatic local setup and account connections
 
-Use the machine where the dashboard is installed as its local source automatically. Discover supported agent records and Paseo metadata in normal or already-configured local locations without asking Kelvin to choose a host, browse log folders, supply a daemon URL, or import files during normal setup. Show what was found and its coverage; absence or denied access is a source state to explain, not a reason to invent history or add a remote collector.
+Use the machine where the dashboard is installed as its local source automatically. Discover supported agent records in their normal or configured local locations. Only the Paseo plugin checks for Paseo during onboarding. The browser and Orca skip that check even when later refreshes can enrich records with Paseo metadata. Setup requires no log folder, daemon URL or file import. Show what was found and its coverage; absence or denied access is a source state to explain, not a reason to invent history or add a remote collector.
 
 Use supported existing sign-in when available. Request only the relevant Claude/ChatGPT and GitHub account connection when account access is needed; readable local usage must not be gated on an unnecessary provider sign-in. Connections use provider-owned sign-in/authorization rather than dashboard password forms or copied browser cookies. Adding the repos Kelvin wants to track is still intentional user input. Do not require separate model API keys, a new dashboard account, or manual Paseo credentials as normal setup.
 

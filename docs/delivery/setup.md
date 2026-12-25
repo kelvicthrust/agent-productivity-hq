@@ -27,6 +27,8 @@ The launcher starts or reuses the dashboard for your data directory and opens th
 If the browser cannot open, use the URL printed in the terminal. Add `--no-open` after
 `agent-productivity-hq` to print the URL without opening the browser. A new data directory opens
 [Setup](../../README.md#first-launch-setup). The dashboard stays running after the command exits.
+
+Only the Paseo plugin checks for Paseo during Setup. In the browser and Orca, review the local agent records and continue. Existing Paseo data stays available in reports.
 The launcher keeps its runtime files under `~/Library/Application Support/agent-productivity-cli/`,
 separate from the [data directory](#data-directory). Clearing the npm cache leaves those files in place.
 
