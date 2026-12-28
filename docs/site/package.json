@@ -18,7 +18,7 @@
     "astro": "7.4.13",
     "entities": "7.0.0",
     "mdast-util-from-markdown": "2.1.0",
-    "parse5": "8.0.0",
+    "parse5": "8.1.1",
     "sharp": "0.35.6"
   }
 }

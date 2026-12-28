@@ -580,7 +580,7 @@ describe('a clean checkout starts on a first launch', () => {
       );
 
       const notices = readFileSync(join(client, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
-      for (const source of ['astryx-0.7.9.txt', 'stylex-0.19.1.txt', 'vite-8.3.6.txt']) {
+      for (const source of ['astryx-0.7.9.txt', 'stylex-0.19.1.txt', 'vite-8.3.8.txt']) {
         expect(notices).toContain(
           readFileSync(join(dir, 'scripts/licenses', source), 'utf8').trimEnd(),
         );

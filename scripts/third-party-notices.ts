@@ -20,8 +20,8 @@ const upstreamLicenses: Record<
   '@astryxdesign/core@0.7.9': { identifier: 'MIT', file: 'astryx-0.7.9.txt' },
   // https://github.com/meta/stylex/blob/0.19.1/LICENSE
   '@stylexjs/stylex@0.19.1': { identifier: 'MIT', file: 'stylex-0.19.1.txt' },
-  // https://github.com/vitejs/vite/blob/v8.3.6/LICENSE
-  'vite@8.3.6': { identifier: 'MIT', file: 'vite-8.3.6.txt', preferUpstream: true },
+  // https://github.com/vitejs/vite/blob/v8.3.8/LICENSE
+  'vite@8.3.8': { identifier: 'MIT', file: 'vite-8.3.8.txt', preferUpstream: true },
   // https://github.com/getpaseo/paseo/blob/v0.15.3/LICENSE
   '@getpaseo/client@0.15.3': { identifier: 'Apache-2.0', file: 'paseo-0.15.3.txt' },
   '@getpaseo/protocol@0.15.3': { identifier: 'Apache-2.0', file: 'paseo-0.15.3.txt' },
