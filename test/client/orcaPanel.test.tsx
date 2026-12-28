@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createAppRouter } from '../../src/client/app/router';
 import { apiGet, apiSend } from '../../src/client/lib/api';
+import { splitBootstrap } from '../../src/client/lib/orcaConnection';
 import { openPanelLink } from '../../src/client/app/openPanelLink';
 
 const schema = z.object({ n: z.number() });
@@ -148,3 +149,48 @@ it.each(['', 'sample-host.example.ts.net'])(
     router.dispose();
   },
 );
+
+it('accepts the first validated roster only for a configured remote machine and strips it from the destination', () => {
+  const view = {
+    state: 'ready' as const,
+    id: 'mac',
+    label: 'Office',
+    session: 'one',
+    local: false,
+    hosts: [],
+    machines: [{ id: 'mac', label: 'Office', local: false }],
+  };
+  const orcaHq = {
+    generatedAt: '2026-12-23T14:00:00Z',
+    feeds: [],
+    agents: [],
+    truncated: false,
+    exactPrompts: 'off',
+  };
+  const startup = {
+    setupComplete: true,
+    today: '2026-12-23',
+    lookbackStart: '2026-11-11',
+    timezone: 'UTC',
+    issues: [],
+  };
+  const bootstrap = JSON.stringify({ ...startup, orcaHq });
+  expect(splitBootstrap({ ...view, bootstrap })).toEqual({
+    view,
+    bootstrap: startup,
+    roster: orcaHq,
+  });
+  for (const change of [{ orcaHq: { unexpected: true } }, { setupComplete: false }]) {
+    const result = splitBootstrap({
+      ...view,
+      bootstrap: JSON.stringify({ ...startup, orcaHq, ...change }),
+    });
+    expect(result).toEqual({
+      view,
+      bootstrap: { ...startup, setupComplete: change.setupComplete ?? true },
+    });
+  }
+  expect(splitBootstrap({ ...view, bootstrap, local: true })).toEqual({
+    view: { ...view, local: true },
+  });
+});

@@ -344,7 +344,11 @@ The universal Orca panel opens on **Machines**. The compact layout keeps this Ma
 and gives each paired Mac one independent card. Machine names stay visible during loading.
 The two-column sidebar expands to one row of metrics in a wider panel. Today and the
 last successful sync use the data Mac’s reporting timezone. The dashboard and Setup share
-the same machine selector. On narrow panels the selector takes priority over the brand mark.
+the same machine selector. Its small button fits the current name and chevron. The Astryx
+popover uses the same surface as Filters, wraps long names and marks the current machine
+with a check and the selection tint. On narrow panels the selector takes priority over the
+brand mark and keeps a 44px touch target. Escape returns focus to the trigger. Selecting
+the current machine closes the popover without restarting the dashboard.
 
 To check the experience, run `pnpm exec playwright test test/e2e/orca-machines.spec.ts`.
 Use the same synthetic data for light and dark mode at 320, 390 and 1200 pixels. Include

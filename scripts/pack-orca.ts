@@ -71,6 +71,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
       'viewer-pins',
       'machines',
       'daily-summary',
+      'startup',
       'private-route',
       'panel-handler',
       'discovery',

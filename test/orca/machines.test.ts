@@ -127,6 +127,33 @@ it('allows the other Mac and local data to load while one Mac hangs and discards
   await expect(slow).rejects.toThrow();
   chosen.close();
 });
+it('takes a bundled card without another request and asks for the chosen dashboard', async () => {
+  const { fleet, mini, desk, scan } = fixture();
+  const { machines } = await fleet.list(caller);
+  const bundled = {
+    state: 'ready',
+    id: 'never-return',
+    label: 'Mini',
+    hosts: [],
+    summary: { state: 'ready', today, timezone, sessions: 7 },
+  };
+  scan.mockResolvedValueOnce(bundled as never);
+  expect(await fleet.summary(machines[1]!.id, caller)).toStrictEqual(bundled.summary);
+  expect(scan).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'card');
+  expect(mini).not.toHaveBeenCalled();
+
+  // A card that arrives after navigation is never published.
+  const late = deferred<never>();
+  scan.mockImplementationOnce(() => late.promise);
+  const slow = fleet.summary(machines[1]!.id, caller);
+  await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+  const chosen = await fleet.select(machines[2]!.id, caller);
+  expect(scan).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'dashboard');
+  late.resolve(bundled as never);
+  await expect(slow).rejects.toThrow();
+  expect(desk).not.toHaveBeenCalled();
+  if (chosen.state === 'ready') chosen.close();
+});
 it('keeps the local choice available after Orca inventory fails', async () => {
   const { fleet, list } = fixture();
   list.mockRejectedValueOnce(Error('private'));

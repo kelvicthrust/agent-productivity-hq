@@ -112,15 +112,18 @@ export function createMachines(ports: Ports) {
         remoteReads.add(occupied);
         viewer = ports.create(pairing);
       }
-      const start = await viewer?.scan(signal);
+      const start = await viewer?.scan(signal, 'card');
       signal.throwIfAborted();
       if (start && start.state !== 'ready')
         return { state: start.state === 'choose' ? 'unavailable' : start.state };
-      const result = await dailySummary(
-        viewer?.request ?? ports.local,
-        { ...caller, signal },
-        start?.bootstrap,
-      );
+      // Without a usable bundled card, make the ordinary reads.
+      const result =
+        start?.summary ??
+        (await dailySummary(
+          viewer?.request ?? ports.local,
+          { ...caller, signal },
+          start?.bootstrap,
+        ));
       signal.throwIfAborted();
       return result;
     } catch {
@@ -144,7 +147,7 @@ export function createMachines(ports: Ports) {
     const signal = AbortSignal.any([caller.signal, previews.signal]);
     let bound = false;
     try {
-      const start = await viewer.scan(signal);
+      const start = await viewer.scan(signal, 'dashboard');
       signal.throwIfAborted();
       if (start.state !== 'ready') return { ...start, ...result };
       bound = true;

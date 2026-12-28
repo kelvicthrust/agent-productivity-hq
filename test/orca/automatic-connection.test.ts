@@ -110,6 +110,8 @@ function device(self: typeof mini, peer: typeof mini, routes: Map<string, EventE
 function network(callbacks = new Map<string, typeof mini>()) {
   const routes = new Map<string, EventEmitter>();
   const paths: string[] = [];
+  // The URL inside each signed frame, in the order the viewers sent them.
+  const operations: string[] = [];
   createServer.mockReset().mockImplementation((_options, handle) => {
     const server = Object.assign(new EventEmitter(), {
       listen: () => queueMicrotask(() => server.emit('listening')),
@@ -126,6 +128,7 @@ function network(callbacks = new Map<string, typeof mini>()) {
       return Object.assign(new EventEmitter(), {
         end(body: string) {
           paths.push(String(options.path));
+          if (options.path === '/operation') operations.push(JSON.parse(body).request.url);
           const headers = {
             'content-type': ['application/json'],
             'content-length': [String(Buffer.byteLength(body))],
@@ -164,14 +167,14 @@ function network(callbacks = new Map<string, typeof mini>()) {
         },
       });
     });
-  return { routes, paths };
+  return { routes, paths, operations };
 }
 
 const enrollment = ['/challenge', '/enroll', '/verify', '/operation'];
 const refresh = { method: 'POST', url: '/api/refresh', body: '{}' };
 
 function connection(mode = 'paired') {
-  const { paths, routes } = network();
+  const { paths, routes, operations } = network();
   const remote = { ...mini };
   const peer = { ...laptop };
   const data = device(remote, peer, routes);
@@ -303,6 +306,7 @@ function connection(mode = 'paired') {
     data,
     orca,
     paths,
+    operations,
     logs,
     dispatch,
     confirm,
@@ -471,10 +475,225 @@ it('honors HQ revocation during recovery and after restart', async () => {
   expect(f.dispatch).toHaveBeenCalledOnce();
 });
 
+const day = '2026-12-23';
+const todayUrl = '/api/overview?start=' + day + '&end=' + day;
+const setup = {
+  setupComplete: true,
+  timezone: 'UTC',
+  today: day,
+  lookbackStart: '2026-11-01',
+  issues: [],
+};
+const overview = {
+  scope: { start: day, end: day, timezone: 'UTC', provider: 'all', author: 'mine', repos: [] },
+  kpis: { rootSessions: { value: 4 } },
+  coverage: {},
+  accounts: [{ name: 'private' }],
+};
+const card = {
+  state: 'ready',
+  today: day,
+  timezone: 'UTC',
+  sessions: 4,
+  mergedPrs: null,
+  tokens: { codex: null, claude: null },
+  lastSync: null,
+  partial: false,
+  refreshFailed: false,
+};
+const roster = {
+  generatedAt: '2026-12-23T00:00:00.000Z',
+  feeds: [],
+  agents: [],
+  truncated: false,
+  exactPrompts: 'off',
+};
+const ok = (data: unknown) => ({ status: 200, body: JSON.stringify(data) });
+type Dispatch = Parameters<typeof createDataHost>[0]['dispatch'];
+function service(bootstrap: object = setup): Dispatch {
+  return async (op) =>
+    ok(op.url === '/api/bootstrap' ? bootstrap : op.url === '/api/hq' ? roster : overview);
+}
+const kinds = ['card', 'dashboard'] as const;
+const extraRead = { card: todayUrl, dashboard: '/api/hq' };
+const signed = (kind: (typeof kinds)[number]) => '/api/bootstrap?orca=' + kind;
+
+async function reading() {
+  const c = await connected();
+  c.f.dispatch.mockReset().mockImplementation(service());
+  c.f.operations.length = 0;
+  const reads = () => c.f.dispatch.mock.calls.map(([op]) => op.url);
+  return { ...c, reads };
+}
+
+it.each(kinds)('reads a %s in one signed operation and keeps no copy', async (kind) => {
+  const { f, viewer, reads } = await reading();
+  // A second load is a second signed read of the same two fixed routes.
+  for (let load = 0; load < 2; load++) {
+    const result = await viewer.scan(signal, kind);
+    if (result.state !== 'ready') throw Error(result.state);
+    if (kind === 'card') {
+      expect(result.summary).toStrictEqual(card);
+      expect(result).not.toHaveProperty('bootstrap');
+    } else {
+      expect(JSON.parse(result.bootstrap!)).toStrictEqual({ ...setup, orcaHq: roster });
+      expect(result).not.toHaveProperty('summary');
+    }
+  }
+  expect(f.paths).toEqual(['/challenge', '/operation', '/challenge', '/operation']);
+  expect(f.operations).toEqual([signed(kind), signed(kind)]);
+  expect(reads()).toEqual(['/api/bootstrap', extraRead[kind], '/api/bootstrap', extraRead[kind]]);
+});
+
+it('opens the dashboard without a roster if the first poll takes too long', async () => {
+  const { f, viewer, reads } = await reading();
+  const slow = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const timer = vi
+    .spyOn(AbortSignal, 'timeout')
+    .mockImplementation((ms) => (ms === 2000 ? slow.signal : timeout(ms)));
+  try {
+    f.dispatch.mockImplementation(async (op, stop) => {
+      if (op.url === '/api/bootstrap') return ok(setup);
+      slow.abort();
+      stop.throwIfAborted();
+      return ok(roster);
+    });
+    const opened = await viewer.scan(signal, 'dashboard');
+    expect(opened).toMatchObject({ state: 'ready', bootstrap: JSON.stringify(setup) });
+    expect(reads()).toEqual(['/api/bootstrap', '/api/hq']);
+    f.dispatch.mockImplementation(service());
+    expect(await viewer.request({ method: 'GET', url: '/api/hq' }, caller)).toEqual(ok(roster));
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+it.each(kinds)('reads only the bootstrap for a %s before setup', async (kind) => {
+  const { f, viewer, reads } = await reading();
+  const unconfigured = { ...setup, setupComplete: false };
+  f.dispatch.mockImplementation(service(unconfigured));
+  const result = await viewer.scan(signal, kind);
+  expect(result).toMatchObject({ state: 'ready', bootstrap: JSON.stringify(unconfigured) });
+  expect(result).not.toHaveProperty('summary');
+  expect(reads()).toEqual(['/api/bootstrap']);
+});
+
+const faults = ['failed', 'refused', 'malformed', 'incomplete', 'oversized'] as const;
+it.each(kinds.flatMap((kind) => faults.map((fault) => [kind, fault] as const)))(
+  'keeps the plain bootstrap when the %s extra read is %s',
+  async (kind, fault) => {
+    const { f, viewer, reads } = await reading();
+    const serve = service();
+    f.dispatch.mockImplementation(async (op, stop) => {
+      if (op.url === '/api/bootstrap') return serve(op, stop);
+      if (fault === 'failed') throw Error('private');
+      if (fault === 'refused') return { status: 500, body: '{}' };
+      if (fault === 'malformed') return { status: 200, body: '{' };
+      if (fault === 'incomplete') return ok({});
+      // A card reply beyond the channel limit, a roster beyond the panel's bootstrap limit.
+      return kind === 'card'
+        ? { status: 200, body: 'x'.repeat(1024 * 1024 + 1) }
+        : ok({ ...roster, agents: [{ title: 'x'.repeat(64 * 1024) }] });
+    });
+    const result = await viewer.scan(signal, kind);
+    expect(result).toMatchObject({ state: 'ready', bootstrap: JSON.stringify(setup) });
+    expect(result).not.toHaveProperty('summary');
+    expect(f.operations).toEqual([signed(kind)]);
+    expect(reads()).toEqual(['/api/bootstrap', extraRead[kind]]);
+  },
+);
+
+it.each(
+  kinds.flatMap((kind) =>
+    (['first', 'second'] as const).flatMap((during) =>
+      (['revoked', 'withdrawn'] as const).map((how) => [kind, how, during] as const),
+    ),
+  ),
+)('releases nothing from a %s when access is %s during the %s read', async (kind, how, during) => {
+  const { f, host, viewer, reads } = await reading();
+  const serve = service();
+  const last = during === 'first' ? 1 : 2;
+  f.dispatch.mockImplementation(async (op, stop) => {
+    if (f.dispatch.mock.calls.length === last) {
+      // Revocation cancels the request. A withdrawn marker is only seen by the recheck.
+      if (how === 'revoked') await host.revoke();
+      else await f.data.store.mark(false);
+    }
+    return serve(op, stop);
+  });
+  const result = await viewer.scan(signal, kind);
+  expect(result.state).not.toBe('ready');
+  expect(result).not.toHaveProperty('bootstrap');
+  expect(result).not.toHaveProperty('summary');
+  expect(reads()).toHaveLength(last);
+  f.dispatch.mockClear();
+  expect((await viewer.scan(signal, kind)).state).not.toBe('ready');
+  expect(f.dispatch).not.toHaveBeenCalled();
+});
+
+it('drops a card still reading when its dashboard is chosen', async () => {
+  const { f, viewer } = await reading();
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  const serve = service();
+  f.dispatch.mockImplementation(async (op, stop) => {
+    if (op.url === todayUrl) await held;
+    return serve(op, stop);
+  });
+  const dropped = expect(viewer.scan(signal, 'card')).rejects.toThrow('Request canceled');
+  await vi.waitFor(() => expect(f.dispatch).toHaveBeenCalledTimes(2));
+  const chosen = await viewer.scan(signal, 'dashboard');
+  await dropped;
+  release();
+  expect(chosen).toMatchObject({ state: 'ready' });
+  expect(chosen).not.toHaveProperty('summary');
+});
+
+it.each(kinds)('keeps a targeted %s read behind manual approval', async (kind) => {
+  const { f, host } = await connected();
+  await host.revoke();
+  await host.start(laptop.ID);
+  f.dispatch.mockReset().mockImplementation(service());
+  f.operations.length = 0;
+  const viewer = await f.open(f.install());
+  const pending = await viewer.scan(signal, kind);
+  expect(pending.state).toBe('pending');
+  expect(pending).not.toHaveProperty('bootstrap');
+  expect(f.dispatch).not.toHaveBeenCalled();
+  await host.approve(host.state().pending!);
+  expect((await viewer.scan(signal, kind)).state).toBe('ready');
+  expect(f.operations).toEqual([signed(kind), signed(kind)]);
+});
+
+it.each(['/api/bootstrap?other', '/api/bootstrap?orca=cards', '/api/bootstrap?orca=card&x=1'])(
+  'does not let %s unlock a restarted data Mac',
+  async (url) => {
+    const { f, viewer } = await reading();
+    await f.startHost();
+    f.dispatch.mockReset().mockImplementation(service());
+    await expect(viewer.request({ method: 'GET', url }, caller)).rejects.toThrow();
+    expect(f.operations).toEqual([url]);
+    expect(f.dispatch).not.toHaveBeenCalled();
+  },
+);
+
+it('never sends a private startup query supplied by the panel', async () => {
+  const { f, viewer, reads } = await reading();
+  for (const kind of kinds) {
+    const reply = await viewer.request({ method: 'GET', url: signed(kind) }, caller);
+    expect(JSON.parse(reply.body)).toStrictEqual(setup);
+  }
+  expect(f.operations).toEqual(['/api/bootstrap', '/api/bootstrap']);
+  expect(reads()).toEqual(['/api/bootstrap', '/api/bootstrap']);
+});
+
 it('independently verifies two data Macs, opens the chosen dashboard and isolates a revocation', async () => {
   const studio = mac('studio', 3);
   const callbacks = new Map<string, typeof mini>();
-  const { routes, paths } = network(callbacks);
+  const { routes, paths, operations } = network(callbacks);
   const screen = device(laptop, mini, routes);
   const callback = createVerificationRoute({
     ...screen,
@@ -600,8 +819,25 @@ it('independently verifies two data Macs, opens the chosen dashboard and isolate
   ]);
   expect(paths.filter((p) => p === '/verify')).toHaveLength(2);
   expect(routes.size).toBe(2);
+  // One challenge and one signed operation per card, each making two fixed reads.
+  expect(paths.filter((p) => p === '/challenge')).toHaveLength(2);
+  expect(operations).toEqual(['/api/bootstrap?orca=card', '/api/bootstrap?orca=card']);
+  for (const { dispatch } of endpoints)
+    expect(dispatch.mock.calls.map(([op]) => op.url)).toEqual([
+      '/api/bootstrap',
+      '/api/overview?start=2026-12-23&end=2026-12-23',
+    ]);
+  const sent = paths.length;
+  operations.length = 0;
+  endpoints[1]!.dispatch.mockClear();
   const chosen = await fleet.select(remote[1]!.id, caller);
   if (chosen.state !== 'ready') throw Error('Expected Studio');
+  expect(paths.slice(sent)).toEqual(['/challenge', '/operation']);
+  expect(operations).toEqual(['/api/bootstrap?orca=dashboard']);
+  expect(endpoints[1]!.dispatch.mock.calls.map(([op]) => op.url)).toEqual([
+    '/api/bootstrap',
+    '/api/hq',
+  ]);
   try {
     expect((await chosen.request(refresh, caller)).body).toBe('{"from":"studio"}');
     expect(endpoints[0]!.dispatch.mock.calls.some(([op]) => op.url === '/api/refresh')).toBe(false);
