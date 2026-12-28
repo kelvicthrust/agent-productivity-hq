@@ -217,12 +217,20 @@ function preflight(inventory: OrcaInventory, status: unknown, preference: unknow
   // Offline is a retry hint only. It can never supply a route or grant.
   if (
     !route &&
-    saved &&
     record(status) &&
     record(status.Peer) &&
-    Object.values(status.Peer).some(
-      (peer) => record(peer) && peer.ID === saved.identity && peer.Online === false,
-    )
+    Object.values(status.Peer).some((peer) => {
+      if (!record(peer) || peer.Online !== false) return false;
+      if (saved) return peer.ID === saved.identity;
+      // Reinstalling clears the pin. Only use the Orca endpoint to schedule
+      // rediscovery. An offline peer cannot be contacted or saved.
+      return (
+        !!host.tailnetHost &&
+        ((typeof peer.DNSName === 'string' &&
+          peer.DNSName.toLowerCase() === host.tailnetHost + '.') ||
+          (Array.isArray(peer.TailscaleIPs) && peer.TailscaleIPs.includes(host.tailnetHost)))
+      );
+    })
   )
     return { state: 'unavailable' } as const;
   const { label, pluginKey, sourceId, runtimeId, tailnetHost } = host;

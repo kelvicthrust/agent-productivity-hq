@@ -66,7 +66,8 @@ test('an outgoing Orca pairing switches the open waiting panel to viewer discove
   await page.goto(ORIGIN + '/index.html');
   await expect(page.getByRole('heading', { name: 'Ready for Other Mac' })).toBeVisible();
   await page.clock.fastForward(3000);
-  await expect(page.getByText(/pair manually there/)).toBeVisible();
+  await expect(page.getByText(/private Tailscale HTTPS/)).toBeVisible();
+  await expect(page.getByText(/pair manually|fingerprint|approve and remember/i)).toHaveCount(0);
   expect(actions).toEqual(['status', 'status', 'open']);
 });
 
@@ -140,6 +141,61 @@ test('Agent HQ · explicit host approval, reconnect and revoke @responsive @a11y
   await page.reload();
   await expect(page.getByRole('button', { name: 'Share this Mac’s dashboard' })).toBeVisible();
   expect(approved).toBe(false);
+});
+
+test('a reinstalled viewer opens the mini automatically when it wakes, including after reload', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('panel');
+  await buildOrcaPanel(dir);
+  await serveBuild(page, dir);
+  await page.clock.install();
+  const world = createWorld({ hq: 'office' });
+  const handle = createHqHandler('0.0.0-world', async (url, init) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', new URL(url).host);
+    return world.app.request(url, { ...init, headers }, { remoteOrca: true });
+  });
+  const calls: string[] = [];
+  let awake = false;
+  await page.exposeFunction(
+    'mockOrca',
+    (
+      name: string,
+      input: { action: string; session?: string; operation?: { method: string; url: string } },
+    ) => {
+      if (name === 'hq.connection') {
+        calls.push(input.action);
+        if (input.action === 'status') return { active: false };
+        if (input.action !== 'open') throw Error();
+        return awake
+          ? { state: 'ready', local: false, label: 'Mini', session: 'remote', hosts: [] }
+          : { state: 'unavailable', hosts: [] };
+      }
+      if (name !== 'hq.request' || input.session !== 'remote' || !input.operation) throw Error();
+      return handle(input.operation, {
+        panel: { surface: 'panel', id: 'one', contributionId: 'hq' },
+        signal: new AbortController().signal,
+      });
+    },
+  );
+  await page.addInitScript(() =>
+    Object.assign(window, { orca: { plugin: { request: Reflect.get(window, 'mockOrca') } } }),
+  );
+  try {
+    await page.goto(ORIGIN + '/index.html');
+    await expect(page.getByText('Waiting for the data Mac')).toBeVisible();
+    awake = true;
+    await page.clock.fastForward(13000);
+    const header = page.getByRole('button', { name: 'Manage data Mac · Mini' });
+    await expect(header).toBeVisible();
+    await expect(page.getByText('6 working · 1 needs you')).toBeVisible();
+    await page.reload();
+    await expect(header).toBeVisible();
+    expect(calls).toEqual(['status', 'open', 'status', 'open', 'status', 'open']);
+  } finally {
+    world.close();
+  }
 });
 
 test('the viewer recovers without retrying a refresh or showing local data', async ({

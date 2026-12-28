@@ -20,6 +20,7 @@ type Ports = {
   version: string;
   automatic?: {
     eligible: (signal: AbortSignal) => Promise<string | null>;
+    canRecover?: (signal: AbortSignal) => Promise<boolean>;
     publish: (line: string) => void;
     confirm: (
       ip: string,
@@ -84,7 +85,9 @@ type Session = {
   timer?: NodeJS.Timeout;
   approved?: Grant;
   pending?: Grant;
-  attempts?: Map<string, Attempt>;
+  unclaimed: boolean;
+  attempts: Map<string, Attempt>;
+  requests: AbortController;
   expected?: Identity;
   ready?: boolean;
   pinned?: { key: string; grant: ReturnType<typeof createRequestGrant> };
@@ -191,7 +194,7 @@ export function createDataHost(ports: Ports) {
   const active = (s: Session) => current === s && !!s.route && Date.now() < s.deadline;
   // Use a new batch after dispatch. A concurrent revoke, reassignment or
   // ambiguous status must suppress even an already completed service reply.
-  function verifier(session: Session, expected: Identity) {
+  function verifier(session: Session, expected: Identity, enrollment = false) {
     return batchReads(async (signal) => {
       const approved = session.approved;
       try {
@@ -203,13 +206,19 @@ export function createDataHost(ports: Ports) {
         if (!sameRoute(fresh, expected)) return 409;
         const whois = await ports.whois(expected.ip);
         if (signal.aborted || !active(session) || approved !== session.approved) return 503;
-        if (session.attempts) {
+        if (enrollment) {
           if (
             !fresh.exclusive ||
             fresh.dnsName !== expected.dnsName ||
             fresh.hostNode !== expected.hostNode ||
-            fresh.viewerNode !== expected.viewerNode ||
-            (await automatic?.eligible(signal)) !== expected.ticket.viewerId
+            fresh.viewerNode !== expected.viewerNode
+          )
+            return 403;
+          if (approved) {
+            if ((await automatic?.canRecover?.(signal)) !== true) return 403;
+          } else if (
+            !session.unclaimed ||
+            (await automatic?.eligible(signal)) !== fresh.ticket.viewerId
           )
             return 403;
           if (signal.aborted || !active(session) || approved !== session.approved) return 503;
@@ -219,6 +228,7 @@ export function createDataHost(ports: Ports) {
           if (
             !saved ||
             saved.publicKey !== approved.publicKey ||
+            !sameDevice(saved.ticket, approved.ticket) ||
             !sameDevice(saved.ticket, expected.ticket)
           )
             return 403;
@@ -245,12 +255,15 @@ export function createDataHost(ports: Ports) {
   // Both approval paths hold the single writer until the durable marker is
   // verified, or until a canceled or partial write has been withdrawn.
   async function commit(session: Session, grant: Grant, valid: () => boolean) {
+    // Only the winning writer crosses generations. Cancel old dispatches and
+    // competing proofs before the first storage await, even on rollback.
+    if (!session.pending) session.requests.abort();
+    session.attempts.clear();
     try {
       await access.approve(grant, valid);
       if (!valid()) throw Error();
     } catch {
-      // No other probe from before an interrupted write may commit later.
-      if (session.attempts) session.attempts = new Map();
+      remembered = null;
       try {
         await access.revoke();
       } catch {
@@ -258,11 +271,15 @@ export function createDataHost(ports: Ports) {
       }
       throw Error();
     }
+    // Pending manual reads may wait for the owner's decision until it is durable.
+    if (session.pending) session.requests.abort();
+    session.requests = new AbortController();
     session.pinned?.grant.revoke();
     session.pinned = undefined;
+    session.ready = false;
     remembered = session.approved = grant;
     session.pending = undefined;
-    session.attempts = undefined;
+    session.unclaimed = false;
     session.deadline = Infinity;
     clearTimeout(session.timer);
   }
@@ -271,11 +288,13 @@ export function createDataHost(ports: Ports) {
     session: Session,
     expected: Identity,
     verify: ReturnType<typeof verifier>,
+    verifyCandidate: ReturnType<typeof verifier>,
     req: IncomingMessage,
     res: ServerResponse,
   ) {
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, session.controller.signal]);
+    const connection = AbortSignal.any([controller.signal, session.controller.signal]);
+    const signal = AbortSignal.any([connection, session.requests.signal]);
     let ended = false;
     function timeout() {
       controller.abort();
@@ -299,33 +318,41 @@ export function createDataHost(ports: Ports) {
       controller.abort();
     });
     if (!active(session) || inFlight >= 64) return reply(503);
+    if (blocked || (approving && !session.pending)) return reply(403);
     inFlight++;
     try {
       const frame = await readFrame(req, expected);
       if (signal.aborted || !active(session)) return reply(503);
-      const attempts = session.attempts;
-      if (attempts && (blocked || approving || req.url === '/operation')) return reply(403);
-      if (!attempts && req.url === '/enroll') return reply(403);
-      const before = await verify(signal);
-      if (signal.aborted || !active(session)) return reply(503);
-      if (before !== 200) return reply(before);
-      if (attempts && (attempts !== session.attempts || blocked || approving)) return reply(403);
+      const { approved, attempts } = session;
       if (req.url === '/challenge') {
         const hello = checkedHello(expected.ticket, version, frame);
         if (!hello) return reply(409);
-        if (attempts) return reply(200, issue(attempts, hello));
+        const replacement = approved && approved.publicKey !== hello.publicKey;
+        if (replacement && !automatic?.canRecover) return reply(409);
+        const enroll = session.unclaimed || replacement;
+        const before = await (enroll ? verifyCandidate : verify)(signal);
+        if (signal.aborted || !active(session)) return reply(503);
+        if (before !== 200) return reply(before);
+        if (enroll) return reply(200, issue(attempts, hello));
         const result = challenge(session, hello);
         return result ? reply(200, result) : reply(409);
       }
       if (req.url === '/enroll') {
         const { attempt } = frame;
-        if (!automatic || !attempts || Object.keys(frame).length !== 1 || !isUuid(attempt))
-          return reply(403);
+        if (!automatic || Object.keys(frame).length !== 1 || !isUuid(attempt)) return reply(403);
         const entry = attempts.get(attempt);
         if (!entry || !attempts.delete(attempt) || entry.expires <= Date.now()) return reply(403);
         const { hello, input, expires } = entry;
         clearTimeout(timer);
         timer = setTimeout(timeout, expires - Date.now()).unref();
+        const valid = () =>
+          active(session) &&
+          !connection.aborted &&
+          session.approved === approved &&
+          !blocked &&
+          Date.now() < expires;
+        const currentAttempt = () => !signal.aborted && !approving && valid();
+        if ((await verifyCandidate(signal)) !== 200 || !currentAttempt()) return reply(403);
         const probe = randomUUID();
         const signature = await automatic.confirm(
           expected.ip,
@@ -334,14 +361,8 @@ export function createDataHost(ports: Ports) {
           probe,
           signal,
         );
-        const valid = () =>
-          active(session) &&
-          !signal.aborted &&
-          session.attempts === attempts &&
-          !blocked &&
-          Date.now() < expires;
-        if (!valid() || !verifyEnrollment(input, probe, signature)) return reply(403);
-        if ((await verify(signal)) !== 200 || !valid() || approving) return reply(403);
+        if (!currentAttempt() || !verifyEnrollment(input, probe, signature)) return reply(403);
+        if ((await verifyCandidate(signal)) !== 200 || !currentAttempt()) return reply(403);
         approving = true;
         try {
           const grant = { ticket: expected.ticket, publicKey: hello.publicKey };
@@ -357,12 +378,16 @@ export function createDataHost(ports: Ports) {
             }
             throw Error();
           }
-          if (signal.aborted || !active(session)) return reply(503);
+          if (connection.aborted || !active(session)) return reply(503);
           return reply(200, challenge(session, hello));
         } finally {
           approving = false;
         }
       }
+      if (session.unclaimed) return reply(403);
+      const before = await verify(signal);
+      if (signal.aborted || !active(session)) return reply(503);
+      if (before !== 200) return reply(before);
       const pinned = session.pinned;
       if (!pinned) return reply(403);
       const op = pinned.grant.consume(frame);
@@ -395,7 +420,7 @@ export function createDataHost(ports: Ports) {
 
   async function shutdown(session: Session) {
     clearTimeout(session.timer);
-    session.attempts?.clear();
+    session.attempts.clear();
     session.pinned?.grant.revoke();
     session.pinned = undefined;
     session.controller.abort();
@@ -434,19 +459,21 @@ export function createDataHost(ports: Ports) {
     signal.throwIfAborted();
     if (
       !expected ||
-      (session.attempts && !expected.exclusive) ||
+      (session.unclaimed && !expected.exclusive) ||
       (session.approved && !sameDevice(expected.ticket, session.approved.ticket))
     )
       throw new Error();
     session.expected = expected;
     const verify = verifier(session, expected);
+    // A candidate's Orca checks must never gate the approved viewer's batch.
+    const verifyCandidate = verifier(session, expected, true);
     const exit = () => {
       if (current === session) void stop().catch(() => {});
     };
     const server = createServer(
       { requestTimeout: DEADLINE_MS, headersTimeout: DEADLINE_MS, maxHeaderSize: 8192 },
       (req, res) => {
-        void serve(session, expected, verify, req, res);
+        void serve(session, expected, verify, verifyCandidate, req, res);
       },
     );
     server.maxConnections = 64;
@@ -470,16 +497,23 @@ export function createDataHost(ports: Ports) {
       },
     );
     signal.throwIfAborted();
-    if (session.approved || session.attempts) {
+    if (session.approved || session.unclaimed) {
       session.deadline = Infinity;
       return;
     }
     session.deadline = Date.now() + WINDOW_MS;
     session.timer = setTimeout(exit, WINDOW_MS).unref();
   }
-  async function start(viewerId: string, approved?: Grant, attempts?: Map<string, Attempt>) {
+  async function start(viewerId: string, approved?: Grant, unclaimed = false) {
     if (current || closing || quarantine) throw new Error('Host already running.');
-    const session: Session = { controller: new AbortController(), deadline: 0, approved, attempts };
+    const session: Session = {
+      controller: new AbortController(),
+      requests: new AbortController(),
+      deadline: 0,
+      approved,
+      unclaimed,
+      attempts: new Map(),
+    };
     current = session;
     session.opening = open(session, viewerId);
     try {
@@ -504,7 +538,7 @@ export function createDataHost(ports: Ports) {
     // A Mac may have been installed before it acquired an outgoing Orca
     // pairing. Release the verification port before it becomes the viewer.
     const waiting = current;
-    if (waiting ? !waiting.attempts || !active(waiting) : !idle()) return;
+    if (waiting ? !waiting.unclaimed || !active(waiting) : !idle()) return;
     discovery = new AbortController();
     const { signal } = discovery;
     try {
@@ -512,7 +546,7 @@ export function createDataHost(ports: Ports) {
       if (waiting) {
         if (
           current === waiting &&
-          waiting.attempts &&
+          waiting.unclaimed &&
           !approving &&
           id !== waiting.expected?.ticket.viewerId
         )
@@ -520,7 +554,7 @@ export function createDataHost(ports: Ports) {
         return;
       }
       if (!id || signal.aborted || remembered || !idle()) return;
-      await start(id, undefined, new Map());
+      await start(id, undefined, true);
     } catch {
       // No proof or unavailable route. Leave manual access available.
     } finally {
@@ -603,7 +637,7 @@ export function createDataHost(ports: Ports) {
     },
     state: () => ({
       active: !!current && active(current),
-      automatic: !!current?.attempts,
+      automatic: !!current?.unclaimed,
       viewerLabel: current?.expected?.label ?? null,
       // Orca validates nested fields as JSON before delivering a panel reply.
       pending: current?.pending ? fingerprint(current.pending.publicKey) : null,

@@ -69,6 +69,13 @@ The signature covers both devices, build version, viewer key, attempt, logged ch
 and a fresh callback probe. The responder cannot dispatch dashboard actions. Verification
 uses the same exclusive Serve ownership and teardown checks on both machines.
 
+If the viewer was reinstalled and has no saved selection, a different key can use the same
+challenge and callback protocol for the existing grant's exact host, viewer and owner.
+The data Mac checks the active protected grant and exclusive peer again before replacing the
+key. A failed proof cannot replace the old key. A successful replacement invalidates outstanding
+challenges and requires a new signed bootstrap. Revocation stops pending recovery. Neither the
+old key alone nor a matching device name authorizes a replacement.
+
 Manual pairing instead uses a signed bootstrap and owner confirmation of the fingerprint.
 Neither path dispatches a dashboard request before a grant is committed. Each operation uses a fresh challenge
 and an Ed25519 signature scoped to version, host, viewer and validated request. The worker

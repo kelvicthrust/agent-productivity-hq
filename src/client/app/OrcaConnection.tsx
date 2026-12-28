@@ -16,8 +16,9 @@ const reasons = {
     'Check that both Macs are awake, paired in Orca and online in Tailscale. HQ will retry automatically.',
   revoked: 'The saved Mac is no longer paired. Check your pairing in Orca.',
   unverified:
-    'Check the Orca pairing and private Tailscale HTTPS on both Macs. If verification fails, turn off automatic access on the data Mac and pair manually there.',
-  changed: 'The saved identity changed. Verify both Macs before choosing a connection again.',
+    'HQ couldn’t verify the connection. Check that both Macs use the same Agent HQ build, the data Mac is connected in Orca, and private Tailscale HTTPS is available on both Macs.',
+  changed:
+    'HQ stopped because the connection details changed. Check the data Mac in Orca and make sure both Macs have the same Agent HQ build.',
   missing: 'Install Agent HQ in Orca on the data Mac.',
   disabled: 'Enable Agent HQ on the data Mac.',
   incompatible: 'Use the same version of Agent HQ on both Macs.',
@@ -309,7 +310,10 @@ export function startOrcaPanel(
       const next = await call<View>(action, id);
       if (turn !== epoch) return;
       if (action === 'choose' && next.state !== 'ready' && next.state !== 'pending') {
-        error = 'Could not switch to that Mac. Choose a data Mac to continue.';
+        error =
+          next.state === 'unverified' || next.state === 'changed'
+            ? reasons[next.state]
+            : 'Could not switch to that Mac. Choose a data Mac to continue.';
         const choices = await call<View>('scan');
         if (turn === epoch) {
           view = choices;

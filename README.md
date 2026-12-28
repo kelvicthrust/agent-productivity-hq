@@ -16,7 +16,8 @@ _Overview with synthetic data._
 - **Orca Desktop** opens HQ on this Mac or a paired Mac. Use the [Orca installation guide](docs/delivery/setup.md#install-agent-hq-in-orca).
   Version 1.8.0 has no Orca download. If a ZIP is unavailable, [build the development preview](docs/delivery/setup.md#try-the-orca-development-panel).
   In a verified two-Mac setup, opening HQ on the viewing Mac connects automatically and
-  grants full dashboard access. Revoke access on the data Mac.
+  grants full dashboard access. If you reinstall on the same laptop, open HQ to verify it
+  again automatically. To end access, revoke it on the data Mac.
 - **Paseo** opens the illustrated HQ, setup, and reports inside Paseo. It supplies live agent
   activity, relationships between agents, and weekly plan limits when available.
 

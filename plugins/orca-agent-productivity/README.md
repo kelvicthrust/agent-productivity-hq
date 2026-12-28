@@ -18,6 +18,8 @@ Automatic verification requires one eligible Mac on the same Tailscale account, 
 
 This Full access worker runs as your macOS user. Orca stores the selected Mac and protects the device key and grant in its encrypted plugin storage. On a fresh eligible data Mac, verification starts automatically. Verified access includes reports, account connections, refresh, settings and reset. The viewing Mac briefly answers a private verification request. The data Mac shares only over private Tailscale HTTPS.
 
-Choose **Revoke access** on the data Mac before switching installation sources or uninstalling. Disable the old copy on both Macs before enabling its replacement. Folder and directory installations have separate Orca storage.
+To reinstall on the same viewing Mac, keep the Orca connection and the data Mac’s existing permission. Install the same build, then open Agent HQ. Both Macs verify the replacement automatically. Removing the viewing plugin alone does not withdraw access.
+
+Choose **Revoke access** on the data Mac to stop sharing, before removing the data Mac’s plugin or before switching installation sources. Disable the old copy on both Macs before switching sources. Folder and directory installations have separate Orca storage.
 
 [Source and build instructions](https://github.com/kelvicthrust/agent-productivity-hq) · [License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
