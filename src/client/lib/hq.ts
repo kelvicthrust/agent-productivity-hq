@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ClaudeHooksStatus, HqResponse } from '../../shared/contracts/hq';
+import { ClaudeHooksStatus, HqResponse, OrcaHqResponse } from '../../shared/contracts/hq';
 import { apiGet, apiSend } from './api';
-import { activeDestination } from './orcaConnection';
+import { activeDestination, isUniversal } from './orcaConnection';
 import { queryKeys } from './queryClient';
 
 // The live roster, and Claude Code's hooks switch that HQ's first-time prompt and the Sources screen share (a feature may not import
@@ -15,7 +15,8 @@ import { queryKeys } from './queryClient';
 export const HQ_POLL_MS = 2_000;
 export const HQ_ERROR_POLL_MS = 10_000;
 
-const readHq = ({ signal }: { signal: AbortSignal }) => apiGet('/api/hq', HqResponse, { signal });
+const readHq = ({ signal }: { signal: AbortSignal }) =>
+  apiGet<OrcaHqResponse>('/api/hq', isUniversal() ? OrcaHqResponse : HqResponse, { signal });
 
 export function useHq() {
   const machine = activeDestination()?.destination;

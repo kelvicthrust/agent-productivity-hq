@@ -114,8 +114,37 @@ export type HqRoster = z.infer<typeof HqRoster>;
 export const ExactPrompts = z.enum(['off', 'on', 'needs_repair', 'unavailable']);
 export type ExactPrompts = z.infer<typeof ExactPrompts>;
 
+/**
+ * One agent as Orca on the selected Mac reports it now. No session, terminal or workspace id, path, task, prompt or message is
+ * part of it.
+ */
+export const HqOrcaAgent = z.object({
+  /** The roster `id` of the same agent, only on an exact match; else null. */
+  agentId: z.string().nullable(),
+  provider: HqProvider,
+  title: z.string().min(1).max(120).nullable(),
+  workspace: z.string().min(1).max(80),
+  state: z.enum(['working', 'blocked', 'waiting', 'done']),
+  since: Instant,
+});
+export type HqOrcaAgent = z.infer<typeof HqOrcaAgent>;
+
+/** Universal Orca only. `partial`: the read may be missing agents. */
+export const HqOrca = z.object({
+  partial: z.boolean(),
+  agents: z.array(HqOrcaAgent).max(60),
+});
+export type HqOrca = z.infer<typeof HqOrca>;
+
 export const HqResponse = HqRoster.extend({ exactPrompts: ExactPrompts });
 export type HqResponse = z.infer<typeof HqResponse>;
+
+// The universal worker enriches the response after it leaves the local HTTP service.
+export const OrcaHqResponse = HqResponse.extend({
+  // A malformed section never costs the roster, and reads as partial so the page does not claim nobody is running.
+  orca: HqOrca.optional().catch({ partial: true, agents: [] }),
+});
+export type OrcaHqResponse = z.infer<typeof OrcaHqResponse>;
 
 // ---- Claude Code hooks (the opt-in switch) ------------------------------------------------------------------------------------
 

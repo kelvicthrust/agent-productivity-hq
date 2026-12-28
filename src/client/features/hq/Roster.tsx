@@ -4,6 +4,7 @@ import { statusAppearance, type StatusKind } from '../../components/StatusTag';
 import { Icon } from '../../components/Icon';
 import type { HqAgent } from '../../../shared/contracts/hq';
 import { cx } from '../../lib/cx';
+import { dotJoin } from '../../lib/format';
 import { HQ_COPY, agentDisplayTitle, agentMeta, recentIdleLabel, stateWords } from './copy';
 import { hasBackgroundWork, type AgentNode, type Session } from './sessions';
 
@@ -11,7 +12,7 @@ import { hasBackgroundWork, type AgentNode, type Session } from './sessions';
 // spawned agents indented beneath it. Rows are not interactive, and nothing on the page is a live region: a roster that changes
 // every few seconds would be read out over and over (TECH: no aria-live on polling updates).
 
-const BUDDY_KIND: Record<HqAgent['provider'], BuddyKind> = {
+export const BUDDY_KIND: Record<HqAgent['provider'], BuddyKind> = {
   codex: 'codex',
   claude: 'claude',
   antigravity: 'antigravity',
@@ -50,6 +51,16 @@ function State({ agent, nowMs }: { agent: HqAgent; nowMs: number }) {
   );
 }
 
+/** A roster agent that Orca also reports carries Orca's workspace label. */
+export type RosterAgent = HqAgent & { orcaWorkspace?: string };
+
+// The meta line names a repository in place of a workspace; an Orca workspace is shown beside it.
+function rowMeta(agent: RosterAgent) {
+  const { orcaWorkspace, repo, title } = agent;
+  if (!orcaWorkspace || !repo || orcaWorkspace === title) return agentMeta(agent);
+  return agentMeta({ ...agent, repo: dotJoin([repo, orcaWorkspace]) });
+}
+
 // Real nesting stays at any depth (a screen reader hears every level), but the drawn indent stops after this many levels: a chain
 // can be many agents deep, and an indent that grows without bound pushes the rows off a phone's width.
 const MAX_INDENTED_LEVELS = 3;
@@ -70,9 +81,7 @@ function Row({ node, nowMs, depth = 0 }: { node: AgentNode; nowMs: number; depth
             <p className="text-copy font-semibold text-ink [overflow-wrap:anywhere]">
               {agentDisplayTitle(agent) ?? HQ_COPY.noName}
             </p>
-            <p className="text-caption text-ink-muted [overflow-wrap:anywhere]">
-              {agentMeta(agent)}
-            </p>
+            <p className="text-caption text-ink-muted [overflow-wrap:anywhere]">{rowMeta(agent)}</p>
           </div>
           <State agent={agent} nowMs={nowMs} />
         </div>

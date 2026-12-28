@@ -36,6 +36,8 @@ manifest and embedded package versions. The release job builds the folder once, 
 and checks the installed file hash against a disposable Git commit. It verifies the pinned
 Apple Silicon [Orca 1.4.316 archive](https://github.com/stablyai/orca/releases/tag/v1.4.316)
 against its SHA-256 before exercising all six startup orders with the CLI and Paseo.
+The universal manifest and directory entry must declare exactly `storage:own`, `secrets:own`,
+`workspace:read` and `agent:read`. Check that each installation prompt lists the new reads.
 An archive mismatch or failed smoke test stops publication. The ZIP goes to GitHub Releases
 with its checksum. Only the CLI and Paseo tarballs go to npm.
 

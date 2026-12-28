@@ -2,6 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { AntigravityDiscoveryRow } from '../../components/AntigravityDiscoveryRow';
 import { Icon } from '../../components/Icon';
 import { PROVIDER_NAMES } from '../../lib/copy';
+import { isUniversal } from '../../lib/orcaConnection';
 import type { Discovery } from '../../lib/setup';
 import { sourceRefreshFailed } from '../../lib/sourceStatus';
 import { SETUP_COPY } from './copy';
@@ -115,6 +116,12 @@ export function SourcesStep({
           <Notice tone="warn">{antigravityFiles ? copy.noneImportable : copy.noneFound}</Notice>
         )}
       </div>
+      {isUniversal() && (
+        <p className="text-caption text-ink-muted">
+          Orca adds live agent titles, workspace names and status to HQ automatically. Anyone with
+          access to this Mac’s dashboard can see them.
+        </p>
+      )}
     </StepCard>
   );
 }

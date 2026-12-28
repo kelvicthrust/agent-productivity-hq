@@ -22,6 +22,11 @@ touch targets on the supported surfaces.
 
 Setup shows the Paseo discovery row only in the native Paseo plugin. The browser and Orca omit it even while loading and count only the sources they display.
 
+The universal Orca panel explains automatic live context on the first Setup step.
+Verify that matching titles and workspace labels fit the roster, unmatched Orca activity stays
+separate from session totals and switching Macs clears the previous labels. These host details
+are specific to Orca.
+
 For Work Review, compare Delivery and the Overview dialog. Exercise first
 generation and consent, progress, saved reports, history and regeneration,
 evidence expansion, coverage, errors, and empty scopes as affected by the change.

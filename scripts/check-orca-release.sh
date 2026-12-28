@@ -48,7 +48,7 @@ assert.match(entry.contentHash,/^[a-f0-9]{64}$/)
 assert.equal(entry.contentHash,inspected.contentHash)
 assert.equal(entry.minimumOrca,'1.4.316')
 assert.equal(entry.execution,'trusted-worker')
-assert.deepEqual(entry.capabilities.sort(),['secrets:own','storage:own'])
+assert.deepEqual(entry.capabilities.sort(),['agent:read','secrets:own','storage:own','workspace:read'])
 console.log('Verified Agent HQ',version,entry.contentHash)
 JS
 

@@ -24,7 +24,8 @@ MANIFEST = {
     "id": "agent-productivity-hq", "name": "Agent HQ", "version": VERSION,
     "repository": "https://github.com/kelvicthrust/orca-agent-hq",
     "main": "universal.ts", "engines": {"orca": ">=1.4.316"}, "license": "MIT",
-    "capabilities": [{"kind": "storage:own"}, {"kind": "secrets:own"}],
+    "capabilities": [{"kind": "storage:own"}, {"kind": "secrets:own"},
+                     {"kind": "workspace:read"}, {"kind": "agent:read"}],
     "contributes": {"panels": [{"id": "hq", "entry": "index.html", "ui": "html"}]},
 }
 
@@ -34,7 +35,7 @@ def fixture():
         "orca-plugin.json": json.dumps(MANIFEST).encode(),
         "universal.ts": b'const version = "1.9.0";',
         "worker.ts": b'const VERSION = "1.9.0";\nconst TARGET = "";',
-        "orca-request.ts": b"export {}",
+        "orca-request.ts": b"export {}", "orca-agents.ts": b"export {}",
         "README.md": b"# Agent HQ", "LICENSE": b"MIT", "index.html": b"<html>",
         "assets/index-A1_b.js": b"export {}", "assets/main.css": b"body {}",
         "host/bin/orca-host.js": b"export {}",
@@ -103,6 +104,8 @@ class OrcaArchive(unittest.TestCase):
             ("repository", MANIFEST["repository"] + ".git"), ("version", "1.9.1"),
             ("main", "worker.ts"), ("manifestVersion", 1), ("pluginApi", True),
             ("execution", "app"), ("engines", {"orca": "*"}), ("scope", "app"),
+            ("capabilities", MANIFEST["capabilities"][:2]),
+            ("capabilities", MANIFEST["capabilities"] + [{"kind": "agent:write"}]),
             ("capabilities", [{"kind": "storage:app"}]), ("contributes", {}),
         ]:
             with self.subTest(key=key):

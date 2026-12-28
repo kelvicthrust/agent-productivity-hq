@@ -20,7 +20,12 @@ export function universalManifest() {
       'View this Mac and paired Macs in Agent HQ. Each data Mac can automatically grant one verified viewer on your Tailscale account full dashboard access.',
     main: 'universal.ts',
     engines: { orca: '>=1.4.316' },
-    capabilities: [{ kind: 'storage:own' }, { kind: 'secrets:own' }],
+    capabilities: [
+      { kind: 'storage:own' },
+      { kind: 'secrets:own' },
+      { kind: 'workspace:read' },
+      { kind: 'agent:read' },
+    ],
     contributes: {
       ...template.contributes,
       statusBarItems: [{ id: 'sharing', text: 'Agent HQ', icon: 'activity' }],
@@ -63,6 +68,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
     copyFileSync(join(plugin, 'README.md'), join(outDir, 'README.md'));
     for (const name of [
       'universal',
+      'orca-agents',
       'automatic-host',
       'enrollment',
       'verification-route',

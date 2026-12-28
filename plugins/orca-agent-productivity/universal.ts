@@ -10,8 +10,9 @@ import { openRoute, readStatus, readWhois } from './private-route.ts';
 import { panelHandler } from './panel-handler.ts';
 import { createMachines, serializeEnrollment } from './machines.ts';
 import { viewerPins } from './viewer-pins.ts';
+import { orcaAgents, type OrcaAgentsHost } from './orca-agents.ts';
 
-type Orca = {
+type Orca = OrcaAgentsHost & {
   log(message: string): void;
   secrets: {
     get(key: string): Promise<string | null>;
@@ -24,7 +25,6 @@ type Orca = {
       handler: (...args: Parameters<ReturnType<typeof panelHandler>>) => Promise<unknown>,
     ): void;
   };
-  host: { call(name: string, input: Record<string, unknown>): Promise<unknown> };
 };
 const version = '__HQ_VERSION__';
 let dispose: (() => Promise<void>) | undefined;
@@ -47,8 +47,12 @@ export default function activate(orca: Orca) {
     set: (key: string, value: string) => orca.secrets.set(key, value),
   };
   const lifetime = new AbortController();
-  const local = createWorkerHandler(version, '', { remote: false, signal: lifetime.signal });
-  const remote = createWorkerHandler(version, '', { remote: true, signal: lifetime.signal });
+  // Both serve this Mac's dashboard, here and to a paired Mac, with its Orca agents.
+  const withAgents = orcaAgents(orca, lifetime.signal);
+  const connector = (remote: boolean) =>
+    withAgents(createWorkerHandler(version, '', { remote, signal: lifetime.signal }));
+  const local = connector(false);
+  const remote = connector(true);
   const devices = async () => listViewers(await readStatus(), Date.now());
   const transport = { status: readStatus, whois: readWhois, openRoute };
   const verification = createVerificationRoute(transport);
