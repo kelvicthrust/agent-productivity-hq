@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import {
   discoverOrcaHosts,
+  listPairings,
   noOrcaPairings,
   readEnrollmentNonce,
 } from '../../plugins/orca-agent-productivity/discovery.ts';
@@ -495,4 +496,59 @@ it('rejects unsafe selectors, malformed or duplicate logs and leaked diagnostics
   }
   run.mockRejectedValueOnce(Error('private CLI output'));
   await expect(read()).rejects.not.toThrow('private');
+});
+
+it('lists pairings from the local store alone and tells no Macs from a failed read', async () => {
+  const { signal } = new AbortController();
+  const run = fixture([mini, other]);
+  expect((await listPairings(signal, run)).map(({ id }) => id)).toEqual([mini.id, other.id]);
+  expect(run.mock.calls.map(([args]) => args[0])).toEqual(['host', 'environment']);
+  expect(await listPairings(signal, fixture([]))).toEqual([]);
+  const failed = async () => {
+    throw Error('/private/folder');
+  };
+  await expect(listPairings(signal, failed)).rejects.not.toThrow('private');
+  await expect(listPairings(signal, fixture([mini, mini]))).rejects.toThrow();
+  await expect(listPairings(AbortSignal.abort(), run)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+it('probes only the listed target and never waits for a sibling', async () => {
+  const run = fixture([mini, other], (id) =>
+    id === other.id ? new Promise(() => {}) : inventory([hq]),
+  );
+  const [target] = await listPairings(new AbortController().signal, fixture([mini, other]));
+  const result = await discoverOrcaHosts('1.8.0', run, undefined, target);
+  expect(result.complete).toBe(true);
+  expect(result.hosts.map(({ id, status }) => [id, status])).toEqual([
+    [mini.id, 'installed'],
+    [other.id, 'unavailable'],
+  ]);
+  const probes = run.mock.calls.filter(([args]) => args[2] === '--environment');
+  expect(probes.map(([args]) => args[3])).toEqual([mini.id]);
+});
+
+it('names different files at the same version only for a targeted check', async () => {
+  const changed = { ...hq, source: { ...hq.source, contentHash: 'd'.repeat(64) } };
+  const run = () => fixture([mini], () => inventory([changed]));
+  const [target] = await listPairings(new AbortController().signal, run());
+  const targeted = await discoverOrcaHosts('1.8.0', run(), undefined, target);
+  expect(targeted.hosts[0]?.status).toBe('incompatible');
+  expect((await discoverOrcaHosts('1.8.0', run())).hosts[0]?.status).toBe('unverified');
+});
+
+it.each([
+  { pairingRevision: 13 },
+  { pairedDeviceId: 'device-two' },
+  { installationId: 'installation-two' },
+  { runtimeId: 'runtime-two' },
+  { preferredEndpointId: 'none' },
+])('does not probe a pairing that changed after it was listed (%o)', async (change) => {
+  const [target] = await listPairings(new AbortController().signal, fixture());
+  const run = fixture([{ ...mini, ...change }]);
+  const result = await discoverOrcaHosts('1.8.0', run, undefined, target);
+  expect(result.hosts.map(({ status }) => status)).toEqual(['unavailable']);
+  expect(run.mock.calls.some(([args]) => args[2] === '--environment')).toBe(false);
 });

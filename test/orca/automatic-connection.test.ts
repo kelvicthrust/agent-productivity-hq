@@ -15,6 +15,11 @@ import {
 } from '../../plugins/orca-agent-productivity/discovery.ts';
 import type { openRoute } from '../../plugins/orca-agent-productivity/private-route.ts';
 import { accessStore } from '../../plugins/orca-agent-productivity/remembered-access.ts';
+import {
+  createMachines,
+  serializeEnrollment,
+} from '../../plugins/orca-agent-productivity/machines.ts';
+import { viewerPins } from '../../plugins/orca-agent-productivity/viewer-pins.ts';
 import { createViewer } from '../../plugins/orca-agent-productivity/viewer.ts';
 import { viewerKeySlot } from '../../plugins/orca-agent-productivity/viewer-identity.ts';
 import {
@@ -102,7 +107,7 @@ function device(self: typeof mini, peer: typeof mini, routes: Map<string, EventE
 
 // Only the two sockets, CLI, protected storage and dashboard are simulated.
 // Both workers exchange the real request bodies, challenge and signature.
-function network() {
+function network(callbacks = new Map<string, typeof mini>()) {
   const routes = new Map<string, EventEmitter>();
   const paths: string[] = [];
   createServer.mockReset().mockImplementation((_options, handle) => {
@@ -132,7 +137,10 @@ function network() {
             headersDistinct: {
               ...headers,
               'x-forwarded-host': [options.servername + ':44691'],
-              'x-forwarded-for': (reverse ? mini : laptop).TailscaleIPs,
+              'x-forwarded-for': (reverse
+                ? (callbacks.get(JSON.parse(body).attempt) ?? mini)
+                : laptop
+              ).TailscaleIPs,
               'x-forwarded-proto': ['https'],
               'tailscale-user-login': [owner.LoginName],
             },
@@ -461,4 +469,151 @@ it('honors HQ revocation during recovery and after restart', async () => {
   expect(await f.grant()).toBeNull();
   expect(f.logs).toHaveLength(2);
   expect(f.dispatch).toHaveBeenCalledOnce();
+});
+
+it('independently verifies two data Macs, opens the chosen dashboard and isolates a revocation', async () => {
+  const studio = mac('studio', 3);
+  const callbacks = new Map<string, typeof mini>();
+  const { routes, paths } = network(callbacks);
+  const screen = device(laptop, mini, routes);
+  const callback = createVerificationRoute({
+    ...screen,
+    status: async () => ({ ...(await screen.status()), Peer: { mini, studio } }),
+    whois: async (ip) =>
+      device(laptop, ip === studio.TailscaleIPs[0] ? studio : mini, routes).whois(),
+  });
+  const enroll = serializeEnrollment(callback.enroll);
+  const settings = new Map<string, unknown>();
+  const pins = viewerPins({
+    get: async (k) => settings.get(k) ?? null,
+    set: async (k, v) => {
+      settings.set(k, v);
+    },
+  });
+  const logs = new Map<string, string[]>();
+  const endpoints = [mini, studio].map((self, index) => {
+    const sibling = index ? mini : studio;
+    const data = device(self, laptop, routes);
+    const id = (index ? '8' : '2') + '11d7917-2b77-4b9f-909a-9cf1bab71016';
+    const lines: string[] = [];
+    logs.set(id, lines);
+    const day = '2026-12-23',
+      timezone = 'UTC';
+    const dispatch = vi.fn(async (op: { url: string }) => ({
+      status: 200,
+      body: JSON.stringify(
+        op.url === '/api/bootstrap'
+          ? { setupComplete: true, timezone, today: day, lookbackStart: '2026-11-01', issues: [] }
+          : op.url.startsWith('/api/overview')
+            ? {
+                scope: {
+                  start: day,
+                  end: day,
+                  timezone,
+                  provider: 'all',
+                  author: 'mine',
+                  repos: [],
+                },
+                kpis: { rootSessions: { value: 4 + index } },
+                coverage: {},
+              }
+            : { from: self.ID },
+      ),
+    }));
+    const host = createDataHost({
+      ...data,
+      version,
+      dispatch,
+      status: async () => ({ ...(await data.status()), Peer: { laptop, sibling } }),
+      automatic: {
+        eligible: (stop) =>
+          automaticViewer(
+            {
+              ...data.store,
+              read: data.read,
+              noPairings: async () => true,
+              devices: async () => [{ id: sibling.ID }, { id: laptop.ID }],
+            },
+            stop,
+          ),
+        canRecover: async () => true,
+        publish: (line) => lines.push(line),
+        confirm: (ip, dns, attempt, probe, signal) => {
+          callbacks.set(attempt, self);
+          return confirmViewer(ip, dns, attempt, probe, signal);
+        },
+      },
+    });
+    const environment: OrcaHost = {
+      id,
+      installationId: 'installation-' + index,
+      pairedDeviceId: 'paired-' + index,
+      pairingRevision: 1,
+      runtimeId: 'runtime-' + index,
+      label: self.ID,
+      tailnetHost: self.ID + '.example.ts.net',
+      status: 'installed',
+      pluginKey: folderKey,
+      sourceId: 'build',
+    };
+    return { host, dispatch, environment };
+  });
+  const hosts = endpoints.map((e) => e.environment);
+  const fleet = createMachines({
+    list: async () => hosts,
+    label: 'Book',
+    local: async () => {
+      throw Error();
+    },
+    create: (target) =>
+      createViewer({
+        target,
+        version,
+        store: screen.store,
+        enroll,
+        ...pins.forTarget(target),
+        inventory: async () => ({ complete: true, hosts }),
+        status: async () => ({ ...(await screen.status()), Peer: { mini, studio } }),
+        readNonce: (id, key, attempt, stop) =>
+          readEnrollmentNonce(id, key, attempt, stop, async () => ({
+            ok: true,
+            result: {
+              pluginKey: key,
+              cursor: '1',
+              lines: logs.get(id)!.map((line) => ({ ts: Date.now(), level: 'info', line })),
+            },
+          })),
+      }),
+  });
+  onTestFinished(async () => {
+    fleet.reset();
+    await callback.close();
+    for (const { host } of endpoints) await host.stop();
+    expect(routes.size).toBe(0);
+  });
+  for (const { host } of endpoints) await host.autoStart();
+  const { machines } = await fleet.list(caller);
+  const remote = machines.slice(1);
+  expect(await Promise.all(remote.map((m) => fleet.summary(m.id, caller)))).toMatchObject([
+    { sessions: 4 },
+    { sessions: 5 },
+  ]);
+  expect(paths.filter((p) => p === '/verify')).toHaveLength(2);
+  expect(routes.size).toBe(2);
+  const chosen = await fleet.select(remote[1]!.id, caller);
+  if (chosen.state !== 'ready') throw Error('Expected Studio');
+  try {
+    expect((await chosen.request(refresh, caller)).body).toBe('{"from":"studio"}');
+    expect(endpoints[0]!.dispatch.mock.calls.some(([op]) => op.url === '/api/refresh')).toBe(false);
+    await endpoints[0]!.host.revoke();
+    expect((await chosen.request({ method: 'GET', url: '/api/hq' }, caller)).body).toBe(
+      '{"from":"studio"}',
+    );
+  } finally {
+    chosen.close();
+  }
+  const next = await fleet.list(caller);
+  expect((await fleet.summary(next.machines[1]!.id, caller)).state).not.toBe('ready');
+  expect(await fleet.summary(next.machines[2]!.id, caller)).toMatchObject({ sessions: 5 });
+  expect(paths.filter((p) => p === '/verify')).toHaveLength(2);
 });

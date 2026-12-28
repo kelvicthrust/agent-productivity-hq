@@ -243,9 +243,16 @@ verified startup response for its first render in the same session. Discovery ch
 installation on both ends. Folder installs use Orca's local publisher. Published
 installs must match the intended Git repository or its Orca community mirror. The two
 identities have independent protected storage. See [switching sources](docs/delivery/setup.md#update-or-switch-sources).
+The [machine overview](plugins/orca-agent-productivity/machines.ts) offers the local Mac and
+each paired target to one panel. Each remote gets a viewer that probes only that target,
+checks the full local pairing list for conflicts and reads its own [saved binding](plugins/orca-agent-productivity/viewer-pins.ts).
+Local navigation leaves remote bindings intact. The old single selection is still checked.
+[Daily summaries](plugins/orca-agent-productivity/daily-summary.ts) use the same signed reads
+as the dashboard, without granting a dashboard session. Private callbacks run one at a time.
 A [fresh data host](plugins/orca-agent-productivity/automatic-host.ts)
 can grant one verified viewer automatic access through paired Orca discovery and a temporary
-[private callback](plugins/orca-agent-productivity/verification-route.ts). The same checks can
+[private callback](plugins/orca-agent-productivity/verification-route.ts). Several same-owner
+peers may be present. A successful proof binds the host to one viewer. The same checks can
 replace a reinstalled viewer’s key only for the exact Mac and account in an active grant.
 Revocation and explicit selections take precedence. Manual approval remains available.
 The [data host](plugins/orca-agent-productivity/data-host.ts) requires a verified device key and uses

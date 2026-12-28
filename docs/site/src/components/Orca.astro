@@ -26,7 +26,7 @@ import { assets } from '../data/paths';
     <div>
       <h2 id="install-plugin">Install Agent HQ</h2>
       <ol class="setup-steps">
-        <li>Use Orca Desktop 1.4.316 or later on each Apple Silicon Mac. One Mac needs no pairing or Tailscale. For remote use, first pair the mini in Orca on your laptop using its direct Tailscale address or full MagicDNS name. Use two untagged Macs on the same Tailscale account with MagicDNS and private HTTPS sharing enabled.</li>
+        <li>Use Orca Desktop 1.4.316 or later on each Apple Silicon Mac. One Mac needs no pairing or Tailscale. For remote use, first pair the mini in Orca on your laptop using its direct Tailscale address or full MagicDNS name. Use untagged Macs on the same Tailscale account with MagicDNS and private HTTPS sharing enabled.</li>
         <li>Look for an Orca ZIP on <a href={links.releases}>GitHub Releases</a>. Verify <code>kelvicthrust-orca-agent-productivity-hq-X.Y.Z.zip</code> against that release’s <code>SHA256SUMS</code> before extracting it. Stop on a missing checksum or mismatch. If your release has no ZIP, <a href={`${links.setup}#try-the-orca-development-panel`}>build from source</a> with Node.js 26+ and pnpm 11.25.0.</li>
         <li>In Orca, choose <strong>Settings → Plugins → Add plugin → From a folder</strong>. Choose <code>Agent-HQ</code> from the ZIP or <code>dist/orca-universal</code> from a source build. Use the same build on both Macs. Approve <strong>Full access</strong> only if you trust the build and the paired Mac to manage this dashboard.</li>
       </ol>
@@ -42,14 +42,15 @@ import { assets } from '../data/paths';
   <section class="showcase-section site-width paseo-access" aria-labelledby="first-launch">
     <div>
       <h2 id="first-launch">First launch</h2>
-      <p><strong>On one Mac</strong>, open Agent HQ. To keep it private, choose <strong>Turn off automatic access</strong> if offered, then <strong>Use this Mac</strong>.</p>
-      <p><strong>On two Macs</strong>, keep Orca running with Agent HQ enabled on the mini. Open Agent HQ on the laptop. If the mini says <strong>Ready for</strong> your laptop, verification is still pending.</p>
+      <p>Open <strong>Agent HQ</strong> to see this Mac first, followed by each paired data Mac. Each card shows today’s sessions, tokens by provider, merged PRs and the last successful sync. Pick a ready machine while the others load.</p>
+      <p>Keep Orca running on each data Mac. Opening the panel can verify several data Macs independently. Each data Mac remembers one viewer. To keep it private, open <strong>Manage access</strong> on that Mac and turn off automatic access or revoke access.</p>
+      <p>Select the mini’s card for its dashboard. Use the Mac name in the header to switch or return to <strong>All machines</strong>.</p>
       <p>If Setup opens, confirm the Mac in the header before connecting accounts. Review the sources, optionally connect GitHub and choose <strong>Finish setup</strong>.</p>
     </div>
     <div>
       <h3>Check the Mac in the header</h3>
       <p>Look for the mini’s name in the dashboard header and check a familiar project in <strong>Overview</strong>. Your history stays on the selected Mac. Terminal, Paseo and Orca can share its HQ data folder, which defaults to <code>~/Library/Application Support/agent-productivity</code>.</p>
-      <p>If the mini goes offline, leave it selected. HQ retries when it returns. Check whether a change took effect before trying again. <strong>Use this Mac</strong> switches to the laptop’s own records.</p>
+      <p>If the mini goes offline, leave it selected. HQ retries when it returns. Check whether a change took effect before trying again. Select <strong>This Mac</strong> for the laptop’s own records.</p>
     </div>
   </section>
 
@@ -67,7 +68,7 @@ import { assets } from '../data/paths';
       <p>Choose <strong>Revoke access</strong> on the mini. Removing the laptop copy alone leaves access enabled. After revocation, reinstalling cannot restore access. If HQ can’t confirm removal of the private route, keep Orca open and choose <strong>Check route removal</strong>.</p>
       <p>To deliberately grant access again after revoking it, see <a id="pair-manually" href={`${links.setup}#pair-manually`}>manual setup</a>.</p>
       <p><strong>Switching from a folder install to a community release?</strong> Revoke access on the mini, wait for private route removal, then disable the folder plugin on both Macs. The community plugin has separate storage. Select the Mac and verify access again. Keep your dashboard history in place and never copy plugin secrets.</p>
-      <p>Updates from the same source keep your selection and grants. Update both Macs to the same release.</p>
+      <p>Updates from the same source keep your grants. Update both Macs to the same release.</p>
     </div>
   </section>
 </div>

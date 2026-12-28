@@ -264,13 +264,8 @@ it.each(['pairing', 'peer', 'route', 'grant', 'disabled'] as const)(
     confirm.mockImplementationOnce(async (_, __, attempt, probe) => {
       if (change === 'pairing') canRecover.mockResolvedValue(false);
       if (change === 'peer') {
-        const other = {
-          ...peer,
-          ID: 'other',
-          NodeID: 4,
-          DNSName: 'other.test.ts.net.',
-          TailscaleIPs: ['100.65.0.3'],
-        };
+        // A second device holding the viewer's address makes its identity ambiguous.
+        const other = { ...peer, ID: 'other', NodeID: 4, DNSName: 'other.test.ts.net.' };
         ports.status.mockResolvedValue({ ...status, Peer: { viewer: peer, other } });
       }
       if (change === 'route') ports.whois.mockResolvedValue({});

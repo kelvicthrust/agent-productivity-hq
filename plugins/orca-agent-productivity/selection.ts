@@ -1,4 +1,11 @@
-import { folderKey, publisherKey, type OrcaHost, type OrcaInventory } from './discovery.ts';
+import {
+  folderKey,
+  publisherKey,
+  samePairing,
+  type OrcaHost,
+  type OrcaInventory,
+  type Pairing,
+} from './discovery.ts';
 
 export type OrcaBinding = {
   id: string;
@@ -24,7 +31,7 @@ function identifier(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 }
 
-function isBinding(value: unknown): value is OrcaBinding {
+export function isBinding(value: unknown): value is OrcaBinding {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const fields = ['id', 'installationId', 'pairedDeviceId', 'pairingRevision', 'identity'];
   if ('pluginKey' in value) {
@@ -82,6 +89,31 @@ export function candidateOrcaHost(
   if (!identifier(host.installationId) || !identifier(host.pairedDeviceId))
     return { state: 'unverified' };
   return { state: 'candidate', host, saved };
+}
+
+// Two listed pairings naming one install, device or runtime leave no single target.
+function sharesMac(a: Pairing, b: Pairing) {
+  return (['installationId', 'pairedDeviceId', 'runtimeId'] as const).some(
+    (key) => a[key] !== null && a[key] === b[key],
+  );
+}
+
+// One listed pairing, judged against the whole inventory. Other rows can only block it.
+// They are never chosen instead, and their outages do not affect it.
+export function targetOrcaHost(
+  { hosts, complete }: OrcaInventory,
+  saved: unknown,
+  target: Pairing,
+): ReturnType<typeof candidateOrcaHost> {
+  if (new Set(hosts.map((row) => row.id)).size !== hosts.length) return { state: 'unverified' };
+  const host = hosts.find((row) => row.id === target.id);
+  if (!host) return { state: complete ? 'revoked' : 'unavailable' };
+  if (!samePairing(host, target)) return { state: 'changed' };
+  if (hosts.some((other) => other !== host && sharesMac(host, other)))
+    return { state: 'unverified' };
+  // Another pairing's pin is a conflict, not an empty profile.
+  if (isBinding(saved) && saved.id !== host.id) return { state: 'changed' };
+  return candidateOrcaHost({ complete: true, hosts: [host] }, saved);
 }
 
 export function orcaBinding(host: OrcaHost, identity: string) {

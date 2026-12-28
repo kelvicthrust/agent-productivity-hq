@@ -1,12 +1,15 @@
+import { hostname } from 'node:os';
 import { createWorkerHandler } from './worker.ts';
 import { listViewers } from './device.ts';
-import { discoverOrcaHosts, noOrcaPairings } from './discovery.ts';
-import { automaticViewer, selectionSlot as pin, sharingSlot } from './automatic-host.ts';
+import { discoverOrcaHosts, listPairings, noOrcaPairings } from './discovery.ts';
+import { automaticViewer, sharingSlot } from './automatic-host.ts';
 import { confirmViewer, createVerificationRoute } from './verification-route.ts';
 import { createDataHost } from './data-host.ts';
 import { createViewer } from './viewer.ts';
 import { openRoute, readStatus, readWhois } from './private-route.ts';
 import { panelHandler } from './panel-handler.ts';
+import { createMachines, serializeEnrollment } from './machines.ts';
+import { viewerPins } from './viewer-pins.ts';
 
 type Orca = {
   log(message: string): void;
@@ -49,6 +52,26 @@ export default function activate(orca: Orca) {
   const devices = async () => listViewers(await readStatus(), Date.now());
   const transport = { status: readStatus, whois: readWhois, openRoute };
   const verification = createVerificationRoute(transport);
+  const pins = viewerPins(orca.storage);
+  const enroll = serializeEnrollment(verification.enroll);
+  const machines = createMachines({
+    list: listPairings,
+    label:
+      hostname()
+        .replace(/\.local$/i, '')
+        .slice(0, 80) || 'This Mac',
+    local,
+    create: (target) =>
+      createViewer({
+        store,
+        version,
+        target,
+        enroll,
+        inventory: (signal) => discoverOrcaHosts(version, undefined, signal, target),
+        status: readStatus,
+        ...pins.forTarget(target),
+      }),
+  });
   const eligibility = {
     get: store.get,
     protection: store.protection,
@@ -72,19 +95,6 @@ export default function activate(orca: Orca) {
     dispatch: (op, signal) =>
       remote(op, { signal, panel: { surface: 'panel', contributionId: 'hq', id: 'paired' } }),
   });
-  const selected = async () => (await orca.storage.get(pin)) === 'local';
-  const viewer = createViewer({
-    store,
-    version,
-    enroll: verification.enroll,
-    inventory: (signal) => discoverOrcaHosts(version, undefined, signal),
-    status: readStatus,
-    read: async () => {
-      const value = await orca.storage.get(pin);
-      return value === 'local' ? null : value;
-    },
-    save: (binding) => orca.storage.set(pin, binding),
-  });
   // The panel's route-removal action also covers a failed temporary callback.
   function state() {
     const status = host.state();
@@ -98,11 +108,7 @@ export default function activate(orca: Orca) {
       if (host.state().cleanupPending || host.state().active) await host.stop();
     },
   };
-  const handle = panelHandler(managedHost, viewer, devices, {
-    selected,
-    select: () => orca.storage.set(pin, 'local'),
-    request: local,
-  });
+  const handle = panelHandler(managedHost, machines, devices);
   let shown: string | undefined;
   const update = () => {
     const { active, automatic, cleanupPending, blocked } = state();
@@ -175,7 +181,6 @@ export default function activate(orca: Orca) {
     clearInterval(timer);
     clearInterval(reconnect);
     const drained = handle.dispose();
-    viewer.close();
     return Promise.all([drained, host.stop(), verification.close()]).then(() => {});
   };
 }
