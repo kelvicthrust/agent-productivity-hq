@@ -13,9 +13,14 @@ import type { HttpEnv } from '../errors.ts';
  *
  * Discover and Complete never read the request: no body, no query and no path parameter, so no path, folder, key, password or token can reach
  * them, and a client that sent one would change nothing. The app header (CSRF) is the guard's job, as for every write.
+ *
+ * Only the managed Paseo app onboards Paseo. For every other dashboard discovery neither probes the daemon nor records it; refreshes
+ * and reports are not affected.
  */
-export function setupRoutes(deps: SetupDeps & { reset?: ResetService }): Hono<HttpEnv> {
-  const service = createSetupService(deps);
+export function setupRoutes(
+  deps: SetupDeps & { reset?: ResetService; paseoManaged?: boolean | undefined },
+): Hono<HttpEnv> {
+  const service = createSetupService(deps.paseoManaged ? deps : { ...deps, paseo: undefined });
   const app = new Hono<HttpEnv>();
   app.post('/api/setup/discover', async (c) => c.json(await service.discover()));
   app.post('/api/setup/complete', (c) => c.json(service.complete(), 202));

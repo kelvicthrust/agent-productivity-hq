@@ -15,8 +15,9 @@ import { sourceTag } from './sourceStatus';
 // so the requests and hooks live here.
 //
 // What the screen may rely on:
-//   - Discovery only LOOKS: it checks the documented default folders and override variables, the Paseo daemon and whether `codex`
-//     is on the PATH, answers what it found, and imports nothing. It writes no usage and never asks for a path (P-39, P-40, P-43).
+//   - Discovery only LOOKS: it checks the documented default folders and override variables and whether `codex` is on the PATH
+//     (and, in the managed Paseo app only, the Paseo daemon), answers what it found, and imports nothing. It writes no usage and
+//     never asks for a path (P-39, P-40, P-43).
 //     The words for what it found are the ones Sources already uses, plus "Looking…" while the request is in flight.
 //   - Finish ("Complete") marks setup done and starts the first full refresh; it is allowed with nothing connected and nothing
 //     tracked (P-40, P-44). The answer is the run that was started, so the page can land on Overview, which shows skeletons and

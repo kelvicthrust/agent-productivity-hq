@@ -25,7 +25,6 @@ const isFound = (status: Status | undefined): boolean => status === 'ok' || stat
 
 /** The sentence under the name: what was found and where, or what the owner can do about it. Never a path the owner is asked for. */
 function detailFor(
-  id: SourceStatus['id'],
   name: string,
   status: Status | undefined,
   location: string | null | undefined,
@@ -44,14 +43,13 @@ function detailFor(
     }
     case 'denied':
       return [copy.denied(name)];
-    case 'needspassword':
-      return [copy.needsPassword];
-    case 'notrunning':
-      return [copy.notRunning];
+    // The last two are a daemon's words, which a folder on disk never gets; they read as a failed check.
     case 'failed':
+    case 'needspassword':
+    case 'notrunning':
       return [copy.checkFailed(name)];
     case 'notfound':
-      return [id === 'paseo' ? copy.notRunning : copy.notFound(name)];
+      return [copy.notFound(name)];
   }
 }
 
@@ -64,7 +62,7 @@ export function SetupSourceRow({
   onLookAgain,
   looking,
 }: {
-  id: 'codex' | 'claude' | 'paseo';
+  id: 'codex' | 'claude';
   name: string;
   status: Status | undefined;
   refreshFailed: boolean;
@@ -78,17 +76,14 @@ export function SetupSourceRow({
   const tag = discoveryTag(shown, refreshFailed);
   // Whether the row opened already found. Only a source that BECOMES found while the owner watches gets the pop.
   const [openedFound] = useState(found);
-  const detail = detailFor(id, name, shown, location);
-  const retry = shown === 'denied' || shown === 'needspassword';
+  const detail = detailFor(name, shown, location);
+  const retry = shown === 'denied';
 
   return (
     <li className={ROW}>
       <div className="flex min-w-0 flex-col gap-1">
         <b className="inline-flex items-center gap-1.5 text-copy font-bold text-ink">
-          {/* Paseo is enrichment, not a provider, so it gets an icon rather than a buddy. */}
-          {id === 'paseo' ? (
-            <Icon name="layers" />
-          ) : found ? (
+          {found ? (
             <Buddy
               key="found"
               kind={id}

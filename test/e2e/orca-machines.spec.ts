@@ -80,10 +80,24 @@ async function openPanel(
         if (offline() || !input.session || !input.operation) throw Error('unreachable');
         sessions.add(input.session);
         reads.push(input.operation.url);
-        return handle(input.operation, {
+        const reply = handle(input.operation, {
           panel: { surface: 'panel', id: 'one', contributionId: 'hq' },
           signal: new AbortController().signal,
         });
+        // An older shared service can still include a healthy Paseo daemon.
+        if (firstLaunch && input.operation.url === '/api/setup/discover')
+          return reply.then((result) => ({
+            ...result,
+            body: JSON.stringify({
+              ...JSON.parse(result.body),
+              sources: [
+                { id: 'codex', name: 'Codex', status: 'ok' },
+                { id: 'claude', name: 'Claude Code', status: 'notfound' },
+                { id: 'paseo', name: 'Paseo', status: 'ok' },
+              ],
+            }),
+          }));
+        return reply;
       }
       const { action, id } = input;
       calls.push(id ? `${action} ${id}` : action);
@@ -446,10 +460,14 @@ test('an unconfigured Mac can switch directly from Setup without completing it @
     await expect(page.getByRole('heading', { level: 1, name: /^Setup/ })).toBeVisible();
     const switcher = switcherIn(page);
     await expect(switcher).toHaveAccessibleName(onMac('MacBook Pro'));
+    await expect(page.getByText(/^1 of 2 sources found/)).toBeVisible();
+    await expect(page.getByText(/Paseo/)).toHaveCount(0);
     expect(await fits(page)).toBe(true);
     await choose(page, 'Mac mini');
     await expect(switcher).toHaveAccessibleName(onMac('Mac mini'));
     await expect(page.getByRole('heading', { level: 1, name: /^Setup/ })).toBeVisible();
+    await expect(page.getByText(/^1 of 2 sources found/)).toBeVisible();
+    await expect(page.getByText(/Paseo/)).toHaveCount(0);
     expect(await fits(page)).toBe(true);
   } finally {
     panel.close();

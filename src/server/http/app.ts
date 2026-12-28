@@ -53,7 +53,7 @@ import { staticHandler } from './static.ts';
 export interface SetupMachine {
   /** This machine's environment and home folder: given, discovery looks at the documented Codex and Claude Code folders and the PATH. */
   local?: DiscoveryInput | undefined;
-  /** Paseo's daemon: given, discovery connects without a password and hangs up. */
+  /** Paseo's daemon: given, the managed Paseo app's discovery connects without a password and hangs up. */
   paseo?: PaseoAdapterOptions | undefined;
   /** Whether `codex` is on the PATH, when it is not read from `local.env`. */
   codexOnPath?: (() => boolean | Promise<boolean>) | undefined;
@@ -259,6 +259,8 @@ export function createApp(deps: AppDeps): Hono<HttpEnv> {
       timezone: deps.timezone,
       local: deps.setup?.local,
       paseo: deps.setup?.paseo,
+      // The remote owner browser shares managed quota, but uses web Setup.
+      paseoManaged: paseoManaged && !deps.remote,
       codexOnPath: deps.setup?.codexOnPath,
       antigravityDiscovery: antigravityDiscovery && (() => antigravityDiscovery(true)),
       github: deps.github,

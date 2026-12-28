@@ -27,8 +27,8 @@ import { buildSources, getRefreshRun, toRefreshRun } from './sources.ts';
 // First-launch Setup on the server (TECH › J1 Set up coverage; local-api › POST /api/setup/discover and /complete).
 //
 //   discover  LOOKS and says what it saw. It checks the documented default folders and override variables (collectors/discovery.ts),
-//             connects to the Paseo daemon without a password and hangs up, and checks the PATH folders for `codex`. It records each
-//             source's status and location on its row, as every refresh's discovery step does, and records no attempt. It imports
+//             checks the PATH folders for `codex` and, when given Paseo (the managed Paseo app only, routes/setup.ts), connects to its
+//             daemon without a password and hangs up. It records each source's status and location on its row, as every refresh's discovery step does, and records no attempt. It imports
 //             nothing, reads no transcript, starts no program (`codex` is found by looking at files, never by running it) and takes
 //             nothing from the client: there is no body, so no path, folder, key, password or token is ever sent to it or asked for.
 //   complete  marks setup done with the report timezone (one transaction, db/queries/setup.ts) and starts the first full refresh.
@@ -58,7 +58,8 @@ export interface SetupDeps {
   local?: DiscoveryInput | undefined;
   /**
    * Paseo, the same options the Paseo adapter is given (collectors/paseo). Given, discovery connects to the daemon without a password
-   * and says whether it is there. Not given (a process with no Paseo), Paseo is not looked at and is left out of the answer.
+   * and says whether it is there. Not given (a process with no Paseo, or any dashboard but the managed Paseo app), Paseo is not
+   * looked at and is left out of the answer.
    */
   paseo?: PaseoAdapterOptions | undefined;
   /**
