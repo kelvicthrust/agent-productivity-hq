@@ -248,6 +248,72 @@ it.each([{ source: 'ephemeral-vm' }, { orcadDeployment: { kind: 'ssh' } }])(
   },
 );
 
+function gate() {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
+}
+
+it('starts both local lists together and probes only after both return', async () => {
+  const base = fixture();
+  const { held, release } = gate();
+  const run = vi.fn(async (args: string[]) => {
+    if (args[0] === 'host') await held;
+    return base(args);
+  });
+  const result = discoverOrcaHosts('1.8.0', run);
+  expect(run.mock.calls.map(([args]) => args[0])).toEqual(['host', 'environment']);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(run).toHaveBeenCalledTimes(2);
+  release();
+  expect((await result).complete).toBe(true);
+});
+
+it.each([
+  { failed: 'host', sync: true },
+  { failed: 'host', sync: false },
+  { failed: 'environment', sync: true },
+  { failed: 'environment', sync: false },
+])(
+  'waits for both local lists when the $failed list fails (synchronously: $sync)',
+  async ({ failed, sync }) => {
+    const base = fixture();
+    const { held, release } = gate();
+    const run = vi.fn((args: string[]): Promise<unknown> => {
+      if (args[0] !== failed) return held.then(() => base(args));
+      if (sync) throw new Error('/private/folder');
+      return Promise.reject(new Error('/private/folder'));
+    });
+    let settled = false;
+    const result = discoverOrcaHosts('1.8.0', run).finally(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    release();
+    expect(await result).toEqual({ complete: false, hosts: [] });
+    expect(run.mock.calls.map(([args]) => args[0])).toEqual(['host', 'environment']);
+  },
+);
+
+it('cancels both local lists and never probes after a late reply', async () => {
+  const controller = new AbortController();
+  const base = fixture();
+  const { held, release } = gate();
+  const run = vi.fn<(args: string[], stop: AbortSignal) => Promise<unknown>>(async (args) => {
+    await held;
+    return base(args);
+  });
+  const result = discoverOrcaHosts('1.8.0', run, controller.signal);
+  controller.abort();
+  release();
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(run.mock.calls.every(([, stop]) => stop.aborted)).toBe(true);
+});
+
 it('does not probe stale host IDs, unknown authority or a failed CLI envelope', async () => {
   for (const first of [
     local({ hosts: [{ kind: 'environment', id: other.id }] }),

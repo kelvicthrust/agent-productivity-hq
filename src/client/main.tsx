@@ -9,7 +9,8 @@ import { openPaseoSession } from './lib/api';
 import { isUniversal } from './lib/orcaConnection';
 import { isOrcaPanel } from './lib/orcaPanel';
 import { isPaseoBrowser } from './lib/paseoBrowser';
-import { createQueryClient } from './lib/queryClient';
+import { createQueryClient, queryKeys } from './lib/queryClient';
+import type { BootstrapResponse } from '../shared/contracts/bootstrap';
 import { DashboardAppearance } from './theme/appearance';
 import './theme/globals.css';
 
@@ -30,7 +31,9 @@ function render(content: ReactNode) {
 }
 
 let router: ReturnType<typeof createAppRouter> | undefined;
-function renderDashboard() {
+function renderDashboard(bootstrap?: BootstrapResponse) {
+  // Only a newly bound remote Orca session supplies this, before anything has read it.
+  if (bootstrap) queryClient.setQueryData(queryKeys.bootstrap, bootstrap);
   router = createAppRouter();
   render(<RouterProvider router={router} />);
 }

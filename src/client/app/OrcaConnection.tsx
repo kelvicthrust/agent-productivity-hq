@@ -1,11 +1,14 @@
 import { type ReactNode } from 'react';
+import type { BootstrapResponse } from '../../shared/contracts/bootstrap';
 import { panelRequest } from '../lib/orcaPanel';
 import { BrandMark } from '../components/BrandMark';
 import {
   bindDestination,
   connection,
+  splitBootstrap,
   type HostState,
   type View,
+  type Reply,
   type Choice,
   type Destination,
 } from '../lib/orcaConnection';
@@ -193,7 +196,7 @@ function Controls({
 // Start only once, outside StrictMode effects. The worker owns selection, not browser state.
 export function startOrcaPanel(
   render: (node: ReactNode) => void,
-  dashboard: () => void,
+  dashboard: (bootstrap?: BootstrapResponse) => void,
   clear: () => void,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -214,7 +217,7 @@ export function startOrcaPanel(
       else void run(action, id, true);
     }, ms);
   }
-  function enter(destination: Destination) {
+  function enter(destination: Destination, bootstrap?: BootstrapResponse) {
     if (opened) {
       window.location.reload();
       return;
@@ -240,7 +243,7 @@ export function startOrcaPanel(
       },
       lifetime.signal,
     );
-    dashboard();
+    dashboard(bootstrap);
     // Even a static report must disappear after revocation or a lost pairing.
     if (!destination.local) {
       const check = async () => {
@@ -307,7 +310,7 @@ export function startOrcaPanel(
         }
         action = wasWaiting ? 'open' : 'scan';
       }
-      const next = await call<View>(action, id);
+      const { view: next, bootstrap } = splitBootstrap(await call<Reply>(action, id));
       if (turn !== epoch) return;
       if (action === 'choose' && next.state !== 'ready' && next.state !== 'pending') {
         error =
@@ -323,7 +326,7 @@ export function startOrcaPanel(
       }
       view = next;
       if (next.state === 'ready' && action !== 'scan') {
-        enter(next);
+        enter(next, bootstrap);
         return;
       }
       paint();

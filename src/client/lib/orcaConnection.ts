@@ -1,3 +1,4 @@
+import { BootstrapResponse } from '../../shared/contracts/bootstrap';
 import { orcaFrame, isOrcaPanel } from './orcaPanel';
 
 declare const __HQ_UNIVERSAL__: boolean;
@@ -39,6 +40,25 @@ export type View =
         | 'unverified';
       hosts: Choice[];
     };
+/** A connection reply as sent: a remote `ready` may add the worker's first bootstrap read. */
+export type Reply = Exclude<View, Destination> | (Destination & { bootstrap?: string });
+
+/**
+ * Separate that one-time read so neither the view nor the bound destination keeps it.
+ * Anything unreadable is dropped, and the dashboard reads bootstrap as usual.
+ */
+export function splitBootstrap(reply: Reply): { view: View; bootstrap?: BootstrapResponse } {
+  if (reply.state !== 'ready') return { view: reply };
+  const { bootstrap, ...view } = reply;
+  if (view.local !== false || typeof bootstrap !== 'string') return { view };
+  try {
+    const parsed = BootstrapResponse.safeParse(JSON.parse(bootstrap));
+    if (parsed.success && !parsed.data.paseoManaged) return { view, bootstrap: parsed.data };
+  } catch {
+    // Not JSON: use the normal read.
+  }
+  return { view };
+}
 export async function connection<T>(action: string, id?: string, signal?: AbortSignal): Promise<T> {
   const bridge = orcaFrame();
   if (!isUniversal() || !bridge) throw Error();

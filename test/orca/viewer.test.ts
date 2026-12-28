@@ -400,6 +400,7 @@ it('uses direct pinned TLS and signed dashboard operations, never exposing routi
     label: 'Desk',
     id: expect.any(String),
     hosts: [{ id: expect.any(String), label: 'Desk' }],
+    bootstrap: JSON.stringify(boot),
   });
   expect(JSON.stringify(result)).not.toMatch(/example|installation|nHost|nViewer|211d7917/);
   expect(io.save).toHaveBeenCalledExactlyOnceWith(binding);
@@ -433,6 +434,54 @@ it('uses direct pinned TLS and signed dashboard operations, never exposing routi
       },
     });
 });
+
+it('returns the bootstrap from its one signed read and still sends later reads to the host', async () => {
+  const { viewer, wire } = fixture();
+  const operations = () => wire.filter((w) => w.options.path === '/operation');
+  expect(await viewer.scan(signal)).toMatchObject({
+    state: 'ready',
+    bootstrap: JSON.stringify(boot),
+  });
+  expect(operations()).toHaveLength(1);
+  const later = await viewer.request({ method: 'GET', url: '/api/bootstrap' }, caller);
+  expect(later.body).toBe(JSON.stringify(boot));
+  expect(operations()).toHaveLength(2);
+});
+
+it('omits a bootstrap too large to share the connection reply', async () => {
+  const { viewer, intercept, wire } = fixture();
+  const body = JSON.stringify({ ...boot, issues: [{ label: 'x'.repeat(64 * 1024) }] });
+  intercept
+    .mockReturnValueOnce(undefined)
+    .mockReturnValueOnce({ status: 200, text: JSON.stringify({ status: 200, body }) });
+  const result = await viewer.scan(signal);
+  expect(result.state).toBe('ready');
+  expect(result).not.toHaveProperty('bootstrap');
+  expect(wire).toHaveLength(2);
+});
+
+it.each(['pending approval', 'failed save', 'pairing changed during save'])(
+  'keeps the bootstrap from the panel on %s',
+  async (failure) => {
+    const { viewer, io, intercept } = fixture();
+    if (failure === 'pending approval')
+      intercept
+        .mockReturnValueOnce(undefined)
+        .mockReturnValueOnce({ status: 202, text: '{"pending":true}' });
+    if (failure === 'failed save') io.save.mockRejectedValueOnce(new Error());
+    if (failure === 'pairing changed during save')
+      io.save.mockImplementationOnce(async (saved) => {
+        io.read.mockResolvedValue(saved);
+        io.inventory.mockResolvedValue({
+          complete: true,
+          hosts: [{ ...mini, pairingRevision: 13 }],
+        });
+      });
+    const result = await viewer.scan(signal);
+    expect(result.state).not.toBe('ready');
+    expect(result).not.toHaveProperty('bootstrap');
+  },
+);
 
 it('requires an offered choice when multiple hosts are installed, and rechecks the selected pairing', async () => {
   const { viewer, io, wire } = fixture();

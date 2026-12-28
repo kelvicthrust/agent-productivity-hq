@@ -198,6 +198,83 @@ test('a reinstalled viewer opens the mini automatically when it wakes, including
   }
 });
 
+test('the viewer uses only a readable first bootstrap, then reads through the transport', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('panel');
+  // Match pack:orca. Development StrictMode remounts the fallback query.
+  const previous = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    await buildOrcaPanel(dir);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+  await serveBuild(page, dir);
+  await page.clock.install();
+  const world = createWorld({ hq: 'office' });
+  const handle = createHqHandler('0.0.0-world', async (url, init) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', new URL(url).host);
+    return world.app.request(url, { ...init, headers }, { remoteOrca: true });
+  });
+  const caller = {
+    panel: { surface: 'panel', id: 'one', contributionId: 'hq' },
+    signal: new AbortController().signal,
+  };
+  let bootstrap: string | undefined;
+  let reads = 0;
+  await page.exposeFunction(
+    'mockOrca',
+    (
+      name: string,
+      input: { action: string; session?: string; operation?: { method: string; url: string } },
+    ) => {
+      if (name === 'hq.connection') {
+        if (input.action === 'status') return { active: false };
+        if (input.action !== 'open') throw Error();
+        return {
+          state: 'ready',
+          local: false,
+          label: 'Mini',
+          session: 'remote',
+          hosts: [],
+          bootstrap,
+        };
+      }
+      if (name !== 'hq.request' || input.session !== 'remote' || !input.operation) throw Error();
+      if (input.operation.url === '/api/bootstrap') reads++;
+      return handle(input.operation, caller);
+    },
+  );
+  await page.addInitScript(() =>
+    Object.assign(window, { orca: { plugin: { request: Reflect.get(window, 'mockOrca') } } }),
+  );
+  try {
+    const { body } = await handle({ method: 'GET', url: '/api/bootstrap' }, caller);
+    const variants: [name: string, value: string | undefined, initialReads: number][] = [
+      ['readable', body, 0],
+      ['absent', undefined, 1],
+      ['not JSON', '{', 1],
+      ['wrong shape', '{"setupComplete":true}', 1],
+      ['Paseo managed', JSON.stringify({ ...JSON.parse(body), paseoManaged: true }), 1],
+    ];
+    for (const [name, value, initialReads] of variants) {
+      bootstrap = value;
+      reads = 0;
+      await page.goto(ORIGIN + '/index.html');
+      await expect(page.getByRole('button', { name: 'Manage data Mac · Mini' })).toBeVisible();
+      await expect(page.getByText('6 working · 1 needs you')).toBeVisible();
+      expect(reads, name).toBe(initialReads);
+      await page.clock.fastForward(31000);
+      await expect.poll(() => reads, name).toBeGreaterThan(initialReads);
+    }
+  } finally {
+    world.close();
+  }
+});
+
 test('the viewer recovers without retrying a refresh or showing local data', async ({
   page,
 }, info) => {
