@@ -80,12 +80,22 @@ export function highestLabel(pulls: { labels: { name: string }[] }[]) {
   return labels.find((label) => names.has(label));
 }
 
-function publishedTag(repository: string) {
+// The source ref and pure version of the latest release. App source is tagged hq-vX.Y.Z; releases through
+// v1.9.2 used vX.Y.Z, which after them holds only the Orca plugin package.
+function publishedRelease(repository: string) {
   const tag = run('gh', 'api', `repos/${repository}/releases/latest`, '--jq', '.tag_name');
-  if (!tag.startsWith('v'))
-    throw new Error('Expected the latest published release to have a v-prefixed version tag.');
-  selectReleaseVersion(tag.slice(1));
-  return tag;
+  const [, prefix, version = ''] = /^(hq-)?v(.*)$/.exec(tag) ?? [];
+  const malformed = () =>
+    new Error(
+      `Expected the latest published release to be tagged hq-vX.Y.Z, or vX.Y.Z through v1.9.2; found ${tag}.`,
+    );
+  try {
+    selectReleaseVersion(version);
+  } catch {
+    throw malformed();
+  }
+  if (!prefix && compareStableVersions(version, '1.9.2') > 0) throw malformed();
+  return { tag, version };
 }
 
 type ReleasePull = {
@@ -224,7 +234,7 @@ function draftNotesBase(tip: string) {
 
 function updateRelease(
   repository: string,
-  tag: string,
+  published: string,
   tip: string,
   previous: string,
   version: string,
@@ -242,7 +252,7 @@ function updateRelease(
     const since = new Set(commitsAfter(draftNotesBase(tip), tip));
     additions = changes.filter(({ commit }) => since.has(commit));
   } else if (
-    previous !== tag.slice(1) &&
+    previous !== published &&
     git('ls-tree', '--name-only', tip, '--', notePath(previous))
   ) {
     // A stale release PR already merged. Keep its reviewed notes in the correction.
@@ -311,9 +321,8 @@ function reconcile(repository: string) {
   if (git('status', '--porcelain'))
     throw new Error('Release preparation requires a clean checkout.');
   const tip = git('rev-parse', main);
-  const tag = publishedTag(repository);
+  const { tag, version: published } = publishedRelease(repository);
   const previous = versionAt(tip);
-  const published = tag.slice(1);
   if (compareStableVersions(previous, published) < 0)
     throw new Error('Main is behind the latest published version.');
   const changes = pendingPulls(repository, tag, tip);
@@ -339,12 +348,11 @@ function reconcile(repository: string) {
   }
   git('config', 'user.name', 'github-actions[bot]');
   git('config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com');
-  updateRelease(repository, tag, tip, previous, version, changes, pull);
+  updateRelease(repository, published, tip, previous, version, changes, pull);
 }
 
 function checkLabelRelease(repository: string, tip: string, version: string) {
-  const tag = publishedTag(repository);
-  const published = tag.slice(1);
+  const { tag, version: published } = publishedRelease(repository);
   const order = compareStableVersions(selectReleaseVersion(version), published);
   if (order < 0) throw new Error(`v${version} is behind the published ${tag}.`);
   if (order === 0) {

@@ -89,11 +89,15 @@ also review token usage, merged pull requests and Work Review without leaving Or
 **Requirements** · Orca Desktop 1.4.316 or later on a Mac with Apple silicon. Orca supplies
 the runtime. Local use needs no pairing, Tailscale, SSH or separate Node.js installation.
 
+Use the Git URL below for releases after 1.9.2. For 1.9.2 and earlier, use the
+[release ZIP](#choose-an-installation-source). If you already installed from
+`orca-agent-hq`, [switch sources](#update-or-switch-sources) on all devices.
+
 1. In Orca, open **Settings → Plugins → Add plugin → From a Git URL**.
 2. Paste the plugin URL and choose **Install**.
 
    ```text
-   https://github.com/kelvicthrust/orca-agent-hq
+   https://github.com/kelvicthrust/agent-productivity-hq
    ```
 
 3. Review Orca’s prompt and approve only a build you trust. The plugin requests
@@ -138,7 +142,7 @@ The Git URL above is the main way to install. These are the other options.
   The folder contains `orca-plugin.json`.
 - **Orca directory** — If Agent HQ is available in the community directory, search for
   **Agent HQ** in Orca’s plugin settings. Verify the publisher is `kelvicthrust` and the source
-  is `kelvicthrust/orca-agent-hq`. Orca can serve the listing through its community mirror.
+  is `kelvicthrust/agent-productivity-hq`. Orca can serve the listing through its community mirror.
 - **Source checkout** — To build it yourself, see
   [Try the Orca development panel](#try-the-orca-development-panel).
 
@@ -246,7 +250,12 @@ An ordinary update under the same plugin identity keeps the selection and grants
 installation source when updating. If you use remote access, update the host and viewer to the
 same build.
 
-Before switching between the Git URL, a folder or the directory listing, choose **Revoke access**
+For installations from `kelvicthrust/orca-agent-hq`, switch to the
+[HQ Git URL](#install-agent-hq-in-orca) on every device. Orca may ask you to approve the
+source change. Host and viewer must use the same new build. Orca selects the latest
+`vX.Y.Z` plugin tag. The `hq-vX.Y.Z` tag and `main` contain the application source.
+
+Before switching repositories or moving between the Git URL, a folder or the directory listing, choose **Revoke access**
 on any host that shares its dashboard, or turn off automatic access while it is waiting. Wait for
 private route removal, then disable the old copy everywhere you installed it. Install the new
 copy. Enable only one Agent HQ installation on each device. Folder and directory installations have

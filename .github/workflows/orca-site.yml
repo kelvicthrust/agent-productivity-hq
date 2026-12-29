@@ -13,9 +13,12 @@ on:
       - plugins/orca-agent-productivity/**
       - scripts/docs_impact.py
       - scripts/orca_archive.py
+      - scripts/orca_release_tags.py
+      - scripts/prepare-label-release.ts
       - scripts/pack-orca*.ts
       - scripts/check-orca-release.sh
       - test/verification/test_orca_archive.py
+      - test/verification/test_orca_release_tags.py
 
 permissions:
   contents: read
@@ -39,6 +42,7 @@ jobs:
       - name: Check the Orca archive contract and site sources
         run: |
           python3 -B test/verification/test_orca_archive.py
+          python3 -B test/verification/test_orca_release_tags.py
           python3 scripts/docs_impact.py --check-map
       - name: Test and build the public site without deploying
         working-directory: docs/site

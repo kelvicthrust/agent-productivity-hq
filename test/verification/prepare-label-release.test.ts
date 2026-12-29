@@ -297,6 +297,46 @@ test('a valid release in progress keeps later labels for the next draft', ({ onT
   assert.doesNotMatch(notes, /Patch fix|maintainer/);
 });
 
+test('an hq-v source release is used when an Orca tag shares its version', ({ onTestFinished }) => {
+  const f = fixture(onTestFinished);
+  const source = f.mergeVersion('1.10.0');
+  f.git('tag', 'hq-v1.10.0', source);
+  // The plugin tag holds a packaged tree that is not part of main's history.
+  const plugin = f.git('commit-tree', f.git('rev-parse', `${source}:packages`), '-m', 'Orca');
+  f.git('tag', 'v1.10.0', plugin);
+  const state = f.state();
+  state.tag = 'hq-v1.10.0';
+  f.setState(state);
+
+  const retried = f.release('--check', source, '1.10.0');
+  assert.equal(retried.status, 0, retried.stderr);
+  const moved = f.release('--check', `${source}^`, '1.10.0');
+  assert.match(moved.stderr, /Published hq-v1\.10\.0 points to a different commit/);
+
+  f.commit('Patch fix', 1, ['release:patch']);
+  const behind = f.release('--check', source, '1.9.9');
+  assert.match(behind.stderr, /v1\.9\.9 is behind the published hq-v1\.10\.0/);
+  f.reconcile();
+  assert.equal(f.state().open?.title, 'Release Agent Productivity HQ v1.10.1');
+  const notes = f.git('show', `${branch}:docs/releases/v1.10.1.md`);
+  assert.match(notes, /^# What's new in v1\.10\.1/);
+  assert.match(notes, /Patch fix/);
+});
+
+test('malformed and Orca-only release tags stop preparation', ({ onTestFinished }) => {
+  const f = fixture(onTestFinished);
+  f.commit('Patch fix', 1, ['release:patch']);
+  for (const tag of ['v1.9.3', '1.0.1', 'hq-1.0.1', 'hq-v1.0.1-rc.1', 'hq-v01.0.1']) {
+    const state = f.state();
+    state.tag = tag;
+    f.setState(state);
+    const result = f.release();
+    assert.notEqual(result.status, 0, tag);
+    assert.match(result.stderr, /Expected the latest published release/, tag);
+  }
+  assert.deepEqual(f.state().calls, []);
+});
+
 test('removing the last pending label closes the obsolete draft', ({ onTestFinished }) => {
   const f = fixture(onTestFinished);
   const change = f.commit('Patch fix', 1, ['release:patch']);
