@@ -11,10 +11,12 @@ import re
 import stat
 import struct
 from tempfile import TemporaryDirectory
-from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED
+from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
+import zlib
 
 
 PREFIX = "Agent-HQ/"
+COMPRESS_LEVEL = 9
 MAX_FILES = 2000
 MIB = 1024 * 1024
 MAX_BYTES = 50 * MIB
@@ -167,25 +169,33 @@ def folder_entries(folder, prefix="", parent=None):
         os.close(directory)
 
 
-def build_zip(files):
-    # Stored entries and ZipInfo's fixed epoch avoid compressor and filesystem drift.
+def build_zip(files, compression=ZIP_DEFLATED):
+    # Fixed order, timestamp, permissions and level avoid filesystem drift. DEFLATE bytes can
+    # also differ between zlib builds, so canonical unpacking needs output matching the packer's.
     buffer = BytesIO()
     with ZipFile(buffer, "w", allowZip64=False) as package:
         for name in sorted(files):
-            entry = ZipInfo(PREFIX + name)
+            entry = ZipInfo(PREFIX + name, date_time=(1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
             entry.external_attr = (stat.S_IFREG | 0o644) << 16
-            package.writestr(entry, files[name])
+            package.writestr(entry, files[name], compression, COMPRESS_LEVEL)
     return buffer.getvalue()
+
+
+def read_entry(package, entry):
+    # An unbounded read can inflate far past the declared size before trimming the result.
+    with package.open(entry) as source:
+        return source.read(entry.file_size + 1)
 
 
 def zip_entries(package):
     for entry in package.infolist():
-        if (not entry.orig_filename.startswith(PREFIX) or entry.compress_type != ZIP_STORED
-                or entry.file_size != entry.compress_size or entry.flag_bits
+        if (not entry.orig_filename.startswith(PREFIX) or entry.flag_bits
+                or (entry.compress_type == ZIP_STORED and entry.file_size != entry.compress_size)
                 or entry.external_attr >> 16 != stat.S_IFREG | 0o644):
             raise ValueError("Unexpected Orca ZIP entry")
-        yield entry.orig_filename[len(PREFIX):], entry.file_size, partial(package.read, entry)
+        name = entry.orig_filename[len(PREFIX):]
+        yield name, entry.file_size, partial(read_entry, package, entry)
 
 
 def pack(folder, archive, version):
@@ -203,7 +213,7 @@ def unpack(archive, output, version):
     info = archive.lstat()
     if not stat.S_ISREG(info.st_mode) or output.is_symlink():
         raise ValueError("Expected a regular ZIP and a new or empty directory")
-    # Two copies of each path and fixed ZIP headers fit within 2 MiB at the listing limits.
+    # Two paths per file, ZIP headers and DEFLATE framing fit within 2 MiB at the listing limits.
     if info.st_size > MAX_BYTES + 2 * MIB:
         raise ValueError("Oversized Orca ZIP")
     data = read_file(archive, info)
@@ -216,9 +226,13 @@ def unpack(archive, output, version):
             or size > total * (46 + len(PREFIX) + MAX_PATH)):
         raise ValueError("Invalid Orca ZIP directory")
     with ZipFile(BytesIO(data)) as package:
+        methods = {entry.compress_type for entry in package.infolist()}
+        # Earlier releases, through v1.9.1, are entirely stored.
+        if methods not in ({ZIP_DEFLATED}, {ZIP_STORED}):
+            raise ValueError("Unexpected Orca ZIP compression")
         files = collect(zip_entries(package), version)
     # Require one exact representation, including local headers, attributes and end record.
-    if build_zip(files) != data:
+    if build_zip(files, methods.pop()) != data:
         raise ValueError("Noncanonical Orca ZIP")
     with TemporaryDirectory(dir=output.parent, prefix=".orca-") as scratch:
         staged = Path(scratch) / "plugin"
@@ -246,7 +260,8 @@ def main():
     try:
         operation = pack if args.command == "pack" else unpack
         operation(args.source, args.destination, args.version)
-    except (OSError, ValueError, BadZipFile, RecursionError, NotImplementedError) as error:
+    except (OSError, ValueError, EOFError, BadZipFile, zlib.error,
+            RecursionError, NotImplementedError) as error:
         parser.exit(1, f"Orca archive failed. {error}\n")
 
 

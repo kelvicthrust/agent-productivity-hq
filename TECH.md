@@ -235,6 +235,12 @@ protocol as Terminal and Paseo. The [Keychain adapter](plugins/orca-agent-produc
 uses Security.framework through a fixed JXA program with request values on stdin. Only the
 existing GitHub and Work Review items are in scope. Other distributions retain their native binding.
 
+The service needs its own browser entry point when Terminal opens a dashboard after Orca starts
+the service. The [asset configuration](scripts/pack-orca-assets.ts) gives the universal panel
+relative links to the browser build's libraries, CSS and fonts. The packer compares their bytes
+before writing the manifest. The browser keeps its HTTP router and the panel keeps its Orca
+bridge. The static root stays confined to the embedded client.
+
 For live HQ reads, the selected host’s [Orca adapter](plugins/orca-agent-productivity/orca-agents.ts)
 uses host API 1.10 or later in the universal worker. It reads local workspaces and their agents,
 then attaches bounded display fields to the roster in memory. The private service, database,

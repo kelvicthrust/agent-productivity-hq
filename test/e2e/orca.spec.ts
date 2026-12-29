@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHqHandler } from '../../src/shared/orca-request.ts';
 import { packOrca } from '../../scripts/pack-orca.ts';
@@ -7,7 +8,7 @@ import { HQ_HOOKS_PROMPT_KEY } from '../../src/client/lib/shownOnce';
 import { expect, test } from './fixtures';
 import { failures, measureContainment } from './helpers/containment';
 import { ORIGIN, serveBuild } from './helpers/virtualOrigin';
-import { createWorld } from './helpers/world';
+import { createWorld, serveWorld } from './helpers/world';
 
 // Simulate the two Orca host APIs and the helper transport only. Use the real panel bundle,
 // worker policy and HQ routes over a fresh SQLite database. No socket or real account is needed.
@@ -116,3 +117,87 @@ for (const sshTarget of [undefined, 'user@sample-host.example.ts.net']) {
     }
   });
 }
+
+test('universal panel and browser share assets but keep their own entry points', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('universal');
+  // Use Node's native TypeScript loader for the runtime packer and its import.meta paths.
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      "import {packOrca} from './scripts/pack-orca.ts'; await packOrca(process.argv[1], undefined, true);",
+      dir,
+    ],
+    { env: { ...process.env, NODE_ENV: 'production' }, timeout: 60000 },
+  );
+
+  const client = join(dir, 'host/runtime/app/dist/client');
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  const web = readFileSync(join(client, 'index.html'), 'utf8');
+  for (const name of ['libraries-', 'index-']) {
+    const suffix = name === 'libraries-' ? 'js' : 'css';
+    const file = html.match(
+      new RegExp(
+        'href="\\./host/runtime/app/dist/client/assets/(' + name + '[^"]+\\.' + suffix + ')"',
+      ),
+    )?.[1];
+    expect(file).toBeTruthy();
+    expect(web).toContain('/assets/' + file);
+    expect(existsSync(join(dir, 'assets', file!))).toBe(false);
+  }
+  const failures: string[] = [];
+  page.on('pageerror', (error) => failures.push(error.message));
+  page.on('response', (response) => {
+    if (!response.ok()) failures.push(response.url());
+  });
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      orca: {
+        plugin: {
+          request: async (_name: string, input: { action: string }) => {
+            if (input.action === 'status')
+              return {
+                fleet: true,
+                active: false,
+                remembered: false,
+                pending: null,
+                cleanupPending: false,
+                blocked: false,
+              };
+            if (input.action === 'machines')
+              return {
+                machines: [{ id: 'local', local: true, label: 'Workstation' }],
+                incomplete: false,
+              };
+            if (input.action === 'summary') return { state: 'setup' };
+            throw Error('Unexpected bridge request');
+          },
+        },
+      },
+    });
+  });
+  await serveBuild(page, dir);
+  await page.goto(ORIGIN + '/index.html');
+  await expect(page.getByRole('heading', { name: 'Machines' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Workstation This Mac', exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.unrouteAll({ behavior: 'wait' });
+  const world = createWorld({ hq: 'office' });
+  try {
+    await serveWorld(page, world, client);
+    // A browser must still use HTTP even when a page defines window.orca.
+    await page.goto(ORIGIN + '/hq');
+    await expect(page.getByText('6 working · 1 needs you')).toBeVisible();
+    await page.getByRole('link', { name: 'Overview', exact: true }).first().click();
+    await expect(page.getByRole('group', { name: 'Merged PRs', exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(failures).toEqual([]);
+  } finally {
+    world.close();
+  }
+});
