@@ -7,6 +7,11 @@ The standalone browser refresh buttons also send `{ "mode": "refresh" }` to the 
 endpoint. This checks only a profile with a saved successful OAuth reading and honors the existing
 cooldown. The ordinary `/api/refresh` run proceeds independently.
 
+Orca excludes `POST /api/accounts/claude/plan-limits/check` from the panel request list.
+The HTTP handler also rejects requests carrying either Orca caller binding with 422.
+An Orca-hosted service has no direct Claude reader. Its Claude account reports
+`reason: check_unavailable` and its Paseo quota response sets `canCheck` to false for Claude.
+
 Standalone Overview's ChatGPT report contains the saved weekly Codex subscription limit when the source
 identified the general Codex quota. `coverage.accounts` carries connection status even when the
 weekly reading is unavailable. `/api/sources` carries saved account coverage, including the

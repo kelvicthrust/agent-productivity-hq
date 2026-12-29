@@ -112,6 +112,15 @@ can see them too. This feature keeps those details in memory, skips Orca chat hi
 the machine cards unchanged. If some workspaces can’t be checked, HQ shows what it has and tries
 again while the dashboard is open.
 
+HQ uses local Claude Code logs for activity and recorded tokens. The Orca plugin skips Claude
+subscription checks and never reads Claude Code sign-in credentials. If Orca starts the shared
+service, direct Claude checks are unavailable to every client using it. Paseo can still show
+limits from its own reports.
+
+To get notified when Claude Code needs you, review the [optional event hooks](#let-claude-code-tell-hq-when-it-needs-you-optional).
+Only enable them if you want HQ to add entries to Claude Code’s user-level `settings.json` on
+the selected host. Use **Turn off** to remove them before uninstalling.
+
 To keep this dashboard private, open **Manage access** and turn off automatic access or revoke
 existing access.
 
@@ -566,6 +575,9 @@ Choose **Track** on a result, or paste a GitHub URL. Repository search is also a
 Setup. The GitHub App can suggest repos available to that installation.
 
 ### Check Claude plan limits
+
+This option is available when the standalone app starts the service. Orca omits it even
+when connected to an existing standalone service.
 
 In **Sources & repos → Accounts**, choose **Show Claude plan limits**. This reads the Claude Code
 sign-in on the machine running the dashboard and checks Anthropic once. HQ reads that sign-in with

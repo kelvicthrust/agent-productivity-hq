@@ -739,3 +739,14 @@ describe('Paseo weekly quotas', () => {
     expect(checkCodex).not.toHaveBeenCalled();
   });
 });
+it('keeps direct Claude checks unavailable without a reader', async () => {
+  const quota = createPaseoQuotaService({
+    listUsage: async () => ({ providers: [] }),
+    checkCodex: async () => null,
+    now: () => NOW,
+  });
+  for (const response of [await quota.read(), await quota.check('claude')]) {
+    expect(response.providers[1]).toMatchObject({ provider: 'claude', canCheck: false });
+    expect(response.providers[0]).toMatchObject({ provider: 'codex', canCheck: true });
+  }
+});

@@ -14,6 +14,8 @@ export function orcaClientAssets(panel: boolean): InlineConfig {
       renderBuiltUrl: (_, { hostType }) => (hostType === 'css' ? { relative: true } : undefined),
     },
     build: {
+      // Keep the libraries shared by both entry points readable for review.
+      minify: false,
       rolldownOptions: {
         output: {
           codeSplitting: { groups: [{ name: 'libraries', test: /node_modules/ }] },

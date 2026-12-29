@@ -60,7 +60,9 @@ Install Agent HQ in Orca and open my local dashboard. Follow https://github.com/
 
 In Orca, open **HQ** to see who’s waiting for an answer. Open **Overview** for your week in
 sessions, recorded tokens and merged PRs. Orca supplies the runtime. You can use HQ locally
-without Tailscale or pairing.
+without Tailscale or pairing. Orca uses local Claude Code session logs for activity and tokens.
+It skips Claude subscription checks. [Optional event hooks](docs/delivery/setup.md#let-claude-code-tell-hq-when-it-needs-you-optional)
+can tell you when a session needs an answer.
 
 If you run agents elsewhere, [set up remote access](docs/delivery/setup.md#remote-access).
 A verified viewer can automatically get full dashboard access, including live titles, settings and
@@ -134,6 +136,9 @@ To refresh the current week automatically, turn on **Keep this week up to date**
 In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Claude plan limits**
 to use your existing Claude Code sign-in, which HQ reads with Apple's `security` tool as Claude Code and Paseo do, so macOS does not ask for Keychain access. After the first successful Claude check, **Refresh** and
 **Refresh all** also update those limits. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
+
+When Orca starts the shared service, direct Claude checks are unavailable to all clients using it.
+Paseo can still show limits supplied by Paseo.
 
 ### Node compatibility
 

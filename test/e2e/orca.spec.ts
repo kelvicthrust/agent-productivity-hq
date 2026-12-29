@@ -105,6 +105,10 @@ for (const sshTarget of [undefined, 'user@sample-host.example.ts.net']) {
       world = createWorld({ firstLaunch: true });
       await page.goto(entry);
       await expect(page.getByRole('heading', { level: 1, name: /^Setup/ })).toBeVisible();
+      await page.getByRole('button', { name: 'Continue', exact: true }).click();
+      const setupAccounts = page.getByRole('region', { name: 'Connect accounts' });
+      await expect(setupAccounts).toBeVisible();
+      await expect(setupAccounts).not.toContainText('check Claude plan limits');
       if (sshTarget) {
         await expect(page.getByRole('main')).toContainText('sample-host.example.ts.net');
         await page.setViewportSize({ width: 320, height: 900 });
@@ -117,6 +121,74 @@ for (const sshTarget of [undefined, 'user@sample-host.example.ts.net']) {
     }
   });
 }
+
+test('Orca panel offers no Claude subscription report and Refresh all never checks it', async ({
+  page,
+}, info) => {
+  const dir = info.outputPath('plugin');
+  await packOrca(dir);
+  const manifest = JSON.parse(readFileSync(join(dir, 'orca-plugin.json'), 'utf8'));
+  const [panel] = manifest.contributes.panels;
+  await serveBuild(page, dir);
+  const world = createWorld({ hq: 'office' });
+  const handle = createHqHandler('0.0.0-world', async (url, init) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', new URL(url).host);
+    return world.app.request(url, { ...init, headers });
+  });
+  const sent: string[] = [];
+  let accountIds: string[] = [];
+  await page.exposeFunction(
+    'askWorker',
+    async (_name: string, input: { method: string; url: string }) => {
+      sent.push(`${input.method} ${input.url}`);
+      const reply = await handle(input, {
+        panel: { id: 'instance', surface: 'panel', contributionId: panel.id },
+        signal: new AbortController().signal,
+      });
+      if (input.url === '/api/sources')
+        accountIds = JSON.parse(reply.body).accounts.map((account: { id: string }) => account.id);
+      return reply;
+    },
+  );
+  await page.addInitScript((key) => {
+    if (location.protocol === 'about:') return;
+    localStorage.setItem(key, '1');
+    const host = window as Window & { askWorker?: unknown };
+    Object.assign(window, { orca: { plugin: { request: host.askWorker } } });
+  }, HQ_HOOKS_PROMPT_KEY);
+  try {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await page.goto(ORIGIN + '/' + panel.entry);
+    const sections = page.getByRole('navigation', { name: 'Sections' });
+
+    await sections.getByRole('link', { name: 'Overview' }).click();
+    const reports = page.locator('[aria-labelledby="ov-acct-title"]');
+    await expect(reports.getByText('ChatGPT').first()).toBeVisible();
+    // The data still holds a Claude account, so its absence here is the panel's own choice.
+    expect(accountIds).toContain('claude');
+    await expect(reports.getByRole('listitem').filter({ hasText: 'Claude' })).toHaveCount(0);
+
+    await sections.getByRole('link', { name: 'Sources & repos' }).click();
+    const accounts = page.locator('[aria-labelledby="src-accounts-title"]');
+    await expect(accounts.getByText('ChatGPT').first()).toBeVisible();
+    await expect(accounts.getByText('Claude plan limits', { exact: true })).toHaveCount(0);
+    const coverage = page.getByRole('region', { name: 'Source coverage' });
+    await expect(coverage).toContainText('ChatGPT');
+    await expect(coverage).not.toContainText('Claude plan limits');
+    await expect(accounts.getByRole('button', { name: 'Show Claude plan limits' })).toHaveCount(0);
+
+    await page
+      .getByRole('button', { name: /^Refresh all/ })
+      .first()
+      .click();
+    await expect.poll(() => sent).toContain('POST /api/refresh');
+    await expect.poll(() => sent.some((call) => /^GET \/api\/refresh\/\d+$/.test(call))).toBe(true);
+    expect(sent.filter((call) => call.includes('/plan-limits/'))).toEqual([]);
+  } finally {
+    world.close();
+  }
+});
 
 test('universal panel and browser share assets but keep their own entry points', async ({
   page,

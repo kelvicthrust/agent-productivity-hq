@@ -17,12 +17,19 @@ plugin="$scratch/Agent-HQ"
 
 python3 scripts/orca_archive.py unpack "$archive" "$plugin" "$version"
 diff -qr "$source_dir" "$plugin"
+# Require the complete tagged source even though the extractor also supports
+# earlier releases. Compare against the checkout, independently of the ZIP.
+node --input-type=module -e "import {copyOrcaSource} from './scripts/pack-orca-source.ts'; copyOrcaSource(process.argv[1])" "$scratch"
+diff -qr "$scratch/source" "$plugin/source"
 "$cli" plugin validate "$plugin" --json > "$scratch/validate.json"
 "$cli" plugin inspect "$plugin" --json > "$scratch/inspect.json"
 
 # Check what a directory installation would get from Git, including files
 # normally ignored by a checkout. Never add a remote or publish this fixture.
 git init --quiet -b main "$plugin"
+# No detached maintenance may still write to this disposable repository at teardown.
+git -C "$plugin" config maintenance.auto false
+git -C "$plugin" config gc.auto 0
 git -C "$plugin" add --force -- .
 git -C "$plugin" -c user.name="Orca validation" -c user.email="test@example.invalid" \
   -c commit.gpgsign=false commit --quiet -m "Offline validation of Agent HQ $version"

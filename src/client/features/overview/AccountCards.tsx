@@ -6,6 +6,7 @@ import type { Provider, Scope } from '../../../shared/contracts/common';
 import type { AccountStatus } from '../../../shared/contracts/sources';
 import { AccountCard, type ReportingAccount } from '../../components/AccountCard';
 import { OVERVIEW_COPY } from './copy';
+import { isOrcaPanel } from '../../lib/orcaPanel';
 import { WRAPPING_LABEL } from '../../lib/wrapLabel';
 import { useNow } from '../../lib/useNow';
 
@@ -78,6 +79,8 @@ export function AccountCards({
   const { provider } = scope;
   const shown = accounts
     .filter(isReporting)
+    // Orca panels show no Claude subscription report. Local Claude Code usage is unaffected.
+    .filter((account) => !(isOrcaPanel() && account.id === 'claude'))
     .filter((account) => provider === 'all' || PROVIDER_OF[account.id] === provider);
   return (
     <section

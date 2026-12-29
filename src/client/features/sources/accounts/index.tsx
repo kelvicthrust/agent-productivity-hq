@@ -1,5 +1,6 @@
 import { SOURCES_COPY } from '../../../lib/copy';
 import { useBootstrap } from '../../../lib/bootstrap';
+import { isOrcaPanel } from '../../../lib/orcaPanel';
 import { isPaseoBrowser } from '../../../lib/paseoBrowser';
 import { GithubConnection } from '../github/GithubConnection';
 import { useGithub } from '../github/data';
@@ -19,6 +20,8 @@ export function AccountsSection() {
   const { sources, chatgpt, claude } = useAccounts();
   const { card: github } = useGithub();
   const bootstrap = useBootstrap().data;
+  // Neither offers plan checks; an already recorded legacy hook can still be removed.
+  const removalOnly = bootstrap?.paseoManaged === true || isOrcaPanel();
   // A process that serves none of the three accounts has nothing to set up here.
   if (sources.data && !chatgpt && !claude && !github) return null;
   return (
@@ -47,8 +50,8 @@ export function AccountsSection() {
           {claude &&
             !isPaseoBrowser() &&
             bootstrap &&
-            (!bootstrap.paseoManaged || claude.captureHealth?.recorded) && (
-              <ClaudeRow card={claude} removalOnly={bootstrap.paseoManaged === true} />
+            (!removalOnly || claude.captureHealth?.recorded) && (
+              <ClaudeRow card={claude} removalOnly={removalOnly} />
             )}
         </ul>
       )}

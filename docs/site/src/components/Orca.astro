@@ -58,6 +58,7 @@ import { assets } from '../data/paths';
       <h3>What Full access means</h3>
       <p>Orca supplies the runtime and runs the plugin with your account’s permissions. Only approve <strong>Full access</strong> if you trust <code>kelvicthrust/orca-agent-hq</code>.</p>
       <p>HQ reads agent titles, workspace names and status from Orca. It keeps these details in memory and skips Orca chat history. Titles can contain personal text.</p>
+      <p>Claude Code activity and tokens come from local logs. The plugin skips subscription checks and leaves your Claude sign-in alone. <a href={`${links.setup}#let-claude-code-tell-hq-when-it-needs-you-optional`}>Optional event hooks</a> add entries to <code>settings.json</code> on the selected host. Choose <strong>Turn off</strong> in Sources &amp; repos to remove them.</p>
     </div>
   </section>
 

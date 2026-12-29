@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { ensureDir } from '../../lib/fsModes.ts';
 import { conflict } from './errors.ts';
@@ -7,6 +7,7 @@ import { writePrivateFile } from './files.ts';
 import { hookRunnable } from './health.ts';
 import { generationSnapshot, snapshotDirectory, type CapturePaths } from './paths.ts';
 import { buildPlan, type CapturePlan } from './plan.ts';
+import { refreshHook, type RemovalContext } from './revert.ts';
 import {
   assertSeparateSettings,
   commandOf,
@@ -15,11 +16,14 @@ import {
   statusLineOf,
 } from './settings.ts';
 import { readSnapshot } from './snapshot.ts';
-import { type CaptureState, type ManualCaptureState, writeState } from './state.ts';
+import {
+  retireSnapshotGeneration,
+  type CaptureState,
+  type ManualCaptureState,
+  writeState,
+} from './state.ts';
 
-export interface InstallContext {
-  settingsPath: string;
-  paths: CapturePaths;
+export interface InstallContext extends RemovalContext {
   node: string;
   assetPath: string;
   now: () => number;
@@ -62,10 +66,6 @@ function createSnapshotGeneration(paths: CapturePaths): string {
   const id = randomBytes(12).toString('hex');
   ensureDir(snapshotDirectory(paths, id));
   return id;
-}
-
-export function retireSnapshotGeneration(paths: CapturePaths, id: string | null): void {
-  if (id !== null) rmSync(snapshotDirectory(paths, id), { recursive: true, force: true });
 }
 
 export function prepareInstall(
@@ -154,19 +154,13 @@ export function verifyInstall(ctx: InstallContext, state: CaptureState | null): 
   }
 }
 
-export function upgradeLegacyHook(ctx: InstallContext, state: CaptureState): void {
-  if (state.v === 1 && state.script === ctx.paths.script && existsSync(ctx.paths.script)) {
-    writePrivateFile(ctx.paths.script, readFileSync(ctx.assetPath));
-  }
-}
-
 /** Adopt only a verified v1 command. Its existing backup and original status line stay intact. */
 export function adoptLegacy(ctx: InstallContext, state: CaptureState): void {
   if (state.v !== 1) return;
   for (const path of new Set([state.settingsPath, ctx.settingsPath])) {
     assertSeparateSettings(ctx.paths, path, settingsTarget(path));
   }
-  upgradeLegacyHook(ctx, state);
+  refreshHook(ctx, state.script);
   if (state.settingsPath !== ctx.settingsPath || state.script !== ctx.paths.script) return;
   const read = readSettings(state.settingsPath);
   if (commandOf(read) !== state.wrapper || !hookRunnable(state)) return;

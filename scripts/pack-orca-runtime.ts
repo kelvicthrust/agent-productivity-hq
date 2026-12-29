@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
@@ -63,7 +71,8 @@ async function bundleVendor(vendor: string) {
       outDir: vendor,
       emptyOutDir: false,
       target: 'es2023',
-      minify: true,
+      // Keep the third-party implementation readable in the tagged plugin.
+      minify: false,
       sourcemap: false,
       rolldownOptions: {
         input,
@@ -111,13 +120,32 @@ async function bundleVendor(vendor: string) {
   return notices;
 }
 
-// Rewrite actual module specifiers only, including Paseo's three lazy imports.
+// Link module specifiers, including Paseo's three lazy imports, and disable
+// the subscription endpoint in the embedded service's network allowlist.
 // Never allow an unknown package to resolve from an ancestor of the installed host.
 function linkServerModule(path: string, vendor: string) {
   let code = readFileSync(path, 'utf8');
   const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest);
   const edits: { start: number; end: number; text: string }[] = [];
+  const network = path === join(dirname(vendor), 'src/server/lib/net.js');
+  let disabled = false;
   function visit(node: ts.Node) {
+    if (
+      network &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'CLAUDE_PLAN_LIMITS_URL' &&
+      node.initializer &&
+      ts.isStringLiteral(node.initializer)
+    ) {
+      // A normalized string URL can never match null.
+      edits.push({
+        start: node.initializer.getStart(source),
+        end: node.initializer.end,
+        text: 'null',
+      });
+      disabled = true;
+    }
     let specifier: ts.Expression | undefined;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       specifier = node.moduleSpecifier;
@@ -147,6 +175,7 @@ function linkServerModule(path: string, vendor: string) {
     ts.forEachChild(node, visit);
   }
   visit(source);
+  if (network && !disabled) throw Error('Could not disable the Orca Claude plan endpoint');
   if (!edits.length) return;
   for (const { start, end, text } of edits.reverse()) {
     code = code.slice(0, start) + text + code.slice(end);
@@ -202,12 +231,18 @@ export async function packOrcaRuntime(outDir: string): Promise<void> {
   for (const { file } of listMigrations(join(root, migrations))) {
     copy(join(migrations, file), join(app, migrations, file));
   }
-  for (const asset of [
-    'src/server/integrations/claudeCapture/assets/claude-statusline.mjs',
-    'src/server/integrations/claudeHooks/assets/claude-hook.mjs',
-  ]) {
-    copy(asset, join(app, asset));
-  }
+  // Remove the reader and network client even if another dashboard connects.
+  // The link pass below rejects dangling imports.
+  const plan = join(app, 'src/server/integrations/claudePlan');
+  renameSync(join(plan, 'orca.js'), join(plan, 'index.js'));
+  for (const name of ['credentials', 'usage']) unlinkSync(join(plan, name + '.js'));
+  // Retain cleanup without the legacy installer or chained status-line script.
+  const capture = join(app, 'src/server/integrations/claudeCapture');
+  renameSync(join(capture, 'orca.js'), join(capture, 'index.js'));
+  for (const name of ['apply', 'health', 'plan', 'wrapper'])
+    unlinkSync(join(capture, name + '.js'));
+  const hook = 'src/server/integrations/claudeHooks/assets/claude-hook.mjs';
+  copy(hook, join(app, hook));
   const src = join(app, 'src');
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
     if (file.endsWith('.js')) linkServerModule(join(src, file), vendor);

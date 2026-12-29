@@ -43,7 +43,7 @@ export interface PaseoQuotaService {
 interface PaseoQuotaDeps {
   listUsage: () => Promise<unknown>;
   checkCodex: () => Promise<AccountReport | null>;
-  checkClaude: () => Promise<AccountReport | null>;
+  checkClaude?: () => Promise<AccountReport | null>;
   /** The last reading HQ saved for this provider, used when Paseo has no current one and nothing was checked here. */
   savedCodex?: () => AccountReport | null;
   savedClaude?: () => AccountReport | null;
@@ -308,6 +308,7 @@ export function createPaseoQuotaService(deps: PaseoQuotaDeps): PaseoQuotaService
         const hostGeneral = withFreshness(hostReading?.general, time, hostFailed);
         const canCheck =
           provider !== 'antigravity' &&
+          (provider !== 'claude' || deps.checkClaude !== undefined) &&
           (provider !== 'codex' || codexAllowed()) &&
           (!hostGeneral || hostGeneral.stale);
         const directGeneral = withFreshness(directReading?.general, time);
@@ -351,6 +352,7 @@ export function createPaseoQuotaService(deps: PaseoQuotaDeps): PaseoQuotaService
     const hostGeneral = withFreshness(host.get(provider)?.general, now(), failed.has(provider));
     if ((hostGeneral === null || hostGeneral.stale) && (provider !== 'codex' || codexAllowed())) {
       const check = provider === 'codex' ? deps.checkCodex : deps.checkClaude;
+      if (!check) return response();
       if (provider === 'codex' && codexAtStart !== codexGeneration) return response();
       const reading = directLimits(
         provider,

@@ -4,6 +4,7 @@ import type { AccountStatus, SourceStatus } from '../../shared/contracts/sources
 import { formatDayLong, formatRange } from '../../shared/domain/periods';
 import { COVERAGE_COPY } from '../lib/copy';
 import { formatWhen, type WhenOptions } from '../lib/format';
+import { isOrcaPanel } from '../lib/orcaPanel';
 import { sourceRefreshFailed, sourceTag } from '../lib/sourceStatus';
 import { lastSourceSuccess, latestSourceAttempt } from '../lib/usageCoverage';
 import type { StatusKind } from './StatusTag';
@@ -128,9 +129,10 @@ export function describeCoverage(
   options: WhenOptions = {},
 ): CoverageSummary {
   const sources = SOURCE_ORDER.flatMap((id) => coverage.sources?.filter((s) => s.id === id) ?? []);
-  const accounts = ACCOUNT_ORDER.flatMap(
-    (id) => coverage.accounts?.filter((a) => a.id === id) ?? [],
-  );
+  const accounts = ACCOUNT_ORDER.flatMap((id) => {
+    if (id === 'claude' && isOrcaPanel()) return [];
+    return coverage.accounts?.filter((a) => a.id === id) ?? [];
+  });
   const groups: CoverageGroup[] = [
     { id: 'machine', label: COVERAGE_COPY.groups.machine, items: sources.map(sourceItem) },
     {

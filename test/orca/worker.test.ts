@@ -108,7 +108,6 @@ it('forwards standalone dashboard paths including encoded repository groups and 
       'accounts/github/disconnect',
       'accounts/chatgpt/connect',
       'accounts/chatgpt/disconnect',
-      'accounts/claude/plan-limits/check',
       'work-review/generate?author=mine',
       'work-review/automation',
       'work-review/account/disconnect',
@@ -131,6 +130,21 @@ it('forwards standalone dashboard paths including encoded repository groups and 
       expect(send).toHaveBeenLastCalledWith(origin + url, expect.objectContaining({ method }));
     }
   }
+});
+
+it('never forwards a Claude subscription check, whether pressed or sent by Refresh', async () => {
+  const send = server();
+  const request = createHqHandler(version, send);
+  const url = '/api/accounts/claude/plan-limits/check';
+  for (const input of [
+    { method: 'POST', url },
+    { method: 'POST', url, body: '{}' },
+    { method: 'POST', url, body: '{"mode":"refresh"}' },
+    { method: 'POST', url: url + '?mode=refresh' },
+  ]) {
+    await expect(request(input, caller)).rejects.toThrow('unavailable');
+  }
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('denies non-dashboard operations, malformed URLs, custom headers and oversize input before I/O', async () => {

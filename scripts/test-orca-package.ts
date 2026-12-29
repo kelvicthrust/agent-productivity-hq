@@ -18,6 +18,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { BootstrapResponse } from '../src/shared/contracts/bootstrap.ts';
+import { SourcesResponse } from '../src/shared/contracts/sources.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const { version } = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8')) as {
@@ -209,8 +210,17 @@ async function checkOrder(
     checkService();
     const response = await fetch(local + '/api/bootstrap', { signal, redirect: 'error' });
     assert.equal(response.status, browser ? 200 : 404);
-    if (browser) checkBootstrap(await response.json(), false);
-    else await response.body?.cancel();
+    if (browser) {
+      checkBootstrap(await response.json(), false);
+      // Inspect availability only. Never ask a real provider for a reading.
+      const sources = await fetch(local + '/api/sources', { signal, redirect: 'error' });
+      assert.equal(sources.status, 200);
+      const claude = SourcesResponse.parse(await sources.json()).accounts?.find(
+        (account) => account.id === 'claude',
+      );
+      assert.ok(claude);
+      assert.equal(claude.reason === 'check_unavailable', embedded && order[0] === 'Orca');
+    } else await response.body?.cancel();
   }
 
   try {
