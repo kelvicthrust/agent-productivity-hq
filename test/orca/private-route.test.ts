@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   openRoute,
@@ -10,8 +11,23 @@ import {
 } from '../../plugins/orca-agent-productivity/private-route.ts';
 
 // Every subprocess is a fake, including the watchdog. Never open a real Serve session in tests.
-const fakes = vi.hoisted(() => ({ cli: vi.fn(), fork: vi.fn(), temp: vi.fn() }));
-vi.mock('node:child_process', () => ({ execFile: fakes.cli, fork: fakes.fork, spawn: vi.fn() }));
+const fakes = vi.hoisted(() => ({
+  cli: vi.fn(),
+  fork: vi.fn(),
+  temp: vi.fn(),
+  sockets: vi.fn(),
+  stat: vi.fn(),
+}));
+vi.mock('node:child_process', () => ({
+  execFile: fakes.cli,
+  execFileSync: fakes.sockets,
+  fork: fakes.fork,
+  spawn: vi.fn(),
+}));
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, fstatSync: (fd: number) => fakes.stat(fd) ?? fs.fstatSync(fd) };
+});
 vi.mock('node:os', async (original) => {
   const actual = await original<typeof import('node:os')>();
   return { ...actual, tmpdir: () => fakes.temp() ?? actual.tmpdir() };
@@ -81,6 +97,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(process.versions, 'bun');
   vi.useRealTimers();
   rmSync(scratch, { recursive: true, force: true });
 });
@@ -91,6 +108,68 @@ const listener = {
 } as unknown as Parameters<typeof openRoute>[5];
 const start = (notify?: () => void) =>
   openRoute(port, target, authority, controller.signal, notify, listener);
+
+const socketRow = `p${process.pid}\nf37\ntIPv4\nn127.0.0.1:54321\n`;
+function withoutDescriptor(bun = true) {
+  if (bun) Object.defineProperty(process.versions, 'bun', { value: '1.5.0', configurable: true });
+  const http = { listening: true, address: listener.address } as typeof listener;
+  return openRoute(port, target, authority, controller.signal, undefined, http);
+}
+
+it('pins the Bun HTTP socket from the exact worker and endpoint before handing it off', async () => {
+  fakes.sockets.mockReturnValue(socketRow);
+  fakes.stat.mockReturnValueOnce({ isSocket: () => true });
+  const route = await withoutDescriptor();
+  expect(fakes.sockets).toHaveBeenCalledWith(
+    '/usr/sbin/lsof',
+    ['-nP', '-a', '-p', String(process.pid), '-iTCP@127.0.0.1:54321', '-sTCP:LISTEN', '-Fpfnt'],
+    expect.objectContaining({ timeout: 2000, encoding: 'utf8' }),
+  );
+  expect(fakes.stat).toHaveBeenCalledWith(37);
+  expect(fakes.fork.mock.calls[0]![2].stdio[4]).toBe(37);
+  await route.close();
+  expect(readdirSync(scratch)).toEqual([]);
+});
+
+it.each([
+  '',
+  socketRow + socketRow,
+  socketRow + 'f38\ntIPv4\nn127.0.0.1:54321\n',
+  socketRow.replace('f37', 'f2'),
+  socketRow.replace('IPv4', 'IPv6'),
+  socketRow.replace('127.0.0.1', '0.0.0.0'),
+  socketRow.replace('54321', '54322'),
+  socketRow.replace(`p${process.pid}`, 'p0'),
+])('rejects unverified listener %s without recording a route', async (text) => {
+  fakes.sockets.mockReturnValue(text);
+  // Even a live socket cannot make an ambiguous or mismatched record safe.
+  fakes.stat.mockReturnValueOnce({ isSocket: () => true });
+  await expect(withoutDescriptor()).rejects.toThrow();
+  expect(fakes.fork).not.toHaveBeenCalled();
+  expect(readdirSync(scratch)).toEqual([]);
+});
+
+it('rejects an exact listener record when its descriptor is no longer a socket', async () => {
+  fakes.sockets.mockReturnValue(socketRow);
+  fakes.stat.mockReturnValueOnce({ isSocket: () => false });
+  await expect(withoutDescriptor()).rejects.toThrow();
+  expect(fakes.fork).not.toHaveBeenCalled();
+  expect(readdirSync(scratch)).toEqual([]);
+});
+
+it('never searches for a missing descriptor on Node', async () => {
+  await expect(withoutDescriptor(false)).rejects.toThrow();
+  expect(fakes.sockets).not.toHaveBeenCalled();
+  expect(readdirSync(scratch)).toEqual([]);
+});
+
+it('retires its own intent if fork throws before returning a child', async () => {
+  fakes.fork.mockImplementationOnce(() => {
+    throw Error('fixture');
+  });
+  await expect(start()).rejects.toThrow();
+  expect(readdirSync(scratch)).toEqual([]);
+});
 
 it('runs only the pinned native read commands with bounded inputs', async () => {
   expect(await readStatus()).toEqual(status);
@@ -131,6 +210,42 @@ it.each([
   await expect(start()).rejects.toThrow();
   expect(fakes.fork).not.toHaveBeenCalled();
   expect(state).toEqual(conflict);
+});
+
+it.each([
+  { worker: 'Node', bun: undefined, binary: process.execPath },
+  { worker: 'compiled Bun', bun: '1.3.0', binary: '/Applications/Orca.app/Contents/MacOS/Orca' },
+])('launches the guard from a $worker worker with exact options', async ({ bun, binary }) => {
+  if (bun) Object.defineProperty(process.versions, 'bun', { value: bun, configurable: true });
+  const handle = await start();
+  expect(fakes.fork).toHaveBeenCalledOnce();
+  const [file, args, options] = fakes.fork.mock.calls[0]!;
+  const guard = join(import.meta.dirname, '../../plugins/orca-agent-productivity/private-route.ts');
+  expect(String(file)).toBe(pathToFileURL(guard).href);
+  expect(args).toEqual([
+    '--hq-private-serve',
+    expect.stringMatching(/^[a-f0-9-]{36}$/),
+    target,
+    authority,
+  ]);
+  const home = userInfo().homedir;
+  expect(options).toStrictEqual({
+    cwd: home,
+    execPath: binary,
+    execArgv: [],
+    serialization: 'json',
+    env: {
+      TAILSCALE_BE_CLI: '1',
+      TERM: 'dumb',
+      PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+      HOME: home,
+      ELECTRON_RUN_AS_NODE: '1',
+    },
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc', 27],
+  });
+  await handle.close();
+  expect(readdirSync(scratch)).toEqual([]);
+  expect(state).toEqual(previous);
 });
 
 it('records ownership, requires exact foreground state and retires only the owned session', async () => {

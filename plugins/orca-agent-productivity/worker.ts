@@ -11,6 +11,7 @@ import {
   REQUEST_LIMIT,
   validateSshTarget,
 } from '../../src/shared/orca-request.ts';
+import { nodeExecutable } from './node-executable.ts';
 
 export { createHqHandler } from '../../src/shared/orca-request.ts';
 
@@ -109,7 +110,7 @@ type Embedded = { remote: boolean; signal: AbortSignal };
 function embeddedConnector() {
   const { homedir, username } = userInfo();
   const dir = fileURLToPath(new URL('./host/', import.meta.url));
-  return spawn(process.execPath, [join(dir, 'bin', 'orca-host.js')], {
+  return spawn(nodeExecutable(), [join(dir, 'bin', 'orca-host.js')], {
     cwd: dir,
     stdio: ['pipe', 'pipe', 'ignore'],
     env: {
