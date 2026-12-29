@@ -45,6 +45,12 @@ The universal panel and browser dashboard keep separate entry points. The panel 
 libraries, styles and fonts from the embedded client. Packing fails if the two builds disagree
 on any shared file. Keep the entire extracted directory together, including `host/`.
 
+The Orca packer bundles the service into readable modules after excluding the Claude
+subscription reader and legacy installer. It keeps the launchers’ entry points, database
+migrations and event hook script at their expected paths. Use `orca plugin inspect` and
+`orca plugin release-entry` on the complete package. Orca counts directories as well as files
+toward its 2,000-entry limit, and manifest validation alone can miss an oversized tree.
+
 The release ZIP uses DEFLATE with a fixed level, entry order, timestamps and permissions.
 Compare repeated builds with the same Python and zlib toolchain. The release unpacker verifies
 the exact ZIP bytes by rebuilding it and still accepts the original uncompressed format.

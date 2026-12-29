@@ -13,6 +13,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { build } from 'vite';
 import { orcaClientAssets } from './pack-orca-assets.ts';
+import { bundleOrcaService, orcaServiceEntries } from './pack-orca-service.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { listMigrations } from '../src/server/db/migrate.ts';
 import {
@@ -31,8 +32,7 @@ const { orcaBinFiles, orcaPackageName, orcaPayloadDigest } = createRequire(impor
   orcaPayloadDigest(root: string): string;
 };
 
-// Keep the server's import.meta.dirname layout (migrations, hook scripts, SPA and
-// package version). Bundle only external JS, sharing one graph across all entries.
+// Third-party JS is bundled apart from the server, sharing one graph across all entries.
 const entries = new Map([
   ['@hono/node-server', 'node-server'],
   ['hono', 'hono'],
@@ -227,10 +227,6 @@ export async function packOrcaRuntime(outDir: string): Promise<void> {
   );
   const notices = await bundleVendor(vendor);
   copy('plugins/orca-agent-productivity/keychain.mjs', join(vendor, 'keychain.mjs'));
-  const migrations = 'src/server/db/migrations';
-  for (const { file } of listMigrations(join(root, migrations))) {
-    copy(join(migrations, file), join(app, migrations, file));
-  }
   // Remove the reader and network client even if another dashboard connects.
   // The link pass below rejects dangling imports.
   const plan = join(app, 'src/server/integrations/claudePlan');
@@ -246,6 +242,11 @@ export async function packOrcaRuntime(outDir: string): Promise<void> {
   const src = join(app, 'src');
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
     if (file.endsWith('.js')) linkServerModule(join(src, file), vendor);
+  }
+  await bundleOrcaService(app, orcaServiceEntries(join(root, 'packages/cli/bin'), orcaBinFiles));
+  const migrations = 'src/server/db/migrations';
+  for (const { file } of listMigrations(join(root, migrations))) {
+    copy(join(migrations, file), join(app, migrations, file));
   }
 
   for (const file of orcaBinFiles) copy(join('packages/cli/bin', file), join(host, 'bin', file));
