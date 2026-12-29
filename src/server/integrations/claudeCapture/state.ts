@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { z } from 'zod';
 import { readIfPresent, writePrivateFile } from './files.ts';
-import { generationSnapshot, type CapturePaths } from './paths.ts';
+import { generationSnapshot, snapshotDirectory, type CapturePaths } from './paths.ts';
 
 const StateFields = z.object({
   settingsPath: z.string(),
@@ -50,6 +50,10 @@ export function activeSnapshotPath(paths: CapturePaths): string | null {
   } catch {
     return null;
   }
+}
+
+export function retireSnapshotGeneration(paths: CapturePaths, id: string | null): void {
+  if (id !== null) rmSync(snapshotDirectory(paths, id), { recursive: true, force: true });
 }
 
 export function writeState(paths: CapturePaths, state: ManualCaptureState): void {

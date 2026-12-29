@@ -27,6 +27,9 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
   const [open, setOpen] = useState(false);
   const checkButton = useRef<HTMLButtonElement>(null);
   const removalButton = useRef<HTMLButtonElement>(null);
+  const usageLink = useRef<HTMLAnchorElement>(null);
+  // Where no check can run, offer neither the button nor the sentence that says what pressing it reads.
+  const checkable = !removalOnly && card.reason !== 'check_unavailable';
   const plan = card.planLimits;
   const retryAt = plan?.retryAt ?? null;
   const now = useNow(retryAt);
@@ -42,7 +45,7 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
   function closePreview(removed = false) {
     setOpen(false);
     removal.reset();
-    (removed ? checkButton.current : removalButton.current)?.focus();
+    (removed ? (checkButton.current ?? usageLink.current) : removalButton.current)?.focus();
   }
 
   return (
@@ -60,7 +63,7 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
         )}
       </div>
       <div className="flex min-w-0 flex-col gap-1 text-caption text-ink-muted">
-        {!removalOnly && (
+        {checkable && (
           <p id="claude-plan-check-description">
             {report?.provenance === 'claude_code_oauth'
               ? SOURCES_COPY.accounts.claudeRefresh
@@ -102,6 +105,7 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
             guidance && <Alert>{guidance}</Alert>
           ))}
         <a
+          ref={usageLink}
           href="https://claude.ai/settings/usage"
           target="_blank"
           rel="noopener noreferrer"
@@ -113,7 +117,7 @@ export function ClaudeRow({ card, removalOnly = false }: { card: Account; remova
         {health?.state === 'state_unreadable' && <p>{COPY.recordUnreadable}</p>}
       </div>
       <div className="flex flex-wrap justify-end gap-2 max-[719px]:justify-start">
-        {!removalOnly && (
+        {checkable && (
           <Button
             ref={checkButton}
             label={plan?.lastCheckedAt ? COPY.checkAgain : COPY.check}

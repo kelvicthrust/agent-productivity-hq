@@ -1,7 +1,8 @@
 # Agent Productivity HQ — Technical specification
 
-The current Sources flow uses a user-initiated Claude plan check, rechecks on manual refresh
-after a successful reading for the active profile, and a GitHub repository picker with grouped
+Outside Orca, a service with direct Claude plan access uses a user-initiated check and rechecks on manual refresh
+after a successful reading for the active profile. Orca excludes that integration and the legacy
+status-line installer. Sources also provides a GitHub repository picker with grouped
 source coverage. The [data and sources](docs/tech/data-and-sources.md) and
 [local API](docs/tech/local-api.md) contracts describe these boundaries.
 

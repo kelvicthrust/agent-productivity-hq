@@ -118,6 +118,12 @@ export function accountRoutes(deps: {
     return deps.claude;
   };
   app.post('/api/accounts/claude/plan-limits/check', async (c) => {
+    // Both local (false) and remote (true) Orca requests carry this binding.
+    if (c.env?.remoteOrca !== undefined) {
+      throw new ApiError('invalid_input', 'Claude plan checks are unavailable in Orca.', {
+        status: 422,
+      });
+    }
     if (deps.paseoManaged) {
       throw new ApiError('invalid_input', 'Use the weekly quota check in this Paseo session.', {
         status: 422,

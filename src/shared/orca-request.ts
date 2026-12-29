@@ -33,7 +33,6 @@ const routes: Record<string, RegExp[]> = {
     /^\/api\/(?:refresh|repos)$/,
     /^\/api\/repos\/[\w-]+\/[\w.-]+\/recheck$/,
     /^\/api\/accounts\/(?:github|chatgpt)\/(?:connect|disconnect)$/,
-    /^\/api\/accounts\/claude\/plan-limits\/check$/,
     /^\/api\/work-review\/(?:account\/disconnect|automation|generate)$/,
     /^\/api\/setup\/(?:discover|complete|reset)$/,
   ],

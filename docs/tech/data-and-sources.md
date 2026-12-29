@@ -677,6 +677,12 @@ rows, sessions and links.
 
 ## Claude account report
 
+The Orca package excludes the Claude credential reader, usage client and private usage endpoint.
+The panel cannot request these checks from another service either. When Orca starts the service,
+all connected clients keep local session and token reporting but lose direct plan checks for that
+service’s lifetime. The optional event hooks and verified cleanup of legacy status-line files
+operate independently. The plugin cannot install or upgrade a status-line script.
+
 **Show Claude plan limits** on Sources makes one protected local POST. The server reads the current
 profile’s native sign-in, sends a single GET to the exact HTTPS subscription usage endpoint, and
 stores the recognized percentages, reset times and observation time. On macOS it reads the sign-in

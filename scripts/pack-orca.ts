@@ -2,6 +2,7 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build, type Plugin } from 'vite';
 import { orcaClientAssets, sharedOrcaAssets } from './pack-orca-assets.ts';
+import { copyOrcaSource } from './pack-orca-source.ts';
 import pkg from '../package.json' with { type: 'json' };
 import template from '../plugins/orca-agent-productivity/manifest.json' with { type: 'json' };
 import { validateSshTarget } from '../src/shared/orca-request.ts';
@@ -98,6 +99,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
     }
     const { packOrcaRuntime } = await import('./pack-orca-runtime.ts');
     await packOrcaRuntime(outDir);
+    copyOrcaSource(outDir);
     shared?.verify(outDir);
   }
   writeFileSync(join(outDir, 'orca-plugin.json'), JSON.stringify(manifest, null, 2) + '\n');

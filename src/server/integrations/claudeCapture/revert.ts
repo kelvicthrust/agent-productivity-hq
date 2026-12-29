@@ -1,9 +1,9 @@
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { retireSnapshotGeneration, upgradeLegacyHook, type InstallContext } from './apply.ts';
+import type { CaptureRequest } from '../../../shared/contracts/accounts.ts';
 import { conflict } from './errors.ts';
-import { writePrivateFile } from './files.ts';
 import { generationSnapshot, type CapturePaths } from './paths.ts';
+import { shellQuote } from './quote.ts';
 import {
   assertSeparateSettings,
   readSettings,
@@ -12,8 +12,26 @@ import {
   type SettingsRead,
 } from './settings.ts';
 import { readSnapshot, type ClaudeSnapshot } from './snapshot.ts';
-import { readState, removeState, writeState, type CaptureState } from './state.ts';
-import { shellQuote } from './wrapper.ts';
+import {
+  InvalidCaptureState,
+  readState,
+  removeState,
+  retireSnapshotGeneration,
+  writeState,
+  type CaptureState,
+} from './state.ts';
+
+export interface RemovalContext {
+  settingsPath: string;
+  paths: CapturePaths;
+  /** Writes the current hook script over the recorded one. A build that ships no script leaves this out. */
+  replaceHook?: () => void;
+}
+
+/** Only a script at our own path that is still on disk is replaced, so this never installs one. */
+export function refreshHook(ctx: RemovalContext, script: string): void {
+  if (script === ctx.paths.script && existsSync(script)) ctx.replaceHook?.();
+}
 
 function referencesHook(read: SettingsRead, state: CaptureState): boolean {
   const line = JSON.stringify(read.value['statusLine']) ?? '';
@@ -65,7 +83,7 @@ export function previewRemoval(state: CaptureState): RemovalPreview {
   };
 }
 
-export function beginRemove(ctx: InstallContext, state: CaptureState | null): void {
+export function beginRemove(ctx: RemovalContext, state: CaptureState | null): void {
   if (state === null || (state.v === 2 && state.phase === 'awaiting_removal')) return;
   let currentTarget: string | null = null;
   const snapshotId = state.v === 2 ? state.snapshotId : null;
@@ -81,7 +99,7 @@ export function beginRemove(ctx: InstallContext, state: CaptureState | null): vo
     if (path === state.settingsPath) currentTarget = target;
   }
   const realPath = state.v === 2 ? state.settingsRealPath : currentTarget;
-  upgradeLegacyHook(ctx, state);
+  if (state.v === 1) refreshHook(ctx, state.script);
   writeState(ctx.paths, {
     ...state,
     v: 2,
@@ -116,7 +134,7 @@ function retainedSnapshot(paths: CapturePaths, snapshotId: string | null): Claud
 
 /** Pause an existing installation while keeping the owner's status line and manual recovery record. */
 export function retireCapture(
-  ctx: InstallContext,
+  ctx: RemovalContext,
   state: CaptureState | null,
   retainSnapshot?: (snapshot: ClaudeSnapshot) => void,
 ): void {
@@ -138,7 +156,7 @@ export function retireCapture(
           assertSeparateSettings(ctx.paths, path, settingsTarget(path), paused.snapshotId);
         }
       }
-      writePrivateFile(paused.script, readFileSync(ctx.assetPath));
+      ctx.replaceHook?.();
     }
     if (retainSnapshot && (state.v === 1 || state.phase !== 'awaiting_edit')) {
       const snapshot = retainedSnapshot(ctx.paths, paused.snapshotId);
@@ -148,7 +166,7 @@ export function retireCapture(
   writeState(ctx.paths, { ...paused, retired: true });
 }
 
-export function verifyRemove(ctx: InstallContext, state: CaptureState | null): void {
+export function verifyRemove(ctx: RemovalContext, state: CaptureState | null): void {
   if (state === null) return;
   if (state.v !== 2 || state.phase !== 'awaiting_removal') {
     throw conflict(state.settingsPath, 'Begin removal before verifying the settings edit.');
@@ -175,4 +193,69 @@ export function verifyRemove(ctx: InstallContext, state: CaptureState | null): v
     rmSync(path, { force: true });
   retireSnapshotGeneration(ctx.paths, state.snapshotId);
   removeState(ctx.paths);
+}
+
+export interface RemovalHealth {
+  phase: 'off' | 'awaiting_removal' | 'needs_attention';
+  state: 'off' | 'awaiting_removal' | 'state_unreadable';
+  recorded: boolean;
+  settingsPath: string | null;
+  backupPath: string | null;
+}
+
+/** The part of capture every build has: pausing and removing what an earlier version set up. */
+export function createRemoval(ctx: RemovalContext) {
+  /** An unreadable record is a conflict: nothing can be changed safely without it. */
+  const stateForChange = (): CaptureState | null => {
+    try {
+      return readState(ctx.paths);
+    } catch (error) {
+      if (!(error instanceof InvalidCaptureState)) throw error;
+      throw conflict(ctx.settingsPath, error.message);
+    }
+  };
+
+  return {
+    stateForChange,
+    retire(retainSnapshot?: (snapshot: ClaudeSnapshot) => void): void {
+      retireCapture(ctx, stateForChange(), retainSnapshot);
+    },
+    health(): RemovalHealth {
+      try {
+        const state = readState(ctx.paths);
+        return {
+          phase: state === null ? 'off' : 'awaiting_removal',
+          state: state === null ? 'off' : 'awaiting_removal',
+          recorded: state !== null,
+          settingsPath: state?.settingsPath ?? null,
+          backupPath: state?.backupPath ?? null,
+        };
+      } catch {
+        return {
+          phase: 'needs_attention',
+          state: 'state_unreadable',
+          recorded: false,
+          settingsPath: null,
+          backupPath: null,
+        };
+      }
+    },
+    preview(): RemovalPreview {
+      const state = stateForChange();
+      if (state === null) {
+        return { action: 'remove', settingsPath: ctx.settingsPath, files: [], backupPath: null };
+      }
+      return previewRemoval(state);
+    },
+    change(request: CaptureRequest): void {
+      switch (request.action) {
+        case 'begin_remove':
+          beginRemove(ctx, stateForChange());
+          break;
+        case 'verify_remove':
+          verifyRemove(ctx, stateForChange());
+          break;
+      }
+    },
+  };
 }

@@ -41,7 +41,7 @@ import {
   newHookToken,
   type ClaudeHooks,
 } from './integrations/claudeHooks/index.ts';
-import { claudePlanProfile } from './integrations/claudePlan/credentials.ts';
+import { claudePlan } from './integrations/claudePlan/index.ts';
 import { readLiveSessionLabels } from './db/queries/hq.ts';
 import { joinPaseoSessions } from './db/queries/paseo.ts';
 import { isResetSetupPending, readSetupState } from './db/queries/setup.ts';
@@ -586,8 +586,8 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
               capture,
               db: dbForTasks,
               now,
-              profile: () => claudePlanProfile(claudeBoot.env, claudeBoot.home),
-              ...(claudeBoot.planLimits ? { planLimits: claudeBoot.planLimits } : {}),
+              profile: () => claudePlan?.profile(claudeBoot.env, claudeBoot.home) ?? null,
+              ...(claudePlan && claudeBoot.planLimits ? { planLimits: claudeBoot.planLimits } : {}),
             })
           : null;
       const chatgptBoot = deps.chatgpt;
@@ -613,7 +613,11 @@ export async function boot(config: ServerConfig, deps: BootDeps = {}): Promise<R
                 now,
               );
             },
-            checkClaude: async () => (await claude?.check())?.account.planLimits?.report ?? null,
+            ...(claudePlan &&
+              claudeBoot?.planLimits && {
+                checkClaude: async () =>
+                  (await claude?.check())?.account.planLimits?.report ?? null,
+              }),
             savedCodex: () => buildChatgptWeeklyReport(dbForTasks, now()),
             savedClaude: () => claude?.planStatus().planLimits?.report ?? null,
             codexAllowed: () =>

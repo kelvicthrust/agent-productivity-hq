@@ -86,9 +86,11 @@ before each submission.
    Use the release tag's tools. Run `python3 scripts/orca_archive.py unpack "$zip" "$staging" "$version"`
    with a fresh, absent staging path. The result contains the plugin root, without an extra folder.
 2. In a clean distribution checkout, confirm the exact origin, preserve its history and review
-   all differences. Keep the matching, unbundled app source available on a separate source branch
-   of that repository and link the release tag in the app repository. The plugin branch must
-   contain only the verified folder contents, including README and notices. Never commit the ZIP.
+   all differences. The plugin commit and tag must include the verified folder contents exactly,
+   including `source/`, the readable service and vendor modules, README and notices. A separate
+   branch or a link to the app repository cannot substitute for source at the tagged commit.
+   Check that the release script compared `source/` to the clean release checkout and rejected
+   excluded Claude integrations. Never commit the ZIP.
 3. Commit the plugin files and run `orca plugin validate .` and `orca plugin release-entry . --json`
    there. Match version, execution, permissions, minimum Orca and content hash to the tested
    build. Check that the entry commit is the exact new HEAD. An existing tag must resolve

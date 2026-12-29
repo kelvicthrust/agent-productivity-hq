@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { CaptureRequest } from '../../../shared/contracts/accounts.ts';
 import { adoptLegacy, installPlan, prepareInstall, verifyInstall } from './apply.ts';
-import { CaptureError, CAPTURE_ERROR_CODES, conflict, type CaptureErrorCode } from './errors.ts';
+import { CaptureError, CAPTURE_ERROR_CODES, type CaptureErrorCode } from './errors.ts';
+import { writePrivateFile } from './files.ts';
 import {
   computeHealth,
   countProjectOverrides,
@@ -11,16 +13,10 @@ import {
 } from './health.ts';
 import { capturePaths, claudeSettingsPath, type CapturePaths } from './paths.ts';
 import type { CapturePlan } from './plan.ts';
-import {
-  beginRemove,
-  previewRemoval,
-  retireCapture,
-  verifyRemove,
-  type RemovalPreview,
-} from './revert.ts';
+import { createRemoval, type RemovalPreview } from './revert.ts';
 import { commandOf, readSettings, type SettingsRead } from './settings.ts';
 import { readSnapshot, snapshotStamp, type ClaudeSnapshot, type SnapshotRead } from './snapshot.ts';
-import { activeSnapshotPath, InvalidCaptureState, readState, type CaptureState } from './state.ts';
+import { activeSnapshotPath, readState, type CaptureState } from './state.ts';
 
 export { CaptureError, CAPTURE_ERROR_CODES, type CaptureErrorCode };
 export type { CaptureHealth, CapturePaths, CapturePlan };
@@ -74,19 +70,12 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
   const settingsPath = claudeSettingsPath(options.env ?? process.env, options.home ?? homedir());
   const node = options.nodePath ?? process.execPath;
   const now = options.now ?? Date.now;
-  const ctx = { settingsPath, paths, node, now, assetPath: ASSET };
+  const replaceHook = (): void => writePrivateFile(paths.script, readFileSync(ASSET));
+  const ctx = { settingsPath, paths, node, now, assetPath: ASSET, replaceHook };
+  const removal = createRemoval(ctx);
   const dirs = async (): Promise<readonly string[]> => (await options.projectDirs?.()) ?? [];
 
-  function stateForChange(): CaptureState | null {
-    try {
-      return readState(paths);
-    } catch (error) {
-      if (!(error instanceof InvalidCaptureState)) throw error;
-      throw conflict(settingsPath, error.message);
-    }
-  }
-
-  const plan = (): CapturePlan => installPlan(ctx, stateForChange());
+  const plan = (): CapturePlan => installPlan(ctx, removal.stateForChange());
   const snapshotPath = (): string | null => activeSnapshotPath(paths);
   const snapshot = (): SnapshotRead => {
     const path = snapshotPath();
@@ -97,11 +86,7 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
   async function preview(action: 'remove'): Promise<RemovalPreview>;
   async function preview(action: CapturePreviewAction): Promise<CapturePreview>;
   async function preview(action: CapturePreviewAction): Promise<CapturePreview> {
-    if (action === 'remove') {
-      const state = stateForChange();
-      if (state === null) return { action, settingsPath, files: [], backupPath: null };
-      return previewRemoval(state);
-    }
+    if (action === 'remove') return removal.preview();
     const made = plan();
     return {
       action,
@@ -125,46 +110,20 @@ export function createClaudeCapture(options: ClaudeCaptureOptions): ClaudeCaptur
       const state = readState(paths);
       if (state !== null) adoptLegacy(ctx, state);
     },
-    retire(retainSnapshot) {
-      retireCapture(ctx, stateForChange(), retainSnapshot);
-    },
-    removalHealth() {
-      try {
-        const state = readState(paths);
-        return {
-          phase: state === null ? 'off' : 'awaiting_removal',
-          state: state === null ? 'off' : 'awaiting_removal',
-          recorded: state !== null,
-          settingsPath: state?.settingsPath ?? null,
-          backupPath: state?.backupPath ?? null,
-        };
-      } catch {
-        return {
-          phase: 'needs_attention',
-          state: 'state_unreadable',
-          recorded: false,
-          settingsPath: null,
-          backupPath: null,
-        };
-      }
-    },
+    retire: removal.retire,
+    removalHealth: removal.health,
     plan,
     preview,
     change(request) {
-      const state = stateForChange();
       switch (request.action) {
         case 'prepare_install':
-          prepareInstall(ctx, state, request.confirm);
+          prepareInstall(ctx, removal.stateForChange(), request.confirm);
           break;
         case 'verify_install':
-          verifyInstall(ctx, state);
+          verifyInstall(ctx, removal.stateForChange());
           break;
-        case 'begin_remove':
-          beginRemove(ctx, state);
-          break;
-        case 'verify_remove':
-          verifyRemove(ctx, state);
-          break;
+        default:
+          removal.change(request);
       }
     },
     canCollect() {

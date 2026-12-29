@@ -27,6 +27,29 @@ PACKAGE_FILE = re.compile(
     r"|host/(?:bin/[^/]+\.js|(?:runtime/app/)?package\.json|runtime/app/(?:src|vendor)/.+\.(?:js|mjs|sql))"
     r"|(?:host/runtime/app/dist/client/)?(?:index\.html|appearance\.js|logbook\.svg"
     r"|licenses/[^/]+\.txt|THIRD-PARTY-NOTICES\.txt|assets/[^/]+\.(?:css|js|svg|woff2))"
+    # Readable client source, matching the inputs listed in pack-orca-source.ts.
+    r"|source/(?:index\.html|vite\.config\.ts|package\.json|pnpm-(?:lock|workspace)\.yaml"
+    r"|scripts/(?:pack-orca-assets|third-party-notices)\.ts"
+    r"|plugins/paseo-agent-productivity/shared/(?:about|work-review-provider|report-contracts)\.ts"
+    r"|src/client/(?:[^/]+/)*[^/]+\.(?:ts|tsx|css)|src/shared/(?:[^/]+/)*[^/]+\.ts)"
+)
+# Required only when source/ is present, so earlier releases still unpack.
+SOURCE_FILES = {
+    "source/index.html", "source/vite.config.ts", "source/package.json",
+    "source/pnpm-lock.yaml", "source/pnpm-workspace.yaml", "source/scripts/pack-orca-assets.ts",
+    "source/scripts/third-party-notices.ts", "source/src/shared/orca-request.ts",
+    "source/plugins/paseo-agent-productivity/shared/about.ts",
+    "source/plugins/paseo-agent-productivity/shared/work-review-provider.ts",
+    "source/plugins/paseo-agent-productivity/shared/report-contracts.ts",
+}
+# These integrations existed in older archives. They must never return to
+# source-bearing releases, including inside a renamed or bundled module.
+EXCLUDED_INTEGRATIONS = re.compile(
+    r"host/runtime/app/src/server/integrations/(?:claudePlan/(?!index\.js$)"
+    r"|claudeCapture/(?:assets/|(?:apply|health|plan|wrapper)\.js$))"
+)
+EXCLUDED_RUNTIME = re.compile(
+    rb"Claude Code-credentials|\.credentials\.json|/api/oauth/usage|/bin/sh\b"
 )
 FORBIDDEN = re.compile(
     rb"[\x00-\x08\x0e-\x1f\x7f]|/(?:Users|home|private/tmp|(?:private/)?var/folders)/"
@@ -49,11 +72,12 @@ def check_file(name, data):
         if len(data) < 48 or data[:4] != b"wOF2" or int.from_bytes(data[8:12], "big") != len(data):
             raise ValueError(f"Invalid WOFF2 font in {name}")
         return
-    # Vite emits single-byte terminal key values as literal template strings
-    # in the bundled Paseo client. Check the original bytes everywhere else.
+    # Vite emits single-byte terminal key values as string literals in the
+    # Paseo client. Older minified builds used template strings instead.
     inspected = data
     if name == "host/runtime/app/vendor/paseo.js":
         inspected = re.sub(rb"return`[\x01\x03-\x05\x1a\x7f]`", b"return``", data)
+        inspected = re.sub(rb'return "[\x01\x03-\x05\x1a\x7f]";', b'return "";', inspected)
     if not data or data.startswith((b"#!", b"!<arch>\n", b"MZ")) or FORBIDDEN.search(inspected):
         raise ValueError(f"Unexpected content in {name}")
     data.decode("utf-8")
@@ -75,7 +99,17 @@ def check_package(files, version):
         "host/runtime/app/package.json", "host/runtime/app/src/server/boot.js",
         "host/runtime/app/dist/client/index.html",
     }
-    if not required.issubset(files):
+    has_source = any(name.startswith("source/") for name in files)
+    if has_source:
+        required |= SOURCE_FILES
+        for name, data in files.items():
+            if EXCLUDED_INTEGRATIONS.match(name) or (
+                name.endswith((".js", ".mjs", ".ts")) and EXCLUDED_RUNTIME.search(data)
+            ):
+                raise ValueError(f"Excluded Orca integration in {name}")
+    if not required.issubset(files) or (
+        has_source and not any(name.startswith("source/src/client/") for name in files)
+    ):
         raise ValueError("Incomplete universal Orca package")
 
     def manifest(path, **expected):
@@ -104,6 +138,8 @@ def check_package(files, version):
     manifest("host/package.json", name="@kelvicthrust/orca-agent-productivity-hq",
              type="module", private=True)
     manifest("host/runtime/app/package.json", name="agent-productivity", type="module")
+    if has_source:
+        manifest("source/package.json", name="agent-productivity-hq")
     if (b'const TARGET = "";' not in files["worker.ts"]
             or f'const VERSION = "{version}";'.encode() not in files["worker.ts"]
             or f'const version = "{version}";'.encode() not in files["universal.ts"]):

@@ -10,6 +10,7 @@ import { ApiRequestError, apiGet, apiSend } from '../lib/api';
 import { useBootstrap } from '../lib/bootstrap';
 import { BANNER_COPY, REFRESH_COPY, SOURCE_NAMES, recordsOf } from '../lib/copy';
 import { formatWhen } from '../lib/format';
+import { isOrcaPanel } from '../lib/orcaPanel';
 import { invalidateServerState, queryKeys } from '../lib/queryClient';
 import { sourceRefreshFailed } from '../lib/sourceStatus';
 import { Icon } from './Icon';
@@ -193,6 +194,12 @@ export function useRefresh() {
   const client = useQueryClient();
   const toast = useToast();
   const bootstrap = useBootstrap().data;
+  const claude = useSources(false).data?.accounts?.find((account) => account.id === 'claude');
+  const canCheckClaude =
+    bootstrap &&
+    !bootstrap.paseoManaged &&
+    !isOrcaPanel() &&
+    claude?.reason !== 'check_unavailable';
   const refreshClaudePlan = useClaudePlanLimitsCheck('refresh');
   const mutation = useMutation({
     mutationKey: REFRESH_KEY,
@@ -214,14 +221,13 @@ export function useRefresh() {
   });
 
   return {
-    description: bootstrap?.paseoManaged
-      ? 'Refresh local sources and GitHub.'
-      : REFRESH_COPY.allDescription,
+    description: canCheckClaude ? REFRESH_COPY.allDescription : 'Refresh local sources and GitHub.',
     /** Starts a run for these sources (all when none are named); ignored while a run this tab follows is going. */
     refresh(sources?: SourceId[]) {
       if (running.length > 0) return;
       mutation.mutate(sources ? { sources } : {});
-      if (!sources && bootstrap && !bootstrap.paseoManaged) {
+      // Orca panels never read the Claude subscription.
+      if (!sources && canCheckClaude) {
         void refreshClaudePlan.mutateAsync().catch(() => {
           toast({ body: 'Couldn’t reach the Claude plan check. Retry in Sources.', type: 'error' });
         });

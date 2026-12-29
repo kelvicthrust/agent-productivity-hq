@@ -74,6 +74,26 @@ function usageResponse(): Response {
 const readCredential = async () => ({ state: 'ok', accessToken: SENTINEL }) as const;
 
 describe('explicit Claude plan limits through boot', () => {
+  it.each([false, true])('denies Orca on a shared service (remote=%s)', async (remoteOrca) => {
+    const read = vi.fn(readCredential);
+    const net = vi.fn(async () => usageResponse());
+    const server = await world({ readCredential: read, net }).start();
+    try {
+      for (const body of ['{}', REFRESH_PLAN]) {
+        const result = await server.app.request(
+          'http://' + HOST.host + CHECK,
+          { method: 'POST', headers: WRITE, body },
+          { remoteOrca },
+        );
+        expect(result.status).toBe(422);
+      }
+      expect(read).not.toHaveBeenCalled();
+      expect(net).not.toHaveBeenCalled();
+    } finally {
+      await server.shutdown();
+    }
+  });
+
   it('keeps credentials off passive paths and coalesces concurrent protected checks', async () => {
     const paused = gate();
     const read = vi.fn(readCredential);

@@ -55,6 +55,25 @@ def fixture():
     }
 
 
+def source_fixture():
+    """The smallest complete source copy. Removing any one file must make it incomplete."""
+    return {
+        "source/index.html": b"<html>",
+        "source/vite.config.ts": b"export default {}",
+        "source/scripts/pack-orca-assets.ts": b"export {}",
+        "source/scripts/third-party-notices.ts": b"export {}",
+        "source/plugins/paseo-agent-productivity/shared/about.ts": b"export {}",
+        "source/plugins/paseo-agent-productivity/shared/work-review-provider.ts": b"export {}",
+        "source/plugins/paseo-agent-productivity/shared/report-contracts.ts": b"export {}",
+        "source/package.json": json.dumps(
+            {"name": "agent-productivity-hq", "version": VERSION}).encode(),
+        "source/pnpm-lock.yaml": b"lockfileVersion: '9.0'",
+        "source/pnpm-workspace.yaml": b"packages: []",
+        "source/src/client/main.tsx": b"export {}",
+        "source/src/shared/orca-request.ts": b"export {}",
+    }
+
+
 def handmade_zip(files, method=lambda name: ZIP_STORED, level=None):
     """Write the release layout independently; the defaults are the earlier stored format."""
     buffer = BytesIO()
@@ -96,7 +115,10 @@ class OrcaArchive(unittest.TestCase):
         self.source = self.root / "input"
         self.zip = self.root / "plugin.zip"
         self.out = self.root / "output"
-        for name, data in fixture().items():
+        self.write(fixture())
+
+    def write(self, files):
+        for name, data in files.items():
             file = self.source / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(data)
@@ -150,6 +172,81 @@ class OrcaArchive(unittest.TestCase):
             archive.unpack(self.zip, self.out, VERSION)
         self.assertFalse(self.out.exists())
 
+    def test_client_imports_from_paseo_ship_at_their_relative_paths(self):
+        subprocess.run([
+            "node", "--input-type=module", "-e",
+            "import {copyOrcaSource} from './scripts/pack-orca-source.ts'; "
+            "copyOrcaSource(process.argv[1])", str(self.source),
+        ], cwd=ROOT, check=True)
+        version = json.loads((ROOT / "package.json").read_text())["version"]
+        self.write({name: data.replace(VERSION.encode(), version.encode())
+                    for name, data in fixture().items()})
+        archive.pack(self.source, self.zip, version)
+        archive.unpack(self.zip, self.out, version)
+        for module in ("about.ts", "work-review-provider.ts", "report-contracts.ts"):
+            path = Path("plugins/paseo-agent-productivity/shared") / module
+            self.assertEqual((self.out / "source" / path).read_bytes(), (ROOT / path).read_bytes())
+
+    def test_source_round_trip(self):
+        files = {
+            **source_fixture(),
+            "source/src/client/styles/app.css": b"body {}",
+            "source/src/client/lib/api.ts": b"export {}",
+            "source/src/shared/contracts/usage.ts": b"export {}",
+        }
+        self.write(files)
+        archive.pack(self.source, self.zip, VERSION)
+        archive.unpack(self.zip, self.out, VERSION)
+        self.assertEqual(self.unpacked(), {**fixture(), **files})
+
+    def test_rejects_unexpected_source(self):
+        for name in (
+            "source/.env", "source/.npmrc", "source/config.json", "source/README.md",
+            "source/tsconfig.json", "source/scripts/pack-orca.ts", "source/src/index.ts",
+            "source/src/server/main.ts", "source/src/client/.env.ts",
+            "source/src/client/secrets.json", "source/src/client/node_modules/mod.ts",
+            "source/src/shared/view.tsx", "host/source/index.html",
+            "source/plugins/paseo-agent-productivity/shared/rpc.ts",
+        ):
+            with self.subTest(name=name):
+                files = {**fixture(), **source_fixture(), name: b"export {}"}
+                self.zip.write_bytes(archive.build_zip(files))
+                self.reject_unpack()
+
+    def test_source_layout_must_be_complete(self):
+        complete = {**fixture(), **source_fixture()}
+        for name in source_fixture():
+            with self.subTest(missing=name):
+                files = dict(complete)
+                del files[name]
+                self.zip.write_bytes(archive.build_zip(files))
+                self.reject_unpack()
+        for name, data in (
+            ("source/package.json", b'{"name":"agent-productivity-hq","version":"1.9.1"}'),
+            ("source/src/client/main.tsx", b""),
+            ("source/src/client/main.tsx", b"// /Users/example/notes"),
+        ):
+            with self.subTest(name=name, data=data):
+                self.zip.write_bytes(archive.build_zip({**complete, name: data}))
+                self.reject_unpack()
+
+    def test_source_build_excludes_credential_readers_and_chained_scripts(self):
+        server = "host/runtime/app/src/server/"
+        for name, data in [
+            ("integrations/claudePlan/credentials.js", b"export {}"),
+            ("integrations/claudePlan/usage.js", b"export {}"),
+            ("integrations/claudeCapture/assets/claude-statusline.mjs", b"export {}"),
+            ("integrations/claudeCapture/wrapper.js", b"export {}"),
+            ("other.js", b"Claude Code-credentials"),
+            ("other.js", b".credentials.json"),
+            ("other.js", b"https://api.anthropic.com/api/oauth/usage"),
+            ("other.js", b"spawn('/bin/sh', ['-c', command])"),
+        ]:
+            with self.subTest(name=name, data=data):
+                files = {**fixture(), **source_fixture(), server + name: data}
+                self.zip.write_bytes(archive.build_zip(files))
+                self.reject_unpack()
+
     def test_exact_universal_identity(self):
         for version in ("1.9.0-rc.1", "v1.9.0", "01.9.0", "1.9.0\n", "1.9"):
             with self.subTest(version=version):
@@ -174,6 +271,9 @@ class OrcaArchive(unittest.TestCase):
     def test_bundled_terminal_keys(self):
         vendor = "host/runtime/app/vendor/paseo.js"
         archive.check_file(vendor, b"case`C-c`:return`\x03`;")
+        archive.check_file(vendor, b'case "C-c": return "\x03";')
+        with self.assertRaises(ValueError):
+            archive.check_file("assets/client.js", b'return "\x03";')
         for data in [b"\x7fELF", b"unsafe\x00", b"\x03", b"\x7f", b"/Users/example"]:
             with self.assertRaises(ValueError):
                 archive.check_file(vendor, data)

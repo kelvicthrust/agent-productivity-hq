@@ -18,7 +18,7 @@ import type {
   ClaudePlanProfile,
   ReadClaudePlanCredential,
 } from '../integrations/claudePlan/credentials.ts';
-import { readClaudePlanUsage } from '../integrations/claudePlan/usage.ts';
+import { claudePlan } from '../integrations/claudePlan/index.ts';
 import { windowLabel } from './accounts.ts';
 
 const CLAUDE_NAME = 'Claude';
@@ -149,7 +149,7 @@ export function createClaudeAccounts(deps: ClaudeAccountsDeps): ClaudeAccounts {
       .catch(() => ({ state: 'failed' }) as const);
     const usage =
       credential.state === 'ok'
-        ? await readClaudePlanUsage(ports.net, credential.accessToken, now)
+        ? await claudePlan.readUsage(ports.net, credential.accessToken, now)
         : credential;
     writeClaudePlanOutcome(
       db,
@@ -169,7 +169,7 @@ export function createClaudeAccounts(deps: ClaudeAccountsDeps): ClaudeAccounts {
     planStatus,
     check(mode) {
       const profile = deps.profile?.();
-      if (!planLimits || !profile) return Promise.resolve({ account: status() });
+      if (!claudePlan || !planLimits || !profile) return Promise.resolve({ account: status() });
       // A saved OAuth snapshot is proof that this profile was checked successfully. Legacy capture lives elsewhere.
       if (mode === 'refresh' && !readClaudePlanOutcome(db, profile.key)?.snapshot) {
         return Promise.resolve({ account: status() });

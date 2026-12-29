@@ -6,16 +6,12 @@
 // branch keeps the owner's own status line working when Node or the script disappears; the shell hands it Claude Code's stdin
 // untouched, because the two tests before it read nothing.
 
+import { shellQuote } from './quote.ts';
+
+export { shellQuote };
+
 // Keep the original marker to recognize retired hooks in existing Claude Code settings.
 export const WRAPPER_MARKER = ': kelvin-agent-crew-hook;';
-
-/**
- * A path as one shell word. Double quotes when nothing in the path is special inside them (the macOS data folder has a space and
- * nothing else), so the common case reads as the contract shows it; single quotes otherwise, which is always safe.
- */
-export function shellQuote(path: string): string {
-  return /^[^"\\$`!\n']*$/.test(path) ? `"${path}"` : `'${path.replaceAll("'", `'\\''`)}'`;
-}
 
 export interface WrapperInput {
   electron?: boolean;

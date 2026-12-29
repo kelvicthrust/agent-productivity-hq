@@ -1,4 +1,5 @@
 import type { AccountStatus } from '../../../shared/contracts/sources';
+import { isOrcaPanel } from '../../lib/orcaPanel';
 import type { Discovery } from '../../lib/setup';
 import { ChatgptRow } from './ChatgptRow';
 import { SETUP_COPY } from './copy';
@@ -25,6 +26,7 @@ export function AccountsStep({
 }) {
   const copy = SETUP_COPY.accounts;
   const github = accounts?.find((account) => account.id === 'github');
+  const claude = accounts?.find((account) => account.id === 'claude');
   const liveChatgpt = accounts?.find((account) => account.id === 'chatgpt');
   const found = answer?.accounts?.find((account) => account.id === 'chatgpt');
   // No `codex` on this computer: discovery's word stands until a connection says otherwise (a read of stored rows has not looked yet).
@@ -56,7 +58,9 @@ export function AccountsStep({
           />
         </ul>
       )}
-      <p className="text-caption text-ink-muted">{copy.claude}</p>
+      {!isOrcaPanel() && claude && claude.reason !== 'check_unavailable' && (
+        <p className="text-caption text-ink-muted">{copy.claude}</p>
+      )}
       <p className="text-caption text-ink-muted">{copy.footnote}</p>
     </StepCard>
   );
