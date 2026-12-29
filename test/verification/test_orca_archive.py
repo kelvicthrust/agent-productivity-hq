@@ -1,16 +1,20 @@
 """Run with python3 -B test/verification/test_orca_archive.py."""
 
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import stat
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import tracemalloc
 import unittest
 from unittest.mock import patch
 import warnings
-from zipfile import BadZipFile, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_BZIP2, ZIP_DEFLATED, ZIP_STORED
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +55,39 @@ def fixture():
     }
 
 
+def handmade_zip(files, method=lambda name: ZIP_STORED, level=None):
+    """Write the release layout independently; the defaults are the earlier stored format."""
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", allowZip64=False) as package:
+        for name in sorted(files):
+            entry = ZipInfo("Agent-HQ/" + name)
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFREG | 0o644) << 16
+            package.writestr(entry, files[name], method(name), level)
+    return buffer.getvalue()
+
+
+def data_offset(data, name):
+    with ZipFile(BytesIO(data)) as package:
+        entry = package.getinfo("Agent-HQ/" + name)
+    return entry.header_offset + 30 + len(entry.filename)
+
+
+def declare_sizes(data, name, compressed=None, uncompressed=None):
+    """Falsify an entry's sizes in the central directory."""
+    changed = bytearray(data)
+    record = changed.rindex(("Agent-HQ/" + name).encode()) - 46
+    for offset, size in ((20, compressed), (24, uncompressed)):
+        if size is not None:
+            struct.pack_into("<I", changed, record + offset, size)
+    return bytes(changed)
+
+
+def deflate(data):
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return compressor.compress(data) + compressor.flush()
+
+
 class OrcaArchive(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory(prefix="hq archive ")
@@ -64,6 +101,10 @@ class OrcaArchive(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(data)
 
+    def unpacked(self):
+        return {p.relative_to(self.out).as_posix(): p.read_bytes()
+                for p in self.out.rglob("*") if p.is_file()}
+
     def test_cli_round_trip_and_reproducible_bytes(self):
         def run(*args):
             subprocess.run([sys.executable, "-B", archive.__file__, *args, VERSION],
@@ -74,15 +115,30 @@ class OrcaArchive(unittest.TestCase):
             self.assertEqual(package.namelist(), ["Agent-HQ/" + name for name in sorted(fixture())])
             for entry in package.infolist():
                 self.assertEqual(entry.external_attr >> 16, stat.S_IFREG | 0o644)
+                self.assertEqual(entry.compress_type, ZIP_DEFLATED)
+                self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
         self.out.mkdir()
         run("unpack", self.zip, self.out)
         for entry in self.out.rglob("*"):
             self.assertFalse(entry.stat().st_mode & 0o022, entry.name)
-        self.assertEqual({p.relative_to(self.out).as_posix(): p.read_bytes()
-                          for p in self.out.rglob("*") if p.is_file()}, fixture())
+        self.assertEqual(self.unpacked(), fixture())
         os.utime(self.out / "README.md", (1234567890, 1234567890))
         run("pack", self.out, self.root / "second.zip")
         self.assertEqual(self.zip.read_bytes(), (self.root / "second.zip").read_bytes())
+
+    def test_compression_shrinks_archive(self):
+        script = b"export const value = 'agent productivity';\n" * 10000
+        (self.source / "assets/large.js").write_bytes(script)
+        archive.pack(self.source, self.zip, VERSION)
+        self.assertLess(self.zip.stat().st_size, len(script) // 10)
+        archive.unpack(self.zip, self.out, VERSION)
+        self.assertEqual((self.out / "assets/large.js").read_bytes(), script)
+
+    def test_unpacks_earlier_stored_release(self):
+        files = {name: data.replace(b"1.9.0", b"1.9.1") for name, data in fixture().items()}
+        self.zip.write_bytes(handmade_zip(files))
+        archive.unpack(self.zip, self.out, "1.9.1")
+        self.assertEqual(self.unpacked(), files)
 
     def reject_pack(self, version=VERSION):
         with self.assertRaises((ValueError, OSError)):
@@ -181,7 +237,13 @@ class OrcaArchive(unittest.TestCase):
 
     def test_malformed_or_ambiguous_zip(self):
         valid = archive.build_zip(fixture())
-        for data in (valid[:-1], valid + b"extra", b"prefix" + valid, valid.replace(b"MIT", b"BAD", 1)):
+        for data in (
+            valid[:-1], valid + b"extra", b"prefix" + valid,
+            valid.replace(deflate(b"MIT"), deflate(b"BAD"), 1),
+            valid[:10] + b"\x01" + valid[11:],  # Local header timestamp.
+            handmade_zip(fixture(), lambda name: ZIP_DEFLATED, level=0),
+        ):
+            self.assertNotEqual(data, valid)
             self.zip.write_bytes(data)
             self.reject_unpack()
         for name in ("../escape.ts", "a/../b.ts", "/absolute.ts", "a\\b.ts", "a//b.ts",
@@ -195,6 +257,7 @@ class OrcaArchive(unittest.TestCase):
             with self.subTest(name=name, mode=mode):
                 self.zip.write_bytes(valid)
                 entry = ZipInfo(name)
+                entry.compress_type = ZIP_DEFLATED
                 entry.external_attr = (mode | 0o644) << 16
                 with ZipFile(self.zip, "a") as package, warnings.catch_warnings():
                     warnings.simplefilter("ignore", UserWarning)
@@ -202,11 +265,45 @@ class OrcaArchive(unittest.TestCase):
                 self.reject_unpack()
         self.assertFalse((self.root / "escape.ts").exists())
 
+    def test_rejects_mixed_or_unsupported_compression(self):
+        for method in (
+            lambda name: ZIP_STORED if name == "README.md" else ZIP_DEFLATED,
+            lambda name: ZIP_DEFLATED if name == "README.md" else ZIP_STORED,
+            lambda name: ZIP_BZIP2,
+        ):
+            self.zip.write_bytes(handmade_zip(fixture(), method))
+            with patch.object(archive, "collect", side_effect=AssertionError("read entries")):
+                self.reject_unpack()
+
+    def test_damaged_streams_fail_cleanly(self):
+        corrupt = bytearray(archive.build_zip(fixture()))
+        corrupt[data_offset(corrupt, "LICENSE")] = 0x07  # Reserved DEFLATE block type.
+        overrun = declare_sizes(handmade_zip(fixture()), "worker.ts", 100_000, 100_000)
+        for data in (corrupt, overrun):
+            self.zip.write_bytes(data)
+            result = subprocess.run(
+                [sys.executable, "-B", archive.__file__, "unpack", self.zip, self.out, VERSION],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Orca archive failed.", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertFalse(self.out.exists())
+
+    def test_understated_size_does_not_inflate_whole_stream(self):
+        data = archive.build_zip({**fixture(), "assets/big.js": b"x" * (32 * 1024 * 1024)})
+        self.zip.write_bytes(declare_sizes(data, "assets/big.js", uncompressed=1))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.reject_unpack()
+        self.assertLess(tracemalloc.get_traced_memory()[1], 8 * 1024 * 1024)
+
     def test_listing_limits(self):
         (self.source / "extra.ts").write_bytes(b"x" * 1024 * 1024)
         archive.pack(self.source, self.zip, VERSION)
-        self.zip.unlink()
         with patch.object(archive, "MAX_BYTES", 1024 * 1024):
+            self.reject_unpack()  # The limit covers expanded bytes, not the smaller ZIP.
+            self.zip.unlink()
             self.reject_pack()
         files = fixture()
         for i in range(2000 - len(files)):

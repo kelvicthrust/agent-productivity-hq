@@ -41,6 +41,16 @@ The universal manifest and directory entry must declare exactly `storage:own`, `
 An archive mismatch or failed smoke test stops publication. The ZIP goes to GitHub Releases
 with its checksum. Only the CLI and Paseo tarballs go to npm.
 
+The universal panel and browser dashboard keep separate entry points. The panel loads shared
+libraries, styles and fonts from the embedded client. Packing fails if the two builds disagree
+on any shared file. Keep the entire extracted directory together, including `host/`.
+
+The release ZIP uses DEFLATE with a fixed level, entry order, timestamps and permissions.
+Compare repeated builds with the same Python and zlib toolchain. The release unpacker verifies
+the exact ZIP bytes by rebuilding it and still accepts the original uncompressed format.
+If another zlib build produces a different stream, repeat verification with the packer's
+toolchain. Never replace the published ZIP with a locally recompressed copy.
+
 To rehearse locally on Apple Silicon, use a clean checkout with pinned dependencies, Python 3.11+
 and Orca installed. Use a fresh output directory for each build. Run from the project root.
 

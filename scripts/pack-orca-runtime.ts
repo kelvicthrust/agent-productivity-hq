@@ -4,6 +4,7 @@ import { createRequire, isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { build } from 'vite';
+import { orcaClientAssets } from './pack-orca-assets.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { listMigrations } from '../src/server/db/migrate.ts';
 import {
@@ -165,20 +166,34 @@ export async function packOrcaRuntime(outDir: string): Promise<void> {
   // The panel build owns outDir. Never overlay a stale, redirected or partial host.
   if (!lstatSync(outDir).isDirectory()) throw new Error('Expected an Orca output directory.');
   mkdirSync(host, { mode: 0o700 });
+  const assets = orcaClientAssets(false);
   await build({
     root,
+    ...assets,
     configFile: join(root, 'vite.config.ts'),
     configLoader: 'runner',
     mode: 'production',
     base: '/',
     envDir: false,
     logLevel: 'warn',
-    build: { outDir: join(app, 'dist/client'), sourcemap: false, emptyOutDir: false },
+    build: {
+      ...assets.build,
+      outDir: join(app, 'dist/client'),
+      sourcemap: false,
+      emptyOutDir: false,
+    },
   });
 
   execFileSync(
     process.execPath,
-    [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.paseo.json', '--outDir', app],
+    [
+      join(root, 'node_modules/typescript/bin/tsc'),
+      '-p',
+      'tsconfig.paseo.json',
+      '--removeComments',
+      '--outDir',
+      app,
+    ],
     { cwd: root, stdio: 'inherit' },
   );
   const notices = await bundleVendor(vendor);

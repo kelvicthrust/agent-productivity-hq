@@ -1,6 +1,7 @@
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { build } from 'vite';
+import { build, type Plugin } from 'vite';
+import { orcaClientAssets, sharedOrcaAssets } from './pack-orca-assets.ts';
 import pkg from '../package.json' with { type: 'json' };
 import template from '../plugins/orca-agent-productivity/manifest.json' with { type: 'json' };
 import { validateSshTarget } from '../src/shared/orca-request.ts';
@@ -60,7 +61,8 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
     worker = worker.replaceAll(marker, () => JSON.stringify(value));
   }
 
-  await buildOrcaPanel(outDir, host, universal);
+  const shared = universal ? sharedOrcaAssets() : undefined;
+  await buildOrcaPanel(outDir, host, universal, shared?.plugin);
   copyFileSync(join(root, 'LICENSE'), join(outDir, 'LICENSE'));
   copyFileSync(join(root, 'src/shared/orca-request.ts'), join(outDir, 'orca-request.ts'));
   writeFileSync(join(outDir, 'worker.ts'), worker);
@@ -96,19 +98,23 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
     }
     const { packOrcaRuntime } = await import('./pack-orca-runtime.ts');
     await packOrcaRuntime(outDir);
+    shared?.verify(outDir);
   }
   writeFileSync(join(outDir, 'orca-plugin.json'), JSON.stringify(manifest, null, 2) + '\n');
 }
 
-export async function buildOrcaPanel(outDir: string, host = '', universal = true) {
+export async function buildOrcaPanel(outDir: string, host = '', universal = true, share?: Plugin) {
   // Use the dashboard's production build and license notices, with all URLs local to the panel.
+  const assets = universal ? orcaClientAssets(true) : {};
   await build({
+    ...assets,
+    plugins: share ? [share] : [],
     root,
     mode: 'orca',
     base: './',
     define: { __HQ_ORCA_HOST__: JSON.stringify(host), __HQ_UNIVERSAL__: JSON.stringify(universal) },
     logLevel: 'warn',
-    build: { outDir, sourcemap: false },
+    build: { ...assets.build, outDir, sourcemap: false },
   });
 }
 
