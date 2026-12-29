@@ -33,7 +33,7 @@ To check the production output, run `pnpm run build` and then `pnpm run preview`
 | Header, footer, theme  | `src/components/Header.astro`, `src/components/Footer.astro`, `src/styles/theme.css`               |
 | Install command, links | `src/data/links.ts` for external links and `src/data/paths.ts` for site pages and assets           |
 | Paseo screenshots      | `public/images/`, copied from `plugins/paseo-agent-productivity/assets/`                           |
-| Orca screenshot        | `public/images/orca-overview.png`, a 1200 × 882 Overview capture with synthetic data               |
+| Orca screenshots       | `public/images/orca-overview.png` and `public/images/orca-hq.png`, captured with synthetic data    |
 | What's new             | Generated. Edit `docs/releases/vX.Y.Z.md`, never `src/content/docs/whats-new.md`                   |
 
 Copy must match the README, the setup guide, the Paseo plugin overview and the [Antigravity support scope](../product/antigravity-support.md).
@@ -42,7 +42,9 @@ Label every sample session or number as sample data, and keep invented metrics, 
 Keep the Orca install button on [Install Agent HQ in Orca](../delivery/setup.md#install-agent-hq-in-orca)
 until the community listing is verified. Link to the project's GitHub Releases page for folder installs.
 Check the published version, ZIP and checksums before linking to a specific download.
-When recapturing Overview, use synthetic records and keep the selected Mac mini visible in the header.
+Use synthetic records and a generic machine name when recapturing the Orca panel. Show the local
+dashboard first. Keep platform requirements with installation and remote access in its own section.
+Check the Git URL in `src/data/links.ts` against the published plugin repository before updating it.
 
 `scripts/generate.mjs` builds What's new from every `docs/releases/v*.md`, newest first. It stops the build
 when a note is malformed, links to a relative path, or the root `package.json` version has no note.

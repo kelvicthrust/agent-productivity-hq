@@ -59,9 +59,9 @@ The viewer checks its saved pairing, installation, device and account identity. 
 SSH build pins a destination at build time.
 
 The universal worker advertises `fleet: true` in its status. A `machines` request returns
-the local Mac and user-paired environments with names and opaque IDs scoped to that panel.
+the local machine and user-paired environments with names and opaque IDs scoped to that panel.
 The names come from local inventory before any remote probes. If inventory fails,
-`incomplete` is true and the local Mac is still available.
+`incomplete` is true and the local machine is still available.
 
 - `summary` accepts only an offered ID. It starts a separate read for that machine, using
   its bootstrap day and timezone and a single-day `GET /api/overview` with default filters.
@@ -78,7 +78,7 @@ To avoid a second challenge and signed operation, the viewer can sign one of two
 startup queries. Only the private worker interprets them. The service sees the ordinary
 `GET /api/bootstrap` followed by at most one read, only after setup and authorization.
 
-- `GET /api/bootstrap?orca=card` reads the day’s Overview on the data Mac and adds only
+- `GET /api/bootstrap?orca=card` reads the day’s Overview on the host and adds only
   the projected `orcaCard` fields to the reply. The viewer checks the reporting date,
   timezone and fields before handing the summary to the panel.
 - `GET /api/bootstrap?orca=dashboard` can include the initial `GET /api/hq` roster in
@@ -112,7 +112,7 @@ uses the same exclusive Serve ownership and teardown checks on both machines.
 
 If the viewer was reinstalled and has no saved selection, a different key can use the same
 challenge and callback protocol for the existing grant's exact host, viewer and owner.
-The data Mac checks the active protected grant and the exact viewer again before replacing the
+The host checks the active protected grant and the exact viewer again before replacing the
 key. A failed proof cannot replace the old key. A successful replacement invalidates outstanding
 challenges and requires a new signed bootstrap. Revocation stops pending recovery. Neither the
 old key alone nor a matching device name authorizes a replacement.
@@ -121,10 +121,10 @@ Manual pairing instead uses a signed bootstrap and owner confirmation of the fin
 Neither path dispatches a dashboard request before a grant is committed. Each operation uses a fresh challenge
 and an Ed25519 signature scoped to version, host, viewer and validated request. The worker
 checks the current protected grant before dispatch. Revoke clears the enable flag and invalidates
-the encrypted record independently. Existing live grants must be revoked on the data Mac.
+the encrypted record independently. Existing live grants must be revoked on the host.
 The browser port and control socket are never forwarded.
 On a remote ChatGPT connect the service reuses an existing Codex sign-in or requests
-`chatgptDeviceCode` through the data Mac’s Codex app server. A fresh offer uses the existing
+`chatgptDeviceCode` through the host’s Codex app server. A fresh offer uses the existing
 `device` response shape. Browser input and headers cannot select the remote path.
 
 ### Native Paseo reports
@@ -1313,7 +1313,7 @@ paths:
         Starts a provider-owned flow. github: if `gh` is signed in, returns {mode: existing}; else if a GitHub App client ID
         is saved, starts the device flow and returns userCode + verificationUri (server polls GitHub at its interval);
         else 422 github_app_required. chatgpt (owner choice P4): Codex app-server account/login/start returns authUrl
-        (browser) for local login. Remote Orca requests a device code on the named data Mac.
+        (browser) for local login. Remote Orca requests a device code on the named host.
         claude: 422. Use POST /api/accounts/claude/plan-limits/check to check limits with the current Claude Code sign-in.
       parameters: [ { name: account, in: path, required: true, schema: { type: string, enum: [github, chatgpt, claude] } }, { name: X-Agent-Productivity-Request, in: header, required: true, schema: { type: string, const: "1" } } ]
       responses:

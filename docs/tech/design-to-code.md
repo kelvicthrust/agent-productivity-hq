@@ -347,10 +347,10 @@ These settle the items Design handed to Tech Spec (DESIGN.md › Open decisions 
 
 ## Orca machine overview
 
-The universal Orca panel opens on **Machines**. The compact layout keeps this Mac first
-and gives each paired Mac one independent card. Machine names stay visible during loading.
+The universal Orca panel opens on **Machines**. The compact layout keeps **This Mac** first
+and gives each paired host one independent card. Machine names stay visible during loading.
 The two-column sidebar expands to one row of metrics in a wider panel. Today and the
-last successful sync use the data Mac’s reporting timezone. The dashboard and Setup share
+last successful sync use the selected host’s reporting timezone. The dashboard and Setup share
 the same machine selector. Its small button fits the current name and chevron. The Astryx
 popover uses the same surface as Filters, wraps long names and marks the current machine
 with a check and the selection tint. On narrow panels the selector takes priority over the
@@ -359,8 +359,8 @@ the current machine closes the popover without restarting the dashboard.
 
 To check the experience, run `pnpm exec playwright test test/e2e/orca-machines.spec.ts`.
 Use the same synthetic data for light and dark mode at 320, 390 and 1200 pixels. Include
-a slow Mac alongside ready machines, a missing plugin, partial coverage, a failed summary,
+a slow host alongside ready machines, a missing plugin, partial coverage, a failed summary,
 keyboard selection, remote-to-local switching, reconnect, Setup and access management.
-Verify that the header identifies the active Mac and old figures disappear on a switch.
+Verify that the header identifies the active machine and old figures disappear on a switch.
 The extra screen and selector are specific to Orca. The browser and Paseo retain their
 existing dashboard entry points.

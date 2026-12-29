@@ -43,7 +43,8 @@ Each raster carries its origin in a PNG text chunk (`impeccable embed-prompt --r
 | `public/favicon.png`                | Copy of `plugins/paseo-agent-productivity/assets/logbook.png`, the logbook mark             |
 | `public/images/paseo-hq.png`        | Copy of `plugins/paseo-agent-productivity/assets/hq.png`, invented sessions                 |
 | `public/images/paseo-hq-mobile.png` | Copy of `plugins/paseo-agent-productivity/assets/hq-mobile.png`, invented sessions          |
-| `public/images/orca-overview.png`   | 1200 × 882 capture of Overview in the Orca panel, synthetic data with Mac mini selected     |
+| `public/images/orca-overview.png`   | 1200 × 882 capture of Overview in Orca with sample data                                     |
+| `public/images/orca-hq.png`         | 390 × 880 capture of the narrow Orca panel with sample sessions                             |
 | `public/og.png`                     | 1200 × 630 Chromium capture of the built home page hero in the light theme, sample sessions |
 
 Recapture `og.png` after a visible change to the hero, and recopy the Paseo screenshots when the plugin's screenshots change.

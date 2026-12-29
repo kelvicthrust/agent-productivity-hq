@@ -39,6 +39,11 @@
   "pictures": {
     "public/images/paseo-hq.png": ["plugins/paseo-agent-productivity/assets/hq.png"],
     "public/images/paseo-hq-mobile.png": ["plugins/paseo-agent-productivity/assets/hq-mobile.png"],
+    "public/images/orca-hq.png": [
+      "src/client/app/AppBar.tsx",
+      "src/client/features/hq/",
+      "design-system/DESIGN.md"
+    ],
     "public/images/orca-overview.png": [
       "src/client/app/AppBar.tsx",
       "src/client/features/overview/",

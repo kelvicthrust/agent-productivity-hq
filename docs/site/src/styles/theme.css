@@ -1062,7 +1062,8 @@ main:has(.missing-page) .site-footer {
   .review-top {
     padding-inline: 12px;
   }
-  .install-panel .copy-chip:has(code) {
+  .install-panel .copy-chip:has(code),
+  .orca-showcase .copy-chip {
     align-items: flex-start;
     flex-direction: column;
   }

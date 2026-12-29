@@ -1,4 +1,5 @@
 ---
+import CopyButton from './CopyButton.astro';
 import { links } from '../data/links';
 import { assets } from '../data/paths';
 ---
@@ -7,9 +8,8 @@ import { assets } from '../data/paths';
   <section class="site-width paseo-hero" aria-labelledby="_top">
     <div class="paseo-pitch">
       <div class="paseo-title" aria-hidden="true">Agent HQ<br /> for Orca</div>
-      <p>Check what merged and which agents need you from Orca Desktop. Open this Mac’s dashboard or see your Mac mini’s work from your laptop.</p>
-      <p>If your release has no Orca ZIP, build the <a href={`${links.setup}#try-the-orca-development-panel`}>development preview</a> from source.</p>
-      <a href={`${links.setup}#install-agent-hq-in-orca`} class="site-button primary">Orca install guide</a>
+      <p>Open Agent HQ from the Orca sidebar. See which agents need an answer, what merged this week, and where your tokens went.</p>
+      <a href={`${links.setup}#install-agent-hq-in-orca`} class="site-button primary">Get it for Orca</a>
     </div>
 
     <figure class="paseo-screenshot">
@@ -17,8 +17,25 @@ import { assets } from '../data/paths';
         <div class="window-buttons" aria-hidden="true"><span></span><span></span><span></span></div>
         <span>Orca</span>
       </div>
-      <img src={assets.orca} width="1200" height="882" alt="Agent HQ Overview in Orca with Mac mini selected in the dashboard header." fetchpriority="high" />
-      <figcaption>Overview with sample data · Mac mini selected</figcaption>
+      <img src={assets.orca} width="1200" height="882" alt="Overview in Orca showing merged pull requests, recorded tokens and sessions for the week." fetchpriority="high" />
+      <figcaption>Overview with sample data</figcaption>
+    </figure>
+  </section>
+
+  <section class="showcase-section site-width paseo-features" aria-labelledby="plugin-adds">
+    <div class="section-copy">
+      <h2 id="plugin-adds">What the plugin adds</h2>
+      <ul class="feature-list">
+        <li><strong>Live agents.</strong> Open the illustrated HQ to see who’s working and who’s waiting. The Sessions list puts conversations that need you first.</li>
+        <li><strong>Orca workspaces.</strong> HQ adds Orca titles and workspace names to matching sessions. Agents without a match appear under <strong>Orca activity</strong> and don’t add to your usage totals.</li>
+        <li><strong>Pull requests and sessions.</strong> Connect GitHub and open a merged PR in <strong>Delivery</strong> to see which sessions HQ could link to it and why.</li>
+        <li><strong>Usage by provider.</strong> Compare recorded tokens across Codex, Claude Code and the Antigravity CLI. Open <strong>Usage</strong> to see the sessions behind the numbers.</li>
+        <li><strong>One shared history.</strong> Already using HQ from Terminal or Paseo? Use the same version and data folder to pick up where you left off.</li>
+      </ul>
+    </div>
+    <figure class="paseo-phone">
+      <img src={assets.orcaHq} width="390" height="880" alt="A narrow HQ panel showing a waiting agent, its helper reading, and another agent editing." loading="lazy" decoding="async" />
+      <figcaption>Sample sessions in the Orca sidebar</figcaption>
     </figure>
   </section>
 
@@ -26,50 +43,36 @@ import { assets } from '../data/paths';
     <div>
       <h2 id="install-plugin">Install Agent HQ</h2>
       <ol class="setup-steps">
-        <li>Use Orca Desktop 1.4.316 or later on each Apple Silicon Mac. One Mac needs no pairing or Tailscale. For remote use, first pair the mini in Orca on your laptop using its direct Tailscale address or full MagicDNS name. Use untagged Macs on the same Tailscale account with MagicDNS and private HTTPS sharing enabled.</li>
-        <li>Look for an Orca ZIP on <a href={links.releases}>GitHub Releases</a>. Verify <code>kelvicthrust-orca-agent-productivity-hq-X.Y.Z.zip</code> against that release’s <code>SHA256SUMS</code> before extracting it. Stop on a missing checksum or mismatch. If your release has no ZIP, <a href={`${links.setup}#try-the-orca-development-panel`}>build from source</a> with Node.js 26+ and pnpm 11.25.0.</li>
-        <li>In Orca, choose <strong>Settings → Plugins → Add plugin → From a folder</strong>. Choose <code>Agent-HQ</code> from the ZIP or <code>dist/orca-universal</code> from a source build. Use the same build on both Macs. Approve <strong>Full access</strong> only if you trust the build and the paired Mac to manage this dashboard.</li>
+        <li>In Orca Desktop 1.4.316 or later on a Mac with Apple silicon, open <strong>Settings → Plugins → Add plugin → From a Git URL</strong>.</li>
+        <li>Paste this URL and choose <strong>Install</strong>.
+          <div class="copy-chip hero-command">
+            <code id="orca-url">{links.orcaPlugin}</code>
+            <CopyButton target="orca-url" label="Copy the Orca plugin URL" />
+          </div>
+        </li>
+        <li id="first-launch">Review the permissions, then open <strong>Agent HQ</strong> in the sidebar and select <strong>This Mac</strong>. If Setup opens, review the sources and choose <strong>Finish setup</strong>. You can connect GitHub later.</li>
       </ol>
+      <a class="text-link" href={`${links.setup}#install-agent-hq-in-orca`}>Read the setup guide for ZIP installs and updates <span aria-hidden="true">→</span></a>
     </div>
     <div class="runtime-note">
       <h3>What Full access means</h3>
-      <p>Orca runs the plugin’s worker with your macOS account’s permissions on each Mac. Approve Orca’s <strong>Full access</strong> prompt only for a build you trust. Orca supplies the runtime.</p>
-      <p>Workspace and agent read permissions let HQ show live agent titles, workspace names and status on the selected dashboard. An authorized viewer can see these labels, which may contain personal text. HQ keeps them in memory and skips Orca chat history.</p>
-      <p>If the guide lists a community install, check that it comes from <code>kelvicthrust/orca-agent-hq</code> or Orca’s community mirror of that repository. Stop if the publisher or source differs or you see duplicate installs.</p>
-      <p>On a fresh setup, the mini can automatically grant one eligible laptop full dashboard access after both Macs verify each other. That includes account setup, reviews, refresh, settings and reset on the mini.</p>
+      <p>Orca supplies the runtime and runs the plugin with your account’s permissions. Only approve <strong>Full access</strong> if you trust <code>kelvicthrust/orca-agent-hq</code>.</p>
+      <p>HQ reads agent titles, workspace names and status from Orca. It keeps these details in memory and skips Orca chat history. Titles can contain personal text.</p>
     </div>
   </section>
 
-  <section class="showcase-section site-width paseo-access" aria-labelledby="first-launch">
+  <section class="showcase-section site-width paseo-access" aria-labelledby="remote-access">
     <div>
-      <h2 id="first-launch">First launch</h2>
-      <p>Open <strong>Agent HQ</strong> to see this Mac first, followed by each paired data Mac. Each card shows today’s sessions, tokens by provider, merged PRs and the last successful sync. Pick a ready machine while the others load.</p>
-      <p>Keep Orca running on each data Mac. Opening the panel can verify several data Macs independently. Each data Mac remembers one viewer. To keep it private, open <strong>Manage access</strong> on that Mac and turn off automatic access or revoke access.</p>
-      <p>Select the mini’s card for its dashboard. Open the machine menu in the header to switch Macs or return to <strong>All machines</strong>. A checkmark identifies the current Mac.</p>
-      <p>If Setup opens, confirm the Mac in the header before connecting accounts. Review the local agent records, optionally connect GitHub and choose <strong>Finish setup</strong>. Open <strong>HQ</strong> for live Orca activity. It works automatically without configuring Paseo.</p>
+      <h2 id="remote-access">Run agents elsewhere?</h2>
+      <p>Local use needs no pairing or Tailscale. If you use Orca remotely, install the same build on the paired host. Each card shows today’s sessions, tokens by provider, merged PRs and last sync.</p>
+      <p>Select a card to open that dashboard. Use the name at the top to switch or return to <strong>All machines</strong>. History stays where the agents run.</p>
+      <a class="text-link" href={`${links.setup}#remote-access`}>Set up remote access with Tailscale <span aria-hidden="true">→</span></a>
     </div>
     <div>
-      <h3>Check the Mac in the header</h3>
-      <p>Look for the mini’s name in the dashboard header and check a familiar project in <strong>Overview</strong>. Your history stays on the selected Mac. Terminal, Paseo and Orca can share its HQ data folder, which defaults to <code>~/Library/Application Support/agent-productivity</code>.</p>
-      <p>If the mini goes offline, leave it selected. HQ retries when it returns. Check whether a change took effect before trying again. Select <strong>This Mac</strong> for the laptop’s own records.</p>
-    </div>
-  </section>
-
-  <section class="showcase-section site-width paseo-install" aria-labelledby="reinstall">
-    <div>
-      <h2 id="reinstall">Reinstall on your laptop</h2>
-      <ol class="setup-steps">
-        <li>Keep the existing Orca connection and leave access enabled on the mini.</li>
-        <li>Install the same build from the same source on the same laptop. Open Agent HQ. The two Macs verify the new installation automatically.</li>
-        <li>Check the mini’s name and a familiar project in <strong>Overview</strong>. If verification stops, check Keychain and private Tailscale HTTPS. The laptop needs port 44691 briefly. <a href={`${links.setup}#reinstall-on-the-same-viewing-mac`}>Check the connection</a></li>
-      </ol>
-    </div>
-    <div class="runtime-note">
-      <h3>How to stop sharing</h3>
-      <p>Choose <strong>Revoke access</strong> on the mini. Removing the laptop copy alone leaves access enabled. After revocation, reinstalling cannot restore access. If HQ can’t confirm removal of the private route, keep Orca open and choose <strong>Check route removal</strong>.</p>
-      <p>To deliberately grant access again after revoking it, see <a id="pair-manually" href={`${links.setup}#pair-manually`}>manual setup</a>.</p>
-      <p><strong>Switching from a folder install to a community release?</strong> Revoke access on the mini, wait for private route removal, then disable the folder plugin on both Macs. The community plugin has separate storage. Select the Mac and verify access again. Keep your dashboard history in place and never copy plugin secrets.</p>
-      <p>Updates from the same source keep your grants. Update both Macs to the same release.</p>
+      <h3>Who can manage your dashboard?</h3>
+      <p>When the cards load, a paired host can automatically give one verified device on your Tailscale account full dashboard access. That includes live titles, account connections, settings and reset.</p>
+      <p>On the host, open <strong>Manage access</strong> to turn off automatic access or revoke an existing grant. Removing the plugin on the viewing device alone leaves access in place.</p>
+      <p id="reinstall"><a href={`${links.setup}#update-or-switch-sources`}>Update or switch installation sources</a> · <a id="pair-manually" href={`${links.setup}#pair-manually`}>Pair manually</a></p>
     </div>
   </section>
 </div>
