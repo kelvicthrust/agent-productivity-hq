@@ -91,7 +91,7 @@ The optional `hasRetainedData` field reports whether the database currently has 
 that source.
 
 Provider-side effects happen only on an explicit owner action:
-- the ChatGPT sign-in signs Codex in on the data Mac (owner choice P4). Remote Orca uses
+- the ChatGPT sign-in signs Codex in on the host running HQ (owner choice P4). Remote Orca uses
   [Codex's device-code flow](https://developers.openai.com/codex/app-server/) when there is
   no eligible existing sign-in. The panel shows the code during the active login only.
   Codex owns the provider exchange and credential storage on that Mac.

@@ -57,8 +57,8 @@ bash scripts/check-orca-release.sh "$zip" dist/orca-universal /Applications/Orca
 Use `--smoke` in place of `--offline` to run the extracted embedded service with isolated data.
 Before approving a release, exercise the [user installation steps](setup.md#install-agent-hq-in-orca)
 on clean profiles and upgrade a folder install. Remove and reinstall the viewing copy while the
-test data Mac retains its grant. Verify the selected Mac, a remote report, one refresh, restart
-and recovery after sleep without any HQ pairing prompt. Revoke on the test data Mac and confirm
+test host retains its grant. Verify the selected host, a remote report, one refresh, restart
+and recovery after sleep without any HQ pairing prompt. Revoke on the test host and confirm
 that reinstalling the viewer cannot restore access. Confirm the same data folder still has one collector.
 Do not disturb an active grant for this test. Record the commit, version, ZIP checksum and
 Orca content hash. On failure retain the original files and fix the candidate before publishing.
@@ -86,7 +86,7 @@ before each submission.
 4. With publication approval, push the reviewed branch and matching `vX.Y.Z` tag to that repository
    and add its `orca-plugin` topic. Check the directory status at
    `https://orca.dev/plugins/kelvicthrust/orca-agent-hq`. Verify the community listing, publisher,
-   install on both Macs and a subsequent update before linking directly from the site.
+   install on the host and viewer and a subsequent update before linking directly from the site.
    If indexing fails, keep the verified ZIP available and inspect the directory status.
    Use a new version for changed bytes. Do not advertise a directory listing before it exists.
 

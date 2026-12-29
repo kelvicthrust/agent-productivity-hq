@@ -69,7 +69,7 @@ import { pages } from '../data/paths';
           <li>HQ stores recorded usage metrics and session metadata on the Mac that runs it.</li>
           <li>HQ reads conversation text in memory and keeps it out of stored records.</li>
           <li>The dashboard serves on loopback only. In Paseo, clients allowed to manage that Mac’s Paseo daemon can also read and manage its HQ data.</li>
-          <li>In Orca, your history stays on the selected Mac. A verified laptop can read and manage that dashboard over a private Tailscale connection.</li>
+          <li>In Orca, history stays where your agents run. A verified remote viewer can read and manage the dashboard over a private Tailscale connection.</li>
         </ul>
       </div>
       <div>
@@ -112,10 +112,10 @@ import { pages } from '../data/paths';
         <p>Antigravity sessions appear under Unknown repo and aren't linked to PRs or used in Work Review. In HQ and Paseo, live Antigravity agents and their CLI subagents appear as rabbits with their recorded model when available, and weekly limits appear when a Paseo Antigravity quota source is on. <a href={links.antigravitySupport}>Read the Antigravity support details</a></p>
       </details>
       <details><summary>Does HQ show delegated verification runs?</summary><p>Yes. When a Claude Code, Codex or Paseo agent starts a delegated Codex verification run, HQ shows it nested under that agent, labelled Verification, while it works and for a minute after it ends. The run reports only its progress, model and folder; HQ keeps nothing about it.</p></details>
-      <details><summary>Do I need Paseo?</summary><p>Terminal works on its own. Paseo adds the sidebar view, live agent relationships and workspace badges.</p></details>
+      <details><summary>Do I need Paseo?</summary><p>Terminal and Orca each work on their own. Paseo adds the sidebar view, live agent relationships and workspace badges.</p></details>
       <details>
         <summary>Can I use HQ in Orca?</summary>
-        <p>Yes. Use a release with an Orca ZIP or build the development preview from source. Select the card for this Mac or a paired Mac. Use the machine name at the top to switch dashboards. For a paired Mac mini, a fresh setup can grant full dashboard access automatically after both Macs verify each other. That includes settings and reset. Choose <strong>Revoke access</strong> on the mini to stop sharing. <a href={pages.orca}>See setup and access in Orca</a></p>
+        <p>Yes. Open Agent HQ in the Orca sidebar to see live agents, workspace names, merged PRs and recorded usage. You can work locally or switch to a paired host. <a href={pages.orca}>Explore Agent HQ for Orca</a></p>
       </details>
       <details><summary>Which Macs does HQ run on?</summary><p>Run it on the Apple Silicon Mac that holds your agent activity.</p></details>
       <details><summary>What is a linked PR?</summary><p>A Codex or Claude Code session that names a pull request or commit supplies evidence. Activity in the same repo within 48 hours before a merge may appear as a suggestion you can confirm or undo. Each PR counts once, and tokens stay with their sessions.</p></details>

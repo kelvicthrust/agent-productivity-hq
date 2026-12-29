@@ -83,153 +83,188 @@ checkout with the same settings. Run `pnpm build` again after client changes.
 
 ## Install Agent HQ in Orca
 
-Use the same **Agent HQ** build on both Macs. It contains the dashboard, its local service and
-the Orca worker. Orca Desktop 1.4.316 or later supplies the runtime. Use Apple Silicon macOS
-and matching builds. To keep a local dashboard private, open **Manage access** and turn off
-automatic access or revoke existing access. Select the **This Mac** card for local reports.
+Open the illustrated HQ from the Orca sidebar to see which agents need an answer. You can
+also review token usage, merged pull requests and Work Review without leaving Orca.
 
-### Install the same build on both Macs
+**Requirements** · Orca Desktop 1.4.316 or later on a Mac with Apple silicon. Orca supplies
+the runtime. Local use needs no pairing, Tailscale, SSH or separate Node.js installation.
 
-For a single Mac, skip to step 2. Pairing and Tailscale are only needed for remote access.
+1. In Orca, open **Settings → Plugins → Add plugin → From a Git URL**.
+2. Paste the plugin URL and choose **Install**.
 
-1. On the viewing Mac, pair the data Mac in Orca. Use a direct Tailscale address or full
-   MagicDNS name for the pairing. Both devices must be online, untagged Macs owned by the same
-   Tailscale account. Use the desktop Tailscale app with MagicDNS and HTTPS enabled and
-   permission to use private Serve. Port 44691 must be available on the data Mac and, for
-   automatic setup, briefly on the viewing Mac.
-   A relay or tunnel that hides the peer identity cannot be selected automatically.
-2. Use **one** of the installation methods below on each Mac. Packaged installs need no separate helper,
-   Node.js installation or SSH setup.
-3. Approve only a build you trust. Its Full access
-   Node worker runs under your macOS account. It uses its own Orca storage for the selection and
-   encrypted plugin secrets for device approval. Keep Orca enabled on the data Mac.
+   ```text
+   https://github.com/kelvicthrust/orca-agent-hq
+   ```
 
-The universal plugin requests **Read workspaces** (`workspace:read`) and **Read agents** (`agent:read`).
-Orca may ask you to approve the updated plugin on each Mac. This installation prompt is separate
-from the existing dashboard connection. Keep the same installation source when updating.
+3. Review Orca’s prompt and approve only a build you trust. The plugin requests
+   **Read workspaces** (`workspace:read`) and **Read agents** (`agent:read`). Its Full access
+   Node worker runs under your macOS account. It keeps your selection in its own Orca storage
+   and device approvals in encrypted plugin secrets.
+4. Open **Agent HQ** in the sidebar and select **This Mac**. If Setup opens, review the sources
+   HQ found and choose **Finish setup**. You can connect GitHub later.
+5. Open **HQ** for live activity or **Overview** for recorded usage and merged PRs.
+
+Live Orca activity needs no account or extra setup.
+HQ matches agents to recorded sessions by provider and session ID, and lists unmatched agents
+separately. Neither list adds tokens, sessions or merges to your reports. HQ shows titles,
+workspace labels and current status, which can contain personal text. An approved remote viewer
+can see them too. This feature keeps those details in memory, skips Orca chat history and leaves
+the machine cards unchanged. If some workspaces can’t be checked, HQ shows what it has and tries
+again while the dashboard is open.
+
+To keep this dashboard private, open **Manage access** and turn off automatic access or revoke
+existing access.
 
 ### Choose an installation source
 
-- **Orca directory** — When the community listing is available, search for **Agent HQ**
-  in Orca’s plugin settings. Verify the publisher is `kelvicthrust` and the source is
-  `kelvicthrust/orca-agent-hq`. Orca can serve the listing through its community mirror. Use the same version on both Macs.
-- **Release ZIP** — On [GitHub Releases](https://github.com/kelvicthrust/agent-productivity-hq/releases),
-  choose a version that includes `kelvicthrust-orca-agent-productivity-hq-VERSION.zip` and
-  `SHA256SUMS`. Earlier releases, including v1.8.0, have no Orca ZIP. In the download directory,
-  run `shasum -a 256 kelvicthrust-orca-agent-productivity-hq-VERSION.zip` with the actual version.
-  Compare the result with that filename’s line in `SHA256SUMS`. Stop on any mismatch.
+The Git URL above is the main way to install. These are the other options.
+
+- **Release ZIP** — Available from release 1.9.0 onward. On
+  [GitHub Releases](https://github.com/kelvicthrust/agent-productivity-hq/releases), download
+  `kelvicthrust-orca-agent-productivity-hq-VERSION.zip` and `SHA256SUMS` from the same release.
+  In the download directory, run
+  `shasum -a 256 kelvicthrust-orca-agent-productivity-hq-VERSION.zip` with the actual version.
+  Compare the result with that filename’s line in `SHA256SUMS`. Stop if they don’t match.
   Unzip it, then select **Settings → Plugins → Add plugin → From a folder → Agent-HQ**.
   The folder contains `orca-plugin.json`.
-- **Source checkout** — If no packaged version is available, see
+- **Orca directory** — If Agent HQ is available in the community directory, search for
+  **Agent HQ** in Orca’s plugin settings. Verify the publisher is `kelvicthrust` and the source
+  is `kelvicthrust/orca-agent-hq`. Orca can serve the listing through its community mirror.
+- **Source checkout** — To build it yourself, see
   [Try the Orca development panel](#try-the-orca-development-panel).
+
+### Remote access
+
+Skip this section if you work locally. For remote work, the **host** runs your agents and keeps
+their history. The **viewer** is where you open the host’s dashboard. Each device must meet the
+[plugin requirements](#install-agent-hq-in-orca).
+
+**A verified viewer gets full dashboard access.** This includes account setup, settings, reviews,
+refresh and reset. Verification can start on its own. Read
+[how automatic access works](#open-a-remote-dashboard) before you connect.
+
+<a id="install-the-same-build-on-both-macs"></a>
+
+#### Connect a viewer to a host
+
+1. Check the connection requirements.
+   - The host and viewer are online, untagged devices owned by the same Tailscale account.
+   - Both use the desktop Tailscale app with MagicDNS and HTTPS enabled and permission to use
+     private Serve.
+   - Port 44691 is available on the host and, for automatic setup, briefly on the viewer.
+2. On the viewer, pair the host in Orca. Use a direct Tailscale address or full MagicDNS name.
+   A relay or tunnel that hides the peer identity can’t be selected automatically.
+3. Install the same version from the same source on both, using the
+   [Git URL](#install-agent-hq-in-orca) or [another source](#choose-an-installation-source).
+   Approve only a build you trust. Orca may ask you to approve an updated plugin on each. This
+   installation prompt is separate from the dashboard connection.
+4. Keep Orca running with HQ enabled on the host.
+
+<a id="open-the-dashboard-on-the-viewing-mac"></a>
+
+#### Open a remote dashboard
+
+Open **Agent HQ** on the viewer. You can leave the host’s panel closed.
+
+1. Find **This Mac** first, followed by your paired Orca servers. A spinner means the card is still
+   loading. Each card uses its own reporting day and shows root sessions, recorded tokens by
+   provider, merged PRs authored by you and the last successful source sync. GitHub coverage can
+   overlap across dashboards. Missing data stays distinct from zero.
+2. Select the host’s card to open its HQ. You can finish setup there even if your viewer
+   has never collected data. Confirm the host’s name and a familiar project in **Overview**.
+3. Use the machine name at the top to switch directly or return to **All machines**. Settings,
+   account sign-ins, refresh and reset affect the selected host. If a remote fails to load,
+   HQ keeps that error with the remote. Choose **This Mac** for the viewer’s own dashboard.
+
+**Automatic connection grants full dashboard access** when the cards load. Each new host with no
+outgoing Orca pairings, prior selection or prior grant can privately verify a viewer with the same
+Tailscale owner. The viewer checks the specific Orca pairing and briefly answers a private HTTPS
+check. The host grants access to the first viewer to complete verification, even if other
+eligible devices are online. A viewer can use several hosts, but each host remembers only one viewer.
+
+To keep access off across restarts, open **Manage access** on the host. Choose
+**Turn off automatic access** before verification or **Revoke access** afterward. To connect
+again, [pair manually](#pair-manually).
+
+<a id="reinstall-on-the-same-viewing-mac"></a>
+
+#### Reinstall on the same viewer
+
+Leave Agent HQ on the host and keep the existing Orca connection. Install the same build
+from the same source on the viewer, accept Orca’s installation prompt if shown and open HQ.
+The host checks the new installation through Orca and private Tailscale HTTPS. With access still
+enabled on the host for this viewer, it reconnects without a separate HQ prompt.
+Confirm the host’s name and a familiar project in **Overview**.
+
+If verification stops, check that the host is still connected in Orca, both copies match,
+Keychain is unlocked and the viewer can briefly use private HTTPS on port 44691. Leave the
+host’s access enabled while troubleshooting. If the host is asleep, HQ retries when it wakes.
+Removing the viewer’s copy alone does not end its permission. To end access, use **Revoke access**
+on the host. Reinstalling on the viewer cannot undo that decision.
+
+#### Pair manually
+
+Use these steps only to grant access after withdrawal or authorize a different device.
+Before switching viewers, open Agent HQ on the host and select the machine name if the dashboard
+is open. Choose **Revoke access** for the previous viewer, or **Turn off automatic access**
+if the host is waiting for verification. Wait for sharing to stop.
+
+1. On the host, open **Agent HQ → Manage access → Share this Mac’s dashboard**. If the dashboard is
+   already open, select the machine name in its top bar first. Choose **Pair with** for your viewer.
+2. Within 15 minutes, open **Agent HQ** on the viewer. Pick the host if several hosts are
+   available. Compare the two fingerprints yourself. Only if they match, select
+   **Approve and remember** on the host. Prior approvals for a different plugin do not transfer.
+3. Check the machine name in the top bar and open **Overview**. Compare a known project on the host.
+   **Refresh**, account setup, reviews, hook settings and reset all affect the host. A remote ChatGPT
+   connection first checks the host’s existing sign-in and can use the provider’s device flow.
+   Keep provider codes private. The viewer never needs a copy of the host’s database.
+
+The host starts or reuses its private service on demand. Connecting remotely grants the approved
+viewer the dashboard’s full actions. It does not expose the browser listener. Keep port 4317 private.
+The grant survives a restart. To remove it, select **Revoke access** on the host. Closing the
+panel or removing a pairing on the viewer does not delete the host’s approval. Revoke before
+uninstalling the host’s plugin. If withdrawal can’t be verified, keep Orca open and choose
+**Check route removal**. This check does not revoke a remembered grant.
+
+If the host sleeps, leave it selected. HQ retries when the connection returns. A failed write may
+have completed, so check the latest state before repeating it. For incompatible versions, update
+both copies. A different device cannot inherit the previous viewer’s permission.
+To see local records, choose the **This Mac** card.
 
 ### Update or switch sources
 
-An ordinary update under the same plugin identity keeps the selection and grants. Update both
-copies to the same build. If you switch between a folder and the published plugin, first **Revoke access** on the
-data Mac, or turn off automatic access while it is waiting. Wait for private route removal,
-then disable the old copy on both Macs. Install the new copy on both. Only one Agent HQ
-installation should be enabled on each Mac. The new identity has separate Orca storage and
-verifies access again. Your existing HQ data directory stays on the data Mac.
-Never copy plugin secrets or delete your dashboard history to migrate.
+An ordinary update under the same plugin identity keeps the selection and grants. Keep the same
+installation source when updating. If you use remote access, update the host and viewer to the
+same build.
 
-### Reinstall on the same viewing Mac
-
-Leave Agent HQ on the data Mac and keep the existing Orca connection. Install the same build
-from the same source on the laptop, accept Orca’s installation prompt if shown and open HQ.
-The mini checks the new installation through Orca and private Tailscale HTTPS. With access still
-enabled on the mini for this laptop, the laptop reconnects without a separate HQ prompt.
-Confirm the mini’s name and a familiar project in **Overview**.
-
-If verification stops, check that the mini is still connected in Orca, both copies match,
-Keychain is unlocked and the laptop can briefly use private HTTPS on port 44691. Leave the
-mini’s access enabled while troubleshooting. If the mini is asleep, HQ retries when it wakes.
-Removing the laptop copy alone does not end its permission. To end access, use **Revoke access**
-on the data Mac. Reinstalling on the laptop cannot undo that decision.
-
-### Open the dashboard on the viewing Mac
-
-Pair each data Mac in Orca on the viewing Mac first. Install the same HQ build on each
-and keep Orca running. Open **Agent HQ** on the laptop. You can leave the data Mac’s panel closed.
-
-1. Find **This Mac** first, followed by your paired Orca servers. A spinner means that Mac is still
-   loading. Each card uses its own reporting day and shows root sessions, recorded tokens by
-   provider, merged PRs authored by you and the last successful source sync. GitHub coverage can
-   overlap across Macs. Missing data stays distinct from zero.
-2. Select the mini’s card to open the mini’s HQ. You can finish setup there even if your laptop
-   has never collected data. Confirm the Mac name and a familiar project in **Overview**.
-3. Use the Mac name at the top to switch directly or return to **All machines**. Settings,
-   account sign-ins, refresh and reset affect the selected machine. If a remote fails to load,
-   HQ keeps that error with the remote. Choose the laptop’s own card for its local dashboard.
-
-Open **HQ** to see live Orca activity from the selected Mac. No account or separate setup is
-needed for this feature. HQ matches agents to recorded sessions by provider and session ID.
-It lists unmatched agents separately. Neither list adds tokens, sessions or merges to your reports.
-
-The authorized viewer can see titles, workspace labels and current status. Labels can contain
-personal text. This feature keeps those details in memory, skips Orca chat history and leaves
-the machine cards unchanged. If some workspaces cannot be checked, HQ keeps showing the
-available data and tries again while the dashboard is open.
-
-**Automatic connection grants full dashboard access** when the cards load, including account
-setup, settings, reviews, refresh and reset. Each fresh data Mac with no outgoing Orca pairings,
-prior selection or prior grant can verify a same-owner Mac privately. The laptop checks the
-specific Orca pairing and briefly answers a private HTTPS check. Each data Mac grants access
-to the first viewer to complete verification. Additional eligible machines may be online.
-A laptop can use several data Macs, but each data Mac remembers only one viewer.
-
-On each data Mac, open **Manage access** and choose **Turn off automatic access** before verification
-or **Revoke access** afterward to keep it off across restarts. To connect again after withdrawal,
-use manual pairing. For a reinstall on the same laptop, follow the
-[automatic recovery steps](#reinstall-on-the-same-viewing-mac).
-
-### Pair manually
-
-Use these steps only to grant access after withdrawal or authorize a different physical Mac.
-Before switching laptops, open Agent HQ on the mini and select the Mac name if the dashboard
-is open. Choose **Revoke access** for the previous laptop, or **Turn off automatic access**
-if the mini is waiting for verification. Wait for sharing to stop.
-
-1. On the Mac mini, open **Agent HQ → Manage access → Share this Mac’s dashboard**. If the dashboard is
-   already open, select the Mac name in its top bar first. Choose **Pair with** your MacBook.
-2. Within 15 minutes, open **Agent HQ** on the MacBook. Pick the mini if several Macs are
-   available. Compare the two fingerprints yourself. Only if they match, select
-   **Approve and remember** on the mini. Prior approvals for a different plugin do not transfer.
-3. Check the Mac name in the top bar and open **Overview**. Compare a known project on the mini.
-   **Refresh**, account setup, reviews, hook settings and reset all affect that Mac. A remote ChatGPT
-   connection first checks the mini’s existing sign-in and can use the provider’s device flow.
-   Keep provider codes private. The dashboard never needs a copy of the mini’s database on the viewer.
-
-The mini starts or reuses its private service on demand. Connecting remotely grants the approved
-viewer the dashboard’s full actions. It does not expose the browser listener. Keep port 4317 private.
-The grant survives a restart. To remove it, select **Revoke access** on the data Mac. Closing the
-panel or removing a pairing on the viewer does not delete the mini’s approval. Revoke before
-uninstalling the data Mac’s plugin. If withdrawal cannot be verified, keep Orca open and choose **Check route removal**.
-This check does not revoke a remembered grant.
-
-If the mini sleeps, leave it selected. HQ retries when the connection returns. A failed write may
-have completed, so check the latest state before repeating it. For incompatible versions, update
-both copies. A different physical Mac cannot inherit the previous laptop’s permission.
-To see local records, choose the **This Mac** card.
+Before switching between the Git URL, a folder or the directory listing, choose **Revoke access**
+on any host that shares its dashboard, or turn off automatic access while it is waiting. Wait for
+private route removal, then disable the old copy everywhere you installed it. Install the new
+copy. Enable only one Agent HQ installation on each device. Folder and directory installations have
+separate Orca storage. A new plugin identity verifies access again. Your existing HQ data
+directory stays in place. Never copy plugin secrets or delete your dashboard
+history to migrate.
 
 ### Try the Orca development panel
 
 For a source build, use Node.js 26 or newer and pnpm 11.25.0 on Apple Silicon. In the root of
 a trusted checkout, install the pinned dependencies with `pnpm install --frozen-lockfile`
-and run `pnpm pack:orca` once. Install `dist/orca-universal` using **From a folder** on each Mac.
-Copy the entire built folder privately to the viewing Mac. Follow the same access and
-verification steps above.
+and run `pnpm pack:orca` once. Install `dist/orca-universal` using **From a folder**. For
+[remote access](#remote-access), copy the entire built folder privately to the viewer, install
+it there too and follow the same access and verification steps.
 
 ### Legacy helper builds
 
 The following instructions apply only to explicit `--local-helper` and `--ssh` builds.
-Install the **host helper** on the Apple Silicon Mac that holds the agent history. Install the
-**panel** in Orca Desktop 1.4.274 or later on the Mac where you look at HQ. For example, a
-Mac mini can hold the data while a MacBook shows the panel. Selecting a paired workspace in
-Orca does not move an installed panel's worker to that workspace. See
+Install the **host helper** on the Apple Silicon host that holds the agent history. Install the
+**panel** in Orca Desktop 1.4.274 or later where you want to view HQ. This can be the host
+itself or a separate viewer. Selecting a paired workspace in Orca does not move an installed
+panel's worker to that workspace. See
 [Orca's worker documentation](https://github.com/stablyai/orca/blob/v1.4.316/docs/reference/plugin-authoring.md).
 
-#### Prepare the data Mac
+<a id="prepare-the-data-mac"></a>
+
+#### Prepare the host
 
 Use the account that runs the agents. Stop a foreground checkout or older exclusive dashboard
 using its own controls. Use matching builds for all installed clients. From the repository root
@@ -251,25 +286,25 @@ starts or reuses the service on demand. No Terminal window needs to stay open.
 
 #### Choose the right panel
 
-- **Viewing HQ on the data Mac** — Run `pnpm pack:orca --local-helper` and install `dist/orca`.
-- **Viewing HQ from another Mac** — On the data Mac, run
-  `pnpm pack:orca --ssh owner@mac-mini.example.ts.net` with your actual macOS short username and
+- **Viewing HQ on the host** — Run `pnpm pack:orca --local-helper` and install `dist/orca`.
+- **Viewing HQ from a separate viewer** — On the host, run
+  `pnpm pack:orca --ssh owner@host.example.ts.net` with your actual macOS short username and
   full [Tailscale MagicDNS name](https://tailscale.com/kb/1081/magicdns). Transfer the complete
-  `dist/orca-remote` folder privately to the viewing Mac. Do not install the local build on the viewing
-  Mac. The remote bundle contains the destination and username. Keep it private.
+  `dist/orca-remote` folder privately to the viewer. Do not install the local build on the
+  viewer. The remote bundle contains the destination and username. Keep it private.
 
-For remote access both Macs need Tailscale. Use an existing SSH login to the data Mac.
-On the viewing Mac, first confirm the server's host key against a trusted fingerprint on the data
-Mac and make sure a normal key-based login works. Test the same noninteractive path the panel uses,
+For remote access, the host and viewer both need Tailscale. Use an existing SSH login to the host.
+On the viewer, first confirm the server's host key against a trusted fingerprint on the host
+and make sure a normal key-based login works. Test the same noninteractive path the panel uses,
 substituting your destination.
 
 ```sh
-ssh -F /dev/null -T -a -x -o BatchMode=yes -o StrictHostKeyChecking=yes -o ClearAllForwardings=yes owner@mac-mini.example.ts.net 'scutil --get ComputerName'
+ssh -F /dev/null -T -a -x -o BatchMode=yes -o StrictHostKeyChecking=yes -o ClearAllForwardings=yes owner@host.example.ts.net 'scutil --get ComputerName'
 ```
 
-The response should identify the data Mac. The worker uses the default SSH identities or an
+The response should identify the host. The worker uses the default SSH identities or an
 available SSH agent. It ignores SSH configuration files and cannot answer a password or host-key
-prompt. Keep the SSH keys on the viewing Mac. Do not forward port 4317, expose it through
+prompt. Keep the SSH keys on the viewer. Do not forward port 4317, expose it through
 Tailscale Serve, or copy the database. An unreachable host produces an error without a local fallback.
 
 #### Install and verify a legacy panel
@@ -277,15 +312,15 @@ Tailscale Serve, or copy the database. An unreachable host produces an error wit
 1. In Orca Desktop, open **Settings → Plugins → Add plugin → From a folder**. Choose the built
    folder containing `orca-plugin.json`. Review the destination in the description. The Node worker
    runs with your account's full access and requests no extra Orca capabilities. Only install a
-   build you trust. Anyone able to use it can manage HQ on the selected Mac.
+   build you trust. Anyone able to use it can manage HQ on the selected host.
 2. Open **Agent HQ** in the right sidebar. On the remote build, check the **HQ host** name.
    Open **About** to see the full host. All references to “this machine” in that panel mean the
-   data Mac. Setup, refresh, reset and settings changes apply there.
-3. Compare a known active agent or a saved report with the same view on the data Mac. If Setup
+   host. Setup, refresh, reset and settings changes apply there.
+3. Compare a known active agent or a saved report with the same view on the host. If Setup
    appears unexpectedly, check the username, folder and version before continuing. For ChatGPT,
-   HQ checks the data Mac's existing Codex sign-in. A fresh remote connection uses
+   HQ checks the host's existing Codex sign-in. A fresh remote connection uses
    [Codex device sign-in](https://developers.openai.com/codex/auth/#login-on-headless-devices).
-   Open the provider link, confirm the data Mac and enter the displayed code yourself. Never
+   Open the provider link, confirm the host and enter the displayed code yourself. Never
    share it. Your account or workspace must allow device login. Local usage works without it.
 4. If the connection fails, check the SSH test above, matching helper version, Node path and
    selected folder. Use **Retry** when the host is available. Closing the panel discards navigation
@@ -299,7 +334,7 @@ A Terminal launch keeps it running.
 
 Developers can run `pnpm test:e2e test/e2e/orca.spec.ts` with the project browser installed.
 The browser test simulates Orca and the helper transport. After building both archives with
-`pnpm pack:cli` and `pnpm pack:paseo`, run `pnpm test:orca-package` on the data Mac to check
+`pnpm pack:cli` and `pnpm pack:paseo`, run `pnpm test:orca-package` on the host to check
 all six local startup orders with isolated data. Run `pnpm test:orca-package --embedded` after `pnpm pack:orca` to test the embedded service using Orca Desktop. Verify the physical connection separately.
 
 ## Connect Work Review
@@ -340,7 +375,7 @@ start in either order under the same macOS account. Use the same private data fo
 source environment for both. The service that starts first supplies the source locations.
 
 The **Weekly subscription quota** card uses Paseo's reports when available. **Check Codex directly**
-and **Check Claude Code directly** use the provider's existing sign-in on the selected Mac. The
+and **Check Claude Code directly** use the provider's existing sign-in on the selected host. The
 result stays available in the managed session. For Antigravity, the card shows the current weekly
 model-group windows from the host's configured Paseo quota source. If Paseo has no current
 reading, the card shows **Plan limits unavailable** for Antigravity. Quota percentages and
