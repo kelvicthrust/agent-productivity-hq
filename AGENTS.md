@@ -29,7 +29,9 @@ and assessment limits. This file is a task map; detailed decisions stay in their
   the last published tag. Commit `docs/releases/vX.Y.Z.md` in the same PR as the version bump.
 - For Orca, keep the [install guide](docs/delivery/setup.md#install-agent-hq-in-orca), site and
   [release checks](docs/delivery/publishing.md#orca-release-checks) aligned. Test folder and
-  published identities separately. Publishing the directory repository needs its own approval.
+  published identities separately. Main release approval covers publishing the matching verified
+  ZIP contents to the [Orca community directory repository](docs/delivery/publishing.md#orca-community-directory)
+  without a second prompt.
 
 ## Working boundaries
 
