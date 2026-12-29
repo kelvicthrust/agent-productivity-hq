@@ -8,7 +8,7 @@ This record covers the public **showcase site** in `docs/site` only. The dashboa
 Engineers who run Codex, Claude Code, or Antigravity, often inside Paseo or Orca, and reach the site from a
 teammate's link or a search. Within one screen they should know what Agent Productivity HQ is and how to get it.
 By the end of the home page they should have copied the install command, opened the Paseo plugin or found
-the Orca install guide. The site shows the product. The README and setup guide stay the reference.
+the Orca plugin listing. The site shows the product. The README and setup guide stay the reference.
 
 ## Scope
 
@@ -19,7 +19,7 @@ the Orca install guide. The site shows the product. The README and setup guide s
 - **Agent HQ for Orca** (`/orca/`) uses the Paseo page layout to show live agents, workspace
   context, delivery and usage before installation. Use a local first launch and explain Full access.
   Treat remote viewing as optional. Link to setup for connection requirements, recovery and revocation.
-  Keep the install button on the setup guide until the community listing is verified.
+  Link the install button to the Orca community listing. Keep Git and ZIP instructions available as alternatives.
 - **What's new** (`/whats-new/`) comes from `docs/releases/`.
 
 ## Constraints

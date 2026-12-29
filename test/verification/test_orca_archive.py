@@ -76,6 +76,25 @@ def source_fixture():
     }
 
 
+def png(width=1600, height=1000):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IEND", b"")
+
+
+COVER = {"path": "images/hq.png", "alt": "Illustrated rooms with agent statuses"}
+SCREENSHOT = {"path": "images/overview.png", "alt": "PRs, recorded tokens and sessions"}
+MEDIA = {"cover": COVER, "screenshots": [SCREENSHOT]}
+
+
+def listing_fixture(media=MEDIA):
+    manifest = json.dumps({**MANIFEST, **media}).encode()
+    return {**fixture(), "orca-plugin.json": manifest,
+            "images/hq.png": png(), "images/overview.png": png()}
+
+
 def release_fixture(version, repository, source=False):
     files = {**fixture(), **(source_fixture() if source else {})}
     files = {name: data.replace(VERSION.encode(), version.encode()) for name, data in files.items()}
@@ -357,6 +376,64 @@ class OrcaArchive(unittest.TestCase):
                 else:
                     files[name] = data
                 self.zip.write_bytes(archive.build_zip(files))
+                self.reject_unpack()
+
+    def test_listing_images_round_trip(self):
+        files = listing_fixture()
+        # The size limit is inclusive.
+        files["images/hq.png"] += bytes(1024 * 1024 - len(png()))
+        self.write(files)
+        archive.pack(self.source, self.zip, VERSION)
+        archive.unpack(self.zip, self.out, VERSION)
+        self.assertEqual(self.unpacked(), files)
+
+    def test_listing_requires_media_and_both_images(self):
+        complete = listing_fixture()
+        cases = [{k: v for k, v in complete.items() if k != name}
+                 for name in ("images/hq.png", "images/overview.png")]
+        cases.append({**complete, "orca-plugin.json": fixture()["orca-plugin.json"]})
+        cases.append({**fixture(), "images/hq.png": png()})
+        cases.append({**fixture(), "images/overview.png": png()})
+        cases.append({**fixture(), "orca-plugin.json": complete["orca-plugin.json"]})
+        for media in (
+            {}, {"cover": COVER}, {"screenshots": [SCREENSHOT]},
+            {**MEDIA, "cover": None},
+            {**MEDIA, "cover": SCREENSHOT},
+            {**MEDIA, "cover": "images/hq.png"},
+            {**MEDIA, "cover": {"path": COVER["path"]}},
+            {**MEDIA, "cover": {**COVER, "url": "https://example.invalid/hq.png"}},
+            {**MEDIA, "cover": {**COVER, "path": "./images/hq.png"}},
+            {**MEDIA, "cover": {**COVER, "alt": " "}},
+            {**MEDIA, "cover": {**COVER, "alt": 1}},
+            {**MEDIA, "screenshots": SCREENSHOT},
+            {**MEDIA, "screenshots": []},
+            {**MEDIA, "screenshots": [SCREENSHOT, SCREENSHOT]},
+            {**MEDIA, "screenshots": [{**SCREENSHOT, "path": COVER["path"]}]},
+            {**MEDIA, "screenshots": [{**SCREENSHOT, "alt": ""}]},
+        ):
+            cases.append(listing_fixture(media))
+        for index, files in enumerate(cases):
+            with self.subTest(index=index):
+                self.zip.write_bytes(archive.build_zip(files))
+                self.reject_unpack()
+
+    def test_rejects_invalid_listing_images(self):
+        valid = png()
+        for data in (
+            b"", b"not a png", b"\x00" + valid[1:], valid[:32],
+            valid.replace(b"IHDR", b"tEXt"), png(1000, 1600), png(1599, 1000), png(1600, 1001),
+            valid + bytes(1024 * 1024 + 1 - len(valid)),
+        ):
+            for name in ("images/hq.png", "images/overview.png"):
+                with self.subTest(name=name, size=len(data), start=data[:24]):
+                    self.zip.write_bytes(archive.build_zip({**listing_fixture(), name: data}))
+                    self.reject_unpack()
+
+    def test_rejects_other_png_paths(self):
+        for name in ("hq.png", "images/other.png", "images/HQ.png", "images/hq.PNG",
+                     "images/nested/hq.png", "assets/hq.png", "host/images/hq.png"):
+            with self.subTest(name=name):
+                self.zip.write_bytes(archive.build_zip({**listing_fixture(), name: png()}))
                 self.reject_unpack()
 
     def test_filesystem_rejections(self):

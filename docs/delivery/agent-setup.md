@@ -1,7 +1,8 @@
 # Set up Agent Productivity HQ
 
-If the user wants **Orca**, follow [Install Agent HQ in Orca](setup.md#install-agent-hq-in-orca)
-instead of launching a browser. Confirm where the agents run. Verify the package, ask for
+If the user wants **Orca**, use [Agent HQ in the Orca plugin directory](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq).
+Confirm where the agents run and follow the [Orca setup guide](setup.md#install-agent-hq-in-orca).
+Verify the publisher `kelvicthrust` and plugin ID `kelvicthrust.agent-productivity-hq`, ask for
 approval at Orca’s install prompt, and check a known project in **Overview**. If they also want
 [remote access](setup.md#remote-access), check the host’s name on the viewer. Never switch to
 local records to work around a failed remote connection. Report the installation source, version
