@@ -1,3 +1,0 @@
-{
-  "theme": "SENTINEL_THEME_c0ffee",
-}

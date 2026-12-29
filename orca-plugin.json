@@ -1,0 +1,49 @@
+{
+  "manifestVersion": 2,
+  "id": "agent-productivity-hq",
+  "name": "Agent HQ",
+  "description": "View this Mac and paired Macs in Agent HQ. Each data Mac can automatically grant one verified viewer on your Tailscale account full dashboard access.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.316"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "universal.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "hq",
+        "title": "Agent HQ",
+        "icon": {
+          "path": "M6 20a3 3 0 0 1 0-6h14V3H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h6M9 7v3M15 7v3M15 15v7l2-2 2 2v-7"
+        },
+        "entry": "index.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "sharing",
+        "text": "Agent HQ",
+        "icon": "activity"
+      }
+    ]
+  },
+  "version": "1.9.3",
+  "repository": "https://github.com/kelvicthrust/agent-productivity-hq",
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ]
+}

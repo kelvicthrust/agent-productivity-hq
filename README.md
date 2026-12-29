@@ -1,242 +1,67 @@
-# Agent Productivity HQ
+# Agent HQ for Orca
 
-[![npm version](https://img.shields.io/npm/v/@kelvicthrust/paseo-agent-productivity-hq?logo=npm)](https://www.npmjs.com/package/@kelvicthrust/paseo-agent-productivity-hq)
+Open Agent HQ in the Orca sidebar to see which agents need an answer. Review merged pull requests, explore recorded token usage and generate a Work Review without leaving Orca.
 
-Agent Productivity HQ is a private dashboard for your AI coding work. See which agents are busy, find the conversations that need your attention, and review what made it into your GitHub projects. Track recorded usage from Codex, Claude Code, and the Antigravity CLI. See which Codex and Claude Code sessions were involved in a change when HQ can make the connection.
+## Install and open
 
-![Agent Productivity HQ Overview showing weekly merged pull requests, Codex and Claude Code usage, and weekly plan limits](docs/images/overview.jpg)
+Use Orca Desktop 1.4.316 or later on a Mac with Apple silicon. Orca provides the runtime. Local use requires no additional account, pairing or Tailscale.
 
-_Overview with synthetic data._
+1. In Orca, open **Settings → Plugins → Add plugin → From a Git URL**.
+2. Paste the plugin URL and choose **Install**.
 
-## What it supports
+   ```text
+   https://github.com/kelvicthrust/agent-productivity-hq
+   ```
 
-- **Codex, Claude Code, and Antigravity** show recorded usage from the Mac running HQ. See which models and sessions used the most tokens, the units AI tools use to measure text they process or generate. For live Antigravity sessions, Paseo supplies status and model names when available.
-- **GitHub** shows merged changes from the projects you choose to track. Open a change to see the agent sessions HQ can link to it and the evidence behind each link.
-- **ChatGPT and Claude subscriptions** can show how much of your plan limit you’ve used and when it resets, where your provider reports it.
-- **Orca Desktop** brings HQ into your sidebar. See live agent titles, workspace names and status alongside your usage and pull request reports. [Install Agent HQ in Orca](docs/delivery/setup.md#install-agent-hq-in-orca)
-- **Paseo** opens the illustrated HQ, setup, and reports inside Paseo. It supplies live agent
-  activity, relationships between agents, and weekly plan limits when available.
+3. Approve only a build you trust. The plugin’s Full access worker runs as your macOS user.
+4. Open **Agent HQ** and select the **This Mac** card. If Setup opens, review the sources HQ found and choose **Finish setup**.
+5. Open **Overview** to see recorded usage. Connect GitHub to include merged pull requests.
 
-HQ keeps its collected usage data on the Mac that runs your agents. You choose which accounts and
-projects to connect. Anyone with permission to manage Paseo on that Mac can also see its HQ data
-and manage its connections.
+To keep this dashboard private, open **Manage access** and turn off automatic access or revoke existing access.
 
-## Getting started
+You can also install from a ZIP, available from release 1.9.0 onward. Download the Orca ZIP and `SHA256SUMS` from the same [GitHub release](https://github.com/kelvicthrust/agent-productivity-hq/releases). Run `shasum -a 256` on the ZIP and compare the result with its line in `SHA256SUMS`. Stop if they don’t match. Unzip it and choose **Settings → Plugins → Add plugin → From a folder → Agent-HQ**.
 
-Use the Apple Silicon Mac that runs your agents. You can ask an agent to install and open HQ, run one command in Terminal, or open it from Paseo or Orca. [Quick start](#quick-start)
+## See your agents
 
-### First launch (Setup)
+Open **HQ** to see live agent titles, workspace names and status. It uses Orca’s **Read workspaces** and **Read agents** permissions, with no extra setup. These labels may include personal text, and an approved remote viewer can see them too. HQ keeps this information in memory and skips chat history. Agents without an exact session match appear separately and add nothing to usage totals.
 
-1. Open HQ and review the activity sources it found on the Mac that runs your agents.
-2. To see merged changes, connect GitHub and choose the projects you want to track. You can add this connection and optional subscription reports later.
-3. Choose **Finish setup**. Paseo opens the illustrated HQ and the standalone dashboard opens
-   **Overview**. Use **Sources & repos** whenever you want to change what HQ tracks.
+## Claude Code activity and settings
 
-You can finish Setup and explore local activity before connecting an account.
+HQ reads local Claude Code session logs to report activity and recorded tokens. The Orca plugin does not read Claude Code sign-in credentials from Keychain or disk, or request subscription limits from Anthropic. When Orca starts the shared HQ service, direct Claude plan checks are also unavailable to browser and Paseo clients using that service.
 
-## Quick start
+**Know when Claude Code needs you** is optional. On the selected host, HQ reads the user-level `settings.json` in the folders specified by `$CLAUDE_CONFIG_DIR`, or in `~/.claude` and `~/.config/claude` by default. Opening HQ leaves those settings unchanged. A verified remote viewer can also manage these settings on the host.
 
-### Ask an agent to install HQ
+1. In **Sources & repos**, open **What will change** to review the files, five event hooks and command.
+2. Choose **Turn on** to add HQ’s entries. HQ preserves unrelated settings and hooks, keeps a one-time `settings.json.agent-productivity-backup` beside the file and installs its event script in the HQ data folder’s `claude-hooks/` directory. The script sends session and task status to HQ on loopback. **Repair** updates HQ’s entries and files.
+3. Choose **Turn off** before uninstalling to remove HQ’s entries, script and registry. The backup stays in place. HQ stops if it cannot edit the settings safely.
 
-Paste this prompt into Codex, Claude Code, or another agent that can run commands on your Mac. The guide tells it how to check the Mac, open HQ, and give you the browser address or the Terminal command if it needs you to run it. [Agent setup guide](docs/delivery/agent-setup.md)
+If you see **Remove old status line**, restore your previous setting as shown, then verify removal. HQ can clean up its old files after verification. The plugin ships no status-line installer or shell wrapper.
 
-```text
-Install and open Agent Productivity HQ on the Mac that holds my agent activity. Follow https://raw.githubusercontent.com/kelvicthrust/agent-productivity-hq/main/docs/delivery/agent-setup.md and give me the dashboard URL.
-```
+## Remote access
 
-For Orca, use this prompt instead.
+If you run agents elsewhere, the **host** runs the agents and stores their history. The **viewer** opens the remote dashboard. Both must meet the plugin requirements.
 
-```text
-Install Agent HQ in Orca and open my local dashboard. Follow https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/setup.md#install-agent-hq-in-orca. Verify the source and version. Ask before installing or changing access. Confirm that HQ opens, or tell me what blocked setup.
-```
+1. Check that the host and viewer are untagged devices on the same Tailscale account, with MagicDNS, private HTTPS and Serve available.
+2. Pair the host in Orca on the viewer, using its direct Tailscale address or full MagicDNS name.
+3. Install the same version from the same source on both. Keep Orca running with HQ enabled on the host.
+4. Open **Agent HQ** on the viewer and select the host’s card. Check its name and a familiar project in **Overview**.
 
-### Open it yourself
+Each card shows today’s sessions, recorded tokens by provider, merged PRs and last sync. Use the machine name at the top to switch or return to **All machines**. Check the name before changing settings.
 
-| Launch method | Before you start                                                                                                                                                             | Open the dashboard                                              |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Terminal      | Use an Apple Silicon Mac with [Node.js and npm](#node-compatibility). [Use a downloaded archive](docs/delivery/setup.md#run-a-release-archive-with-npx)                      | `npx --yes @kelvicthrust/agent-productivity-hq`                 |
-| Paseo         | Use Paseo 0.20.0 or later and install [Agent HQ from the Paseo plugin directory](https://paseo.sh/plugins/kelvicthrust/agent-productivity) on the Mac that runs your agents. | Select that Mac in Paseo and click **Agent HQ** in the sidebar. |
-| Orca          | Use Orca Desktop 1.4.316+ on Apple Silicon. [Install Agent HQ](docs/delivery/setup.md#install-agent-hq-in-orca)                                                              | Open **Agent HQ** in the sidebar and select **This Mac**.       |
+See the [remote access and recovery guide](https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/setup.md#remote-access) for ports, manual pairing and troubleshooting.
 
-In Orca, open **HQ** to see who’s waiting for an answer. Open **Overview** for your week in
-sessions, recorded tokens and merged PRs. Orca supplies the runtime. You can use HQ locally
-without Tailscale or pairing. Orca uses local Claude Code session logs for activity and tokens.
-It skips Claude subscription checks. [Optional event hooks](docs/delivery/setup.md#let-claude-code-tell-hq-when-it-needs-you-optional)
-can tell you when a session needs an answer.
+## Access and removal
 
-If you run agents elsewhere, [set up remote access](docs/delivery/setup.md#remote-access).
-A verified viewer can automatically get full dashboard access, including live titles, settings and
-reset. Use **Manage access** on the host to turn off automatic access or revoke a grant.
+Verification can start automatically on a new, eligible host. A verified viewer gets full access, including reports, account connections, refresh, settings and reset. The viewer briefly answers a private verification request, and the host shares only over private Tailscale HTTPS. Orca stores your Mac selection and protects the device key and grant in its encrypted plugin storage.
 
-The Terminal command opens HQ in your browser. If needed, copy the address it prints into your browser. [Downloadable releases](https://github.com/kelvicthrust/agent-productivity-hq/releases/latest)
+Each host grants access to one verified viewer. To stop sharing, choose **Revoke access** on the host, or turn off automatic access before verification. Removing the plugin from the viewer does not withdraw access.
 
-In Paseo, a fresh installation opens Setup. After setup, **Agent HQ** opens the illustrated HQ.
-The Paseo sidebar shows **Needs your answer** for pending questions or approvals and
-**Action needed** for live Lavish reviews waiting for feedback and explicit workflow handoffs,
-with Paseo desktop and mobile notifications even while background work or a foreground review poll continues. [Workspace badge setup](docs/delivery/setup.md#show-workflow-handoffs-in-the-paseo-sidebar)
+To reinstall on the same viewer, keep the Orca connection and the host’s existing permission. Install the same build, then open Agent HQ. The host and viewer verify the replacement automatically.
 
-In Paseo, choose **Open full dashboard** to open HQ in your browser using the host owner's
-Tailscale account. Use **Sources & repos → Open owner settings** and the Mac owner's unlock code
-to reset HQ or change Claude Code settings.
-[Paseo setup guide](docs/delivery/setup.md#open-agent-hq-from-paseo-desktop)
+Revoke access before you remove the host’s plugin or switch installation sources. If you installed from the previous repository, follow the [source change guide](https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/setup.md#update-or-switch-sources). Disable the old copy everywhere you installed it. Folder and directory installations have separate Orca storage.
 
-## HQ: your agents at work
+## Review the code
 
-Open **HQ** in the dashboard to see what your agents are doing now. Each illustrated room represents a conversation or task. When HQ can identify the main agent and its helpers, they share a room so you can see who is doing what. The **Sessions** list below the illustration puts waiting sessions first.
+The `vX.Y.Z` plugin tag includes the worker TypeScript at the root, the client and shared sources in `source/src/`, and the dependency lockfile in `source/pnpm-lock.yaml`. The panel and browser share libraries and static assets. The readable service and vendor modules are in `host/runtime/app/src/` and `host/runtime/app/vendor/`. To rebuild, use the matching `hq-vX.Y.Z` source tag in the [HQ repository](https://github.com/kelvicthrust/agent-productivity-hq) and follow the [release checks](https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/publishing.md#orca-release-checks).
 
-![Agent Productivity HQ with illustrated rooms for active coding sessions and their agents](docs/images/hq.png)
-
-_HQ with sample sessions._
-
-- **Editing**, **Reading**, and **Running a command** show what an agent is doing. **Idle for…** shows how long it has been inactive.
-- **Needs you** means the source reported a wait. HQ can show the reason, such as a question or permission request, when the source provides it. Return to the original conversation to respond.
-- **May be waiting for you** means recent activity suggests a pause. Check the original conversation to see whether the agent needs anything.
-
-HQ refreshes about every two seconds while the view is open. **A quiet one** means the available sources have no running agents to show. For more precise waiting statuses from Claude Code sessions outside Paseo, you can enable optional reporting in **Sources & repos**. [HQ guide](docs/product/hq.md)
-
-## Using the dashboard
-
-- **Overview** shows what merged this week and how much you used your agents. Change the dates or projects, then open a chart point or switch to **Table** to see the details.
-- **Delivery** lists merged GitHub pull requests. Open one to see the conversations linked to it and review any suggested matches.
-- **Usage** shows how many tokens each tool, project, and conversation used. **Trends** shows changes over time and which models used those tokens.
-- **Sources & repos** shows which sources are available and lets you manage accounts, projects, and collection settings.
-
-In the browser, open **About Agent Productivity HQ** from the app bar to check your version or find release notes and troubleshooting.
-
-### Generate a work update
-
-In **Overview**, choose your date range and select the **Work Review** card to generate your first review or read the full update. Use **Manage review** to open the same period in **Delivery → Work Review**. Generate an update with your existing ChatGPT connection, or turn on automatic weekly refresh there. The same controls are available in both Paseo dashboards, and the card is also on **HQ**. [Work Review setup](docs/delivery/setup.md#connect-work-review)
-
-Choose **Generate with ChatGPT** and review what will be sent. When HQ uses the Mac’s signed-in Codex, OpenAI receives selected session excerpts and PR metadata along with your global Codex instructions and the path of an empty working folder. Check the evidence on a bullet, or use **Copy update** for a team update. Opening saved reviews uses no model allowance. Choose **Regenerate with ChatGPT** to write a new version for the same period. Previous versions remain available in **Delivery → Work Review**.
-
-To refresh the current week automatically, turn on **Keep this week up to date** in **Delivery → Work Review**. This stays on across weeks until you turn it off or disconnect Work Review. While HQ runs, it can send changed evidence to OpenAI using your ChatGPT allowance at most once every six hours. This covers **My PRs**, all repositories, and Codex and Claude Code session evidence.
-
-## Data and compatibility
-
-### What the numbers cover
-
-- **Merged PRs** count once per merge. A linked session’s tokens belong to that session.
-- **Recorded local tokens** come from readable Codex, Claude Code, and Antigravity CLI history on the
-  installation host. The dashboard distinguishes unavailable history from a measured zero and retains
-  imported metrics for up to 366 days. It stores metrics and identifying metadata without storing
-  conversation text.
-- **Antigravity totals** use the input and output counts in retained CLI transcripts. Setup and
-  **Sources & repos** check for those files. Cache reads appear separately when all steps in scope
-  record them. Thinking and cache-write counts are unavailable. Sessions appear under **Unknown repo**.
-  [Antigravity support](docs/product/antigravity-support.md)
-- **Account-reported usage** shows the share of each provider’s weekly plan limit used and when
-  it resets. Claude’s five-hour window appears below its weekly reading. Repository and date
-  filters leave these provider windows unchanged.
-- **Paseo**, when available, adds recorded agent names and relationships. It contributes no tokens.
-  See the [source contracts and limitations](docs/tech/data-and-sources.md#paseo-enrichment).
-
-**Session links.** A Codex or Claude Code session that names a pull request or commit supplies evidence. A session active in the same repository in the 48 hours before a merge may appear as a suggestion. You can confirm or correct the match and use **Undo** to reverse it.
-
-**Optional account reports.** In Paseo, HQ shows the weekly limits that Paseo reports for Codex, Claude Code and Antigravity. When Paseo has no current Codex or Claude Code reading, HQ shows its last saved reading, and **Check Codex directly** or **Check Claude Code directly** reads a fresh one using the provider’s existing sign-in. Antigravity limits appear only when a Paseo Antigravity quota source is on.
-In the standalone dashboard, connect ChatGPT for Codex quota or select **Show Claude plan limits**
-to use your existing Claude Code sign-in, which HQ reads with Apple's `security` tool as Claude Code and Paseo do, so macOS does not ask for Keychain access. After the first successful Claude check, **Refresh** and
-**Refresh all** also update those limits. [ChatGPT reports](docs/tech/data-and-sources.md#chatgpt-account-report) · [Claude reports](docs/tech/data-and-sources.md#claude-account-report)
-
-When Orca starts the shared service, direct Claude checks are unavailable to all clients using it.
-Paseo can still show limits supplied by Paseo.
-
-### Node compatibility
-
-The Terminal and Paseo packages run on Apple Silicon with Node.js 22.16.0 or later in the 22.x line, or stable Node.js 24.0.0 or newer. Paseo checks the host for a compatible version and offers a private runtime download if needed. Orca includes its runtime.
-
-## Run from source
-
-### Requirements
-
-- **Node.js 26 or newer** (manifest range `>=26.0.0`) and **pnpm 11.25.0** for this checkout.
-- Registry access for dependency installation from a fresh checkout.
-- macOS Keychain if you use the GitHub App sign-in. The GitHub CLI is the other sign-in option.
-
-### Install and run
-
-From the repository root, run the following commands.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm start
-```
-
-Open <http://127.0.0.1:4317> when the server prints
-`Agent Productivity HQ is running at http://127.0.0.1:4317`. The server serves the production build from
-`dist/client` on loopback. Stop it with Ctrl+C. To try the dashboard with invented data, use the
-[synthetic preview](#the-synthetic-preview).
-
-The [local setup guide](docs/delivery/setup.md) covers
-[configuration](docs/delivery/setup.md#environment-variables),
-[startup recovery](docs/delivery/setup.md#when-something-is-wrong), and
-[upgrades and rollback](docs/delivery/setup.md#upgrade-and-rollback). If you used Kelvin Agent Crew,
-follow the [cutover guide](docs/delivery/setup.md#move-from-kelvin-agent-crew) to keep the old data
-and configure a fresh installation.
-
-### The synthetic preview
-
-After installing dependencies, run `pnpm preview:seed` and open <http://127.0.0.1:4317>.
-It builds if needed, serves invented data from `.preview-data/`, and uses scripted sources and
-accounts. Use a different `AGENT_PRODUCTIVITY_PORT` if the dashboard is already listening. Keep the
-preview’s data directory separate from your normal installation.
-
-- `pnpm preview:seed --scenario empty` opens first-run Setup with synthetic sources.
-- `pnpm preview:seed --scenario refresh-failed --retry fails-once` exercises retry with retained data.
-- `pnpm preview:seed --scale year` loads a full year of fixture data.
-
-The [preview script](scripts/preview-seed.ts) lists the other scenarios and flags. To seed just a
-fixture database, use `pnpm seed --db <file>`.
-
-## Checks
-
-| Command                                               | What it checks                                                                                                                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm verify`                                         | Dependency pins, types, lint, formatting, token parity, Vitest and production build.                                                                                |
-| `pnpm test:contract`                                  | API response and OpenAPI contracts.                                                                                                                                 |
-| `pnpm pack:orca`, `pnpm test:orca-package --embedded` | Build the universal folder and check six launch orders after packing the CLI and Paseo. See [Orca release checks](docs/delivery/publishing.md#orca-release-checks). |
-| `pnpm test:e2e`                                       | Browser behavior on a production build. Use `--grep @a11y` for keyboard and axe checks or `--grep @responsive` for layout checks.                                   |
-| `pnpm bench`                                          | Server performance budgets on synthetic data. Run separately from the test suite.                                                                                   |
-| `pnpm bench:browser`                                  | Chart redraw and import responsiveness. Read the report verdict for the budget result.                                                                              |
-| `pnpm audit --prod`                                   | Published production dependency advisories. Requires registry access.                                                                                               |
-| `pnpm reconcile`                                      | Compare local Codex and Claude Code counts with ccusage. See the [reconciliation guide](docs/implementation/reconcile.md).                                          |
-| `pnpm experiments:selftest`                           | Run the provider experiment scripts against synthetic fixtures.                                                                                                     |
-| `pnpm check:pins`                                     | Check pinned dependency compatibility.                                                                                                                              |
-| `pnpm format`                                         | Apply Prettier formatting.                                                                                                                                          |
-| `pnpm test:tokens`, `pnpm test:e7`                    | Check token generation and the Astryx/Tailwind bridge.                                                                                                              |
-| `node scripts/capture-fidelity.ts`                    | Compare rendered screens with the design prototype.                                                                                                                 |
-
-The [setup guide](docs/delivery/setup.md#routine-checks) lists the individual routine checks. See
-[package.json](package.json) for the full script list and token parity command.
-
-## Gotchas
-
-- `pnpm dev` serves the Vite client shell. Build and start the dashboard for the complete app with its API.
-  Run `pnpm build` again after changing the client.
-- If the pinned Chromium shell is missing, run `pnpm exec playwright install --only-shell chromium`.
-  See the [browser configuration](playwright.config.ts) and the
-  [browser cache setting](docs/delivery/setup.md#environment-variables).
-- Use the project’s existing Astryx configuration. Running `astryx init` would overwrite its
-  maintained agent guidance.
-- Provider sign-in, real-history attribution, and the synthetic preview have different coverage.
-  The [experiment runbook](docs/implementation/experiments/README.md) and
-  [historical delivery handoff](docs/archive/delivery/handoff.md) record what was exercised and with which revision.
-
-## Design tokens
-
-[design-system/DESIGN.md](design-system/DESIGN.md) defines the tokens. Use the generation and parity
-scripts in [package.json](package.json) to update and check `src/client/theme/generated/`.
-
-## Project context
-
-- [AGENTS.md](AGENTS.md) maps the repository and change checks.
-- [Product brief](PRODUCT.md) and [design brief](DESIGN.md) describe the intended experience.
-- [Architecture](TECH.md), [data and sources](docs/tech/data-and-sources.md), and the
-  [local API](docs/tech/local-api.md) define the technical contracts.
-- The [project archive](docs/archive/README.md) summarizes implementation, design and delivery history.
-- The [implementation evidence map](docs/archive/implementation/candidate-handoff.md) points to milestone
-  checks and historical evidence gaps.
-
-## License
-
-Agent Productivity HQ is available under the [MIT License](LICENSE). Published packages include their third-party notices.
+[License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
