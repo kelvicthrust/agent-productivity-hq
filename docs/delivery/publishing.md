@@ -24,7 +24,7 @@ If a higher-labeled change merges ahead of a stale release PR, **Release** block
 
 1. In the release PR, check that the stable version matches in `package.json`, `packages/cli/package.json`, `plugins/paseo-agent-productivity/package.json`, and both entries in `plugins/paseo-agent-productivity/package-lock.json`. For a manual release PR, update those versions together and include the matching [What's new](#draft-whats-new) Markdown.
 2. Confirm **Check release version** passes before merging the reviewed PR into `main`. The higher version starts the Release workflow and serves as the release signal. Merges that leave the version unchanged skip publication. **Run workflow** still builds archives for testing.
-3. Follow the workflow run. It publishes both packages under `next`, verifies the downloaded bytes from npm, promotes both to `latest`, and tags the tested commit. GitHub uses the reviewed Markdown as the release body and attaches it alongside both tarballs, the Orca ZIP and `SHA256SUMS`. A new npm package version can take several minutes to become downloadable after acceptance.
+3. Follow the workflow run. It publishes both packages under `next`, verifies the downloaded bytes from npm, promotes both to `latest`, and publishes the [source and Orca tags](#orca-community-directory) together. GitHub uses the reviewed Markdown as the release body and attaches it alongside both tarballs, the Orca ZIP and `SHA256SUMS`. A new npm package version can take several minutes to become downloadable after acceptance.
 
 If publishing fails after one package reaches npm, rerun failed jobs to reuse the original artifacts. The workflow reuses a published version only when its integrity matches the original archive. If the artifacts expire or the bytes differ, use a new version. For a GitHub release that already exists, verify its tag and assets before completing it manually.
 
@@ -81,32 +81,53 @@ Orca content hash. On failure retain the original files and fix the candidate be
 
 ### Orca community directory
 
-Use a separate public repository, `kelvicthrust/orca-agent-hq`, because the
-[directory](https://orca.dev/plugins/add) expects a root manifest at a version tag.
-Creating it and publishing to it require separate owner authorization. The main release
-workflow has no cross-repository credentials. Check the
-[listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md)
-before each submission.
+One production release approval covers both tags in `kelvicthrust/agent-productivity-hq`.
+No second approval or cross-repository token is needed. A build-only run never pushes tags.
 
-1. After approval, verify the ZIP and its entry in `SHA256SUMS` against the tested release.
-   Use the release tag's tools. Run `python3 scripts/orca_archive.py unpack "$zip" "$staging" "$version"`
-   with a fresh, absent staging path. The result contains the plugin root, without an extra folder.
-2. In a clean distribution checkout, confirm the exact origin, preserve its history and review
-   all differences. The plugin commit and tag must include the verified folder contents exactly,
-   including `source/`, the readable service and vendor modules, README and notices. A separate
-   branch or a link to the app repository cannot substitute for source at the tagged commit.
-   Check that the release script compared `source/` to the clean release checkout and rejected
-   excluded Claude integrations. Never commit the ZIP.
-3. Commit the plugin files and run `orca plugin validate .` and `orca plugin release-entry . --json`
-   there. Match version, execution, permissions, minimum Orca and content hash to the tested
-   build. Check that the entry commit is the exact new HEAD. An existing tag must resolve
-   to the verified commit. Stop on any conflict. Never move a published tag.
-4. With publication approval, push the reviewed branch and matching `vX.Y.Z` tag to that repository
-   and add its `orca-plugin` topic. Check the directory status at
-   `https://orca.dev/plugins/kelvicthrust/orca-agent-hq`. Verify the community listing, publisher,
-   install on the host and viewer and a subsequent update before linking directly from the site.
-   If indexing fails, keep the verified ZIP available and inspect the directory status.
-   Use a new version for changed bytes. Do not advertise a directory listing before it exists.
+| Tag         | Contents                                                           | Used by                                                                   |
+| ----------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `hq-vX.Y.Z` | The tested commit on `main`                                        | GitHub Release, source downloads, release preparation and Pages           |
+| `vX.Y.Z`    | The verified Orca ZIP contents with `orca-plugin.json` at the root | Orca Git installs and [directory discovery](https://orca.dev/plugins/add) |
+
+The version number, npm versions, ZIP filename and `docs/releases/vX.Y.Z.md` stay aligned.
+Through 1.9.2, `vX.Y.Z` in this repository points to app source. Leave historical tags intact.
+For a new source checkout, use the tag attached to the GitHub Release.
+The plugin commit has the tested source commit as its only parent. Its tree contains the
+readable client sources, service and vendor code, README and notices. Orca installs the entire
+tagged tree, so keep unrelated application files and tests on the source side.
+
+#### Verify and retry publication
+
+1. Use the [release checks](#orca-release-checks) above. The macOS job records the tree ID of
+   the exact folder verified by Orca. Check that both the archive and its entry in `SHA256SUMS`
+   came from that build. Never use a development ZIP or an older release's source.
+2. Before npm publication, [the tag helper](../../scripts/orca_release_tags.py) reconstructs
+   the plugin tree from that ZIP and compares it to the tested tree. After npm succeeds, the
+   GitHub job checks again, pushes both tags atomically and creates the release on the source tag.
+3. On a retry, compare the remote source commit, plugin commit, tree and published assets with
+   the original build. Reuse identical tags. Stop on a partial pair or any conflict. Never
+   force-push or move a tag. If only GitHub release creation failed, rerun that job using the
+   original artifacts. If bytes need to change, prepare a new version.
+4. For a manual recovery, start in a clean checkout of the tested source with the verified
+   ZIP and original tree ID. Run `python3 -B scripts/orca_release_tags.py "$version" "$(git rev-parse HEAD)" "$zip" "$tree"`.
+   Only for the approved production release, repeat with `--push` after npm verification.
+   Check both remote refs, then publish the assets on `hq-v$version` with the reviewed notes.
+
+#### Switch the listing and retire the previous repository
+
+- After the first paired release, verify a Git install from the [main repository](https://github.com/kelvicthrust/agent-productivity-hq)
+  and add the `orca-plugin` topic there. Check the [listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md)
+  and [index status](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq). If the old listing
+  conflicts with the same plugin ID, coordinate the move with Orca before withdrawing the old topic.
+- Confirm the publisher, source, version, grants and file hash. Test a clean install, a
+  [source change](setup.md#update-or-switch-sources) on both machines, remote access,
+  reconnection and revocation on test profiles. Verify a subsequent update. Keep the checked
+  ZIP available while indexing or migration is pending. Never transfer a device secret.
+- Keep `kelvicthrust/orca-agent-hq` read-only in practice until these checks pass. Then point
+  remaining users to the new install guide, remove its discovery topic, back up its Git refs,
+  issues and release assets, verify recovery and archive it. Preserve old install links while
+  users migrate. Permanent deletion needs a separate decision after the migration and backup
+  checks. Do not delete it as part of a release.
 
 ### Publish the site
 
@@ -135,7 +156,7 @@ matching notes for version bumps. Manually dispatched build-only runs work witho
 
 ## Manual release
 
-The example below covers the two npm archives for v1.0.0. For versions shipping Orca, also complete the [Orca release checks](#orca-release-checks), include the verified ZIP in the GitHub assets and checksum file, and keep directory publication separate.
+The example below covers the two npm archives for v1.0.0. For versions shipping Orca, also complete the [Orca release checks](#orca-release-checks), include the verified ZIP in the GitHub assets and checksum file, and follow the [paired tag procedure](#verify-and-retry-publication) instead of the historical single-tag example below.
 
 Use this procedure when you need to exercise installed packages on your own Mac and Paseo daemon before promotion. The automated workflow exercises the local archives on its runner and checks the downloads against those tested bytes. Wait for any active release workflow to finish before moving npm tags manually.
 

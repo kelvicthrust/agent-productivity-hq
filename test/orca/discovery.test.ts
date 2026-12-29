@@ -30,7 +30,9 @@ const hq = {
   repository: null,
   source: { kind: 'local-path', reference: '/private/folder', contentHash: 'a'.repeat(64) },
 };
-const repository = 'https://github.com/kelvicthrust/orca-agent-hq';
+const repository = 'https://github.com/kelvicthrust/agent-productivity-hq';
+// Published v1.9.0 to v1.9.2. No installation from it is trusted any more.
+const separate = 'https://github.com/kelvicthrust/orca-agent-hq';
 const direct = {
   ...hq,
   pluginKey: 'kelvicthrust.agent-productivity-hq',
@@ -104,7 +106,8 @@ it('considers only confirmed empty local inventories for automatic hosting', asy
 it('accepts the same published release from the author or the community mirror', async () => {
   const disabled = { ...hq, status: 'disabled' };
   const git = { ...direct, source: { ...direct.source, url: repository + '.git' } };
-  for (const plugin of [community, direct, git]) {
+  const authored = { ...direct, source: { ...direct.source, authorRepository: repository } };
+  for (const plugin of [community, direct, git, authored]) {
     const installed = [disabled, plugin];
     const run = fixture([mini], () => inventory(installed), [mini], [direct]);
     const result = await discoverOrcaHosts('1.8.0', run);
@@ -151,6 +154,13 @@ it('checks both inventories and automatic hosting against the same origin rules'
     [hq, { ...hq, pluginKey: 'other.agent-productivity-hq' }],
     [community, { ...hq, status: 'pending' }],
     [{ ...hq, source: direct.source }],
+    [{ ...hq, repository: separate }],
+    [{ ...direct, repository: separate, source: { ...direct.source, url: separate } }],
+    [{ ...direct, source: { ...direct.source, url: separate } }],
+    [{ ...direct, source: { ...direct.source, url: separate + '.git' } }],
+    [{ ...direct, source: { ...direct.source, authorRepository: separate } }],
+    [{ ...community, repository: separate, source: { ...source, authorRepository: separate } }],
+    [{ ...community, source: { ...source, authorRepository: separate } }],
     [{ ...hq, repository: repository + '-fork' }],
     [{ ...hq, publisher: 'other' }],
     [{ ...hq, source: { ...hq.source, marketplace } }],

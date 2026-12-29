@@ -10,7 +10,7 @@ Use Orca Desktop 1.4.316 or later on a Mac with Apple silicon. Orca provides the
 2. Paste the plugin URL and choose **Install**.
 
    ```text
-   https://github.com/kelvicthrust/orca-agent-hq
+   https://github.com/kelvicthrust/agent-productivity-hq
    ```
 
 3. Approve only a build you trust. The plugin’s Full access worker runs as your macOS user.
@@ -58,10 +58,10 @@ Each host grants access to one verified viewer. To stop sharing, choose **Revoke
 
 To reinstall on the same viewer, keep the Orca connection and the host’s existing permission. Install the same build, then open Agent HQ. The host and viewer verify the replacement automatically.
 
-Revoke access before you remove the host’s plugin or switch installation sources. When switching sources, disable the old copy everywhere you installed it. Folder and directory installations have separate Orca storage.
+Revoke access before you remove the host’s plugin or switch installation sources. If you installed from the previous repository, follow the [source change guide](https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/setup.md#update-or-switch-sources). Disable the old copy everywhere you installed it. Folder and directory installations have separate Orca storage.
 
 ## Review the code
 
-Each plugin tag includes the worker TypeScript at the root, the client and shared sources in `source/src/`, and the dependency lockfile in `source/pnpm-lock.yaml`. The panel and browser share libraries and static assets. The readable service and vendor modules are in `host/runtime/app/src/` and `host/runtime/app/vendor/`. To rebuild, use the matching version tag in the [HQ repository](https://github.com/kelvicthrust/agent-productivity-hq) and follow the [release checks](https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/publishing.md#orca-release-checks).
+The `vX.Y.Z` plugin tag includes the worker TypeScript at the root, the client and shared sources in `source/src/`, and the dependency lockfile in `source/pnpm-lock.yaml`. The panel and browser share libraries and static assets. The readable service and vendor modules are in `host/runtime/app/src/` and `host/runtime/app/vendor/`. To rebuild, use the matching `hq-vX.Y.Z` source tag in the [HQ repository](https://github.com/kelvicthrust/agent-productivity-hq) and follow the [release checks](https://github.com/kelvicthrust/agent-productivity-hq/blob/main/docs/delivery/publishing.md#orca-release-checks).
 
 [License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)

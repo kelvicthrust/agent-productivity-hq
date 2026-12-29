@@ -23,10 +23,12 @@ import orca_archive as archive
 
 
 VERSION = "1.9.0"
+REPOSITORY = "https://github.com/kelvicthrust/agent-productivity-hq"
+LEGACY_REPOSITORY = "https://github.com/kelvicthrust/orca-agent-hq"
 MANIFEST = {
     "manifestVersion": 2, "pluginApi": 1, "execution": "trusted-worker",
     "id": "agent-productivity-hq", "name": "Agent HQ", "version": VERSION,
-    "repository": "https://github.com/kelvicthrust/orca-agent-hq",
+    "repository": LEGACY_REPOSITORY,
     "main": "universal.ts", "engines": {"orca": ">=1.4.316"}, "license": "MIT",
     "capabilities": [{"kind": "storage:own"}, {"kind": "secrets:own"},
                      {"kind": "workspace:read"}, {"kind": "agent:read"}],
@@ -72,6 +74,14 @@ def source_fixture():
         "source/src/client/main.tsx": b"export {}",
         "source/src/shared/orca-request.ts": b"export {}",
     }
+
+
+def release_fixture(version, repository, source=False):
+    files = {**fixture(), **(source_fixture() if source else {})}
+    files = {name: data.replace(VERSION.encode(), version.encode()) for name, data in files.items()}
+    manifest = dict(MANIFEST, version=version, repository=repository)
+    files["orca-plugin.json"] = json.dumps(manifest).encode()
+    return files
 
 
 def handmade_zip(files, method=lambda name: ZIP_STORED, level=None):
@@ -167,10 +177,54 @@ class OrcaArchive(unittest.TestCase):
             archive.pack(self.source, self.zip, version)
         self.assertFalse(self.zip.exists())
 
-    def reject_unpack(self):
+    def reject_unpack(self, version=VERSION):
         with self.assertRaises((ValueError, OSError, BadZipFile)):
-            archive.unpack(self.zip, self.out, VERSION)
+            archive.unpack(self.zip, self.out, version)
         self.assertFalse(self.out.exists())
+
+    def test_accepts_repository_and_source_allowed_for_the_release(self):
+        for version, repository, source in (
+            ("1.9.0", LEGACY_REPOSITORY, False),
+            ("1.9.1", LEGACY_REPOSITORY, False),
+            ("1.9.2", LEGACY_REPOSITORY, False),
+            ("1.9.2", LEGACY_REPOSITORY, True),
+            ("1.9.2", REPOSITORY, True),
+            ("1.9.3", REPOSITORY, True),
+            ("1.10.0", REPOSITORY, True),
+            ("2.0.0", REPOSITORY, True),
+        ):
+            with self.subTest(version=version, repository=repository, source=source):
+                files = release_fixture(version, repository, source)
+                self.zip.write_bytes(archive.build_zip(files))
+                self.out = self.root / f"{version}-{source}-{Path(repository).name}"
+                archive.unpack(self.zip, self.out, version)
+                self.assertEqual(self.unpacked(), files)
+
+    def test_rejects_repository_or_missing_source_for_the_release(self):
+        for version, repository, source in (
+            ("1.8.9", LEGACY_REPOSITORY, True),
+            ("1.9.3", LEGACY_REPOSITORY, True),
+            ("1.10.0", LEGACY_REPOSITORY, True),
+            ("2.0.0", LEGACY_REPOSITORY, True),
+            ("1.8.9", REPOSITORY, True),
+            ("1.9.0", REPOSITORY, True),
+            ("1.9.1", REPOSITORY, True),
+            ("1.9.2", REPOSITORY + ".git", True),
+            ("1.9.2", REPOSITORY + "-fork", True),
+            ("1.9.3", REPOSITORY, False),
+            ("1.10.0", REPOSITORY, False),
+            ("2.0.0", REPOSITORY, False),
+        ):
+            with self.subTest(version=version, repository=repository, source=source):
+                files = release_fixture(version, repository, source)
+                self.zip.write_bytes(archive.build_zip(files))
+                self.reject_unpack(version)
+        # A legacy label cannot smuggle in a newer package.
+        self.zip.write_bytes(archive.build_zip(release_fixture("1.9.3", LEGACY_REPOSITORY, True)))
+        self.reject_unpack("1.9.2")
+        self.zip.unlink()
+        self.write(release_fixture("1.9.3", LEGACY_REPOSITORY, True))
+        self.reject_pack("1.9.3")
 
     def test_client_imports_from_paseo_ship_at_their_relative_paths(self):
         subprocess.run([
@@ -179,8 +233,7 @@ class OrcaArchive(unittest.TestCase):
             "copyOrcaSource(process.argv[1])", str(self.source),
         ], cwd=ROOT, check=True)
         version = json.loads((ROOT / "package.json").read_text())["version"]
-        self.write({name: data.replace(VERSION.encode(), version.encode())
-                    for name, data in fixture().items()})
+        self.write(release_fixture(version, REPOSITORY))
         archive.pack(self.source, self.zip, version)
         archive.unpack(self.zip, self.out, version)
         for module in ("about.ts", "work-review-provider.ts", "report-contracts.ts"):
@@ -255,6 +308,7 @@ class OrcaArchive(unittest.TestCase):
         for key, value in [
             ("name", "HQ"), ("id", "other"), ("publisher", "other"), ("publisher","kelvicthrust"),
             ("repository", MANIFEST["repository"] + ".git"), ("version", "1.9.1"),
+            ("repository", None), ("repository", [MANIFEST["repository"]]),
             ("main", "worker.ts"), ("manifestVersion", 1), ("pluginApi", True),
             ("execution", "app"), ("engines", {"orca": "*"}), ("scope", "app"),
             ("capabilities", MANIFEST["capabilities"][:2]),

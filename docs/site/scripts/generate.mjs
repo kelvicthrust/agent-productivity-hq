@@ -68,9 +68,27 @@ const newestFirst = (a, b) => {
   return pb[0] - pa[0] || pb[1] - pa[1] || pb[2] - pa[2];
 };
 
-// `shipped` lists versions with a release tag; the workflow tags a version only after npm publishing succeeds.
-// Versions without one never shipped and are left out, except the current version, so a release candidate can
-// be previewed before it is tagged. `linked` lists versions with a published GitHub release, the only ones linked.
+// Releases after this one tag the app source hq-vX.Y.Z, and their vX.Y.Z tag holds only the Orca plugin
+// package. Earlier releases tagged the app source vX.Y.Z.
+const LAST_V_SOURCE = '1.9.2';
+const TAG = /^(hq-)?v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+const usedVTag = (version) => newestFirst(version, LAST_V_SOURCE) >= 0;
+
+// The versions that `names` holds an app release tag for. `tags` maps each to the tag to link, preferring hq-v.
+function appReleases(names) {
+  const tags = new Map();
+  for (const name of names) {
+    const [, prefix, version] = name.match(TAG) ?? [];
+    if (!version) continue;
+    if (prefix || (usedVTag(version) && !tags.has(version))) tags.set(version, name);
+  }
+  return Object.assign(new Set(tags.keys()), { tags });
+}
+
+// `shipped` lists versions with an app release tag; the workflow tags a version only after npm publishing
+// succeeds. Versions without one never shipped and are left out, except the current version, so a release
+// candidate can be previewed before it is tagged. `linked` lists versions with a published GitHub release, the
+// only ones linked.
 export function renderWhatsNew(releases, current, shipped, linked = shipped) {
   const versions = Object.keys(releases)
     .filter((version) => shipped.has(version) || version === current)
@@ -78,11 +96,13 @@ export function renderWhatsNew(releases, current, shipped, linked = shipped) {
   if (!versions.length) throw new Error('no release notes found');
   if (!versions.includes(current))
     throw new Error(`package.json is ${current}, but docs/releases/v${current}.md is missing`);
-  const sections = versions.map((version) =>
-    linked.has(version)
-      ? `## v${version}\n\n${releases[version]}\n\n[Release v${version} on GitHub](${REPO}/releases/tag/v${version})`
-      : `## v${version}\n\n${releases[version]}`,
-  );
+  const sections = versions.map((version) => {
+    const section = `## v${version}\n\n${releases[version]}`;
+    if (!linked.has(version)) return section;
+    // A plain set of versions carries no tag names.
+    const tag = linked.tags?.get(version) ?? `${usedVTag(version) ? '' : 'hq-'}v${version}`;
+    return `${section}\n\n[Release v${version} on GitHub](${REPO}/releases/tag/${tag})`;
+  });
   return [
     '---',
     'title: "What\'s new"',
@@ -109,21 +129,19 @@ export function publishedReleases(root, file = process.env.PUBLISHED_RELEASES_FI
     .split('\n')
     .map((tag) => tag.trim())
     .filter(Boolean);
-  const versions = tags.map((tag) => tag.match(/^v(\d+\.\d+\.\d+)$/)?.[1]);
-  if (!tags.length || versions.some((version) => !version)) {
-    throw new Error(`${file} must list published release tags such as v1.2.3, one per line`);
+  if (!tags.length || !tags.every((tag) => TAG.test(tag))) {
+    throw new Error(
+      `${file} must list published release tags such as hq-v1.10.0 or v1.9.2, one per line`,
+    );
   }
-  return new Set(versions);
+  return appReleases(tags);
 }
 
 export function releaseTags(root) {
-  const tags = execFileSync('git', ['-C', root, 'tag', '--list', 'v*'], { encoding: 'utf8' });
-  return new Set(
-    tags
-      .split('\n')
-      .map((tag) => tag.match(/^v(\d+\.\d+\.\d+)$/)?.[1])
-      .filter(Boolean),
-  );
+  const tags = execFileSync('git', ['-C', root, 'tag', '--list', 'v*', 'hq-v*'], {
+    encoding: 'utf8',
+  });
+  return appReleases(tags.split('\n'));
 }
 
 export function generate(

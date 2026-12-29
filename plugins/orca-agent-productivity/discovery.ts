@@ -28,7 +28,7 @@ type Run = (args: string[], signal: AbortSignal) => Promise<unknown>;
 export const folderKey = 'local.agent-productivity-hq';
 export const publisherKey = 'kelvicthrust.agent-productivity-hq';
 type PluginKey = typeof folderKey | typeof publisherKey;
-const repository = 'https://github.com/kelvicthrust/orca-agent-hq';
+const repository = 'https://github.com/kelvicthrust/agent-productivity-hq';
 const mirror = 'https://github.com/stablyai/orca-community-mirror.git';
 const catalog = 'https://github.com/stablyai/orca-community-plugins.git';
 const environmentId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;

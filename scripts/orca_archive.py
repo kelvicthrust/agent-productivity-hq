@@ -22,6 +22,12 @@ MIB = 1024 * 1024
 MAX_BYTES = 50 * MIB
 MAX_PATH = 240
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+REPOSITORY = "https://github.com/kelvicthrust/agent-productivity-hq"
+# v1.9.0 to v1.9.2 were published from a separate plugin repository. Test builds
+# already name the new one while still at 1.9.2, so that version accepts either.
+LEGACY_REPOSITORY = "https://github.com/kelvicthrust/orca-agent-hq"
+FIRST_LEGACY_RELEASE = (1, 9, 0)
+LAST_LEGACY_RELEASE = (1, 9, 2)
 PACKAGE_FILE = re.compile(
     r"README\.md|orca-plugin\.json|[^/]+\.ts|(?:host/)?(?:LICENSE|THIRD-PARTY-NOTICES\.txt)"
     r"|host/(?:bin/[^/]+\.js|(?:runtime/app/)?package\.json|runtime/app/(?:src|vendor)/.+\.(?:js|mjs|sql))"
@@ -33,7 +39,7 @@ PACKAGE_FILE = re.compile(
     r"|plugins/paseo-agent-productivity/shared/(?:about|work-review-provider|report-contracts)\.ts"
     r"|src/client/(?:[^/]+/)*[^/]+\.(?:ts|tsx|css)|src/shared/(?:[^/]+/)*[^/]+\.ts)"
 )
-# Required only when source/ is present, so earlier releases still unpack.
+# Required after 1.9.2, and whenever source/ is present. Earlier releases may omit it.
 SOURCE_FILES = {
     "source/index.html", "source/vite.config.ts", "source/package.json",
     "source/pnpm-lock.yaml", "source/pnpm-workspace.yaml", "source/scripts/pack-orca-assets.ts",
@@ -99,7 +105,10 @@ def check_package(files, version):
         "host/runtime/app/package.json", "host/runtime/app/src/server/boot.js",
         "host/runtime/app/dist/client/index.html",
     }
-    has_source = any(name.startswith("source/") for name in files)
+    release = tuple(map(int, version.split(".")))
+    has_source = release > LAST_LEGACY_RELEASE or any(
+        name.startswith("source/") for name in files
+    )
     if has_source:
         required |= SOURCE_FILES
         for name, data in files.items():
@@ -123,12 +132,18 @@ def check_package(files, version):
 
     plugin = manifest(
         "orca-plugin.json", manifestVersion=2, id="agent-productivity-hq", name="Agent HQ",
-        repository="https://github.com/kelvicthrust/orca-agent-hq",
         license="MIT", main="universal.ts", execution="trusted-worker", pluginApi=1,
         engines={"orca": ">=1.4.316"},
         capabilities=[{"kind": "storage:own"}, {"kind": "secrets:own"},
                       {"kind": "workspace:read"}, {"kind": "agent:read"}],
     )
+    repositories = ()
+    if FIRST_LEGACY_RELEASE <= release <= LAST_LEGACY_RELEASE:
+        repositories += (LEGACY_REPOSITORY,)
+    if release >= LAST_LEGACY_RELEASE:
+        repositories += (REPOSITORY,)
+    if plugin.get("repository") not in repositories:
+        raise ValueError("Incorrect package identity in orca-plugin.json")
     contributes = plugin.get("contributes")
     panels = contributes.get("panels") if isinstance(contributes, dict) else None
     if ("publisher" in plugin or "scope" in plugin or not isinstance(panels, list) or len(panels) != 1
@@ -245,9 +260,9 @@ def pack(folder, archive, version):
         os.link(staged, archive)  # Publish complete bytes only if the name is still free.
 
 
-def unpack(archive, output, version):
+def read_archive(archive, version):
     info = archive.lstat()
-    if not stat.S_ISREG(info.st_mode) or output.is_symlink():
+    if not stat.S_ISREG(info.st_mode):
         raise ValueError("Expected a regular ZIP and a new or empty directory")
     # Two paths per file, ZIP headers and DEFLATE framing fit within 2 MiB at the listing limits.
     if info.st_size > MAX_BYTES + 2 * MIB:
@@ -267,8 +282,15 @@ def unpack(archive, output, version):
         if methods not in ({ZIP_DEFLATED}, {ZIP_STORED}):
             raise ValueError("Unexpected Orca ZIP compression")
         files = collect(zip_entries(package), version)
+    return files, data, methods.pop()
+
+
+def unpack(archive, output, version):
+    if output.is_symlink():
+        raise ValueError("Expected a regular ZIP and a new or empty directory")
+    files, data, method = read_archive(archive, version)
     # Require one exact representation, including local headers, attributes and end record.
-    if build_zip(files, methods.pop()) != data:
+    if build_zip(files, method) != data:
         raise ValueError("Noncanonical Orca ZIP")
     with TemporaryDirectory(dir=output.parent, prefix=".orca-") as scratch:
         staged = Path(scratch) / "plugin"

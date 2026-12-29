@@ -9,7 +9,7 @@ it('publishes the repository at the shared version without changing folder ident
   const manifest = universalManifest();
   expect(manifest).toMatchObject({
     version: pkg.version,
-    repository: 'https://github.com/kelvicthrust/orca-agent-hq',
+    repository: 'https://github.com/kelvicthrust/agent-productivity-hq',
     main: 'universal.ts',
     id: 'agent-productivity-hq',
     capabilities: [

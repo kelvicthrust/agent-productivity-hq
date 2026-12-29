@@ -61,4 +61,7 @@ JS
 
 if [[ "$4" == --smoke ]]; then
   pnpm test:orca-package --release "$plugin" "$app"
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'tree=%s\n' "$(git -C "$plugin" rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+  fi
 fi

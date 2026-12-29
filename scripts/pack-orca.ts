@@ -17,7 +17,7 @@ export function universalManifest() {
   return {
     ...template,
     version,
-    repository: 'https://github.com/kelvicthrust/orca-agent-hq',
+    repository: 'https://github.com/kelvicthrust/agent-productivity-hq',
     description:
       'View this Mac and paired Macs in Agent HQ. Each data Mac can automatically grant one verified viewer on your Tailscale account full dashboard access.',
     main: 'universal.ts',
