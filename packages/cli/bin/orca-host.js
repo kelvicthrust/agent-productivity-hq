@@ -1,4 +1,6 @@
 import { connectPlugin } from './connector.js';
+import { orcaPackageName } from './runtime.js';
+import pkg from '../package.json' with { type: 'json' };
 
 // stdio is private to the local worker or the existing authenticated SSH session.
 // The client never supplies a path, role, credential or service address.
@@ -25,7 +27,11 @@ try {
     socket.setTimeout(130_000, close);
     process.stdin.pipe(socket).pipe(process.stdout);
   }
-} catch {
+} catch (error) {
+  // Raised before any attachment, so no request was forwarded. Send only the fixed frame
+  // and exit cleanly; the error itself never crosses stdio.
+  if (pkg.name === orcaPackageName && error?.code === 'upgrade-pending') {
+    if (!closed) process.stdout.write('{"updating":true}\n');
+  } else process.exitCode = 1;
   close();
-  process.exitCode = 1;
 }

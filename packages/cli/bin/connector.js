@@ -3,7 +3,13 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { childEnvironment } from '../runtime/app/src/server/lib/child-environment.js';
 import { loadConfig } from '../runtime/app/src/server/lib/config.js';
-import { contactControl, contactPlugin, pluginRole, readControl } from './local-control.js';
+import {
+  contactControl,
+  contactPlugin,
+  hasOlderService,
+  pluginRole,
+  readControl,
+} from './local-control.js';
 import { existingService } from './reuse.js';
 import { createIntent, finishIntent } from './launch-intent.js';
 import { packageVersion } from './runtime.js';
@@ -102,6 +108,9 @@ async function openOrStart(config, role) {
   if (existing) return existing;
 
   const intent = await createIntent(config, version, role === null);
+  // The old owner may release its lock while the busy wait is in progress.
+  // This observation is only a retry hint, never permission to attach or stop it.
+  const upgrading = role === 'orca' && hasOlderService(intent.dataDir, version);
   const result = await launch(intent, role);
   if (result.kind === 'ready') {
     const control = readControl(intent.dataDir, version);
@@ -116,6 +125,12 @@ async function openOrStart(config, role) {
       const connection = await existingService(config.dataDir, version, role);
       if (connection) return connection;
       await sleep(200);
+    }
+    // After a plugin update the previous version keeps the folder for a short while.
+    if (upgrading || (role === 'orca' && hasOlderService(intent.dataDir, version))) {
+      throw Object.assign(new Error('An older HQ version is still closing.'), {
+        code: 'upgrade-pending',
+      });
     }
     throw Object.assign(
       new Error(

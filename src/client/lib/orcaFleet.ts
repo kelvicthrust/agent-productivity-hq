@@ -47,11 +47,12 @@ const Summary = z.discriminatedUnion('state', [
       'unverified',
       'revoked',
       'pending',
+      'updating',
       'error',
     ]),
   }),
 ]);
-export type MachineSummary = z.infer<typeof Summary>;
+export type MachineSummary = z.infer<typeof Summary> | { state: 'update-blocked' };
 export type ProblemState = Exclude<MachineSummary['state'], 'ready'>;
 
 export const MACHINE_PROBLEMS: Record<ProblemState, string> = {
@@ -67,6 +68,9 @@ export const MACHINE_PROBLEMS: Record<ProblemState, string> = {
     'Couldn’t verify the connection. Check that both Macs run the same Agent HQ build with private Tailscale HTTPS.',
   revoked: 'No longer paired. Check your pairing in Orca.',
   pending: 'Waiting for approval. Open it to see the fingerprint.',
+  updating: 'Finishing update…',
+  'update-blocked':
+    'An older version of HQ is still running. Close other HQ sessions on this machine or update them. HQ will keep checking.',
   error: 'Couldn’t read today’s summary.',
 };
 
@@ -108,6 +112,9 @@ export function watchMachines(
   let overview: Overview = { incomplete: false, failed: false };
   let beats = 0;
   let listedAt = 0;
+  // Only this computer can signal its own upgrade. Its roster ID changes on relist.
+  let upgradeSince: number | undefined;
+  let retryLocal = false;
   let listing = false;
   let asking = false;
 
@@ -133,7 +140,20 @@ export function watchMachines(
     reading--;
     checking.delete(id);
     if (signal.aborted) return;
-    if (shown(id)) put(id, summary);
+    const machine = overview.machines?.find((item) => item.id === id);
+    if (machine) {
+      if (machine.local) {
+        if (summary.state === 'updating') {
+          upgradeSince ??= Date.now();
+          if (Date.now() - upgradeSince >= 90_000) summary = { state: 'update-blocked' };
+        } else {
+          upgradeSince = undefined;
+        }
+        // Give a transient failed read one early retry, then use the normal polling interval.
+        retryLocal = summary.state === 'error' && machine.summary?.state !== 'error';
+      } else if (summary.state === 'updating') summary = { state: 'error' };
+      put(id, summary);
+    }
     pump();
   }
   function pump() {
@@ -199,6 +219,10 @@ export function watchMachines(
     if (listDue) {
       if (!checking.size) void list();
     } else if (summaryBeat) checkAll();
+    else if (!listing) {
+      const local = overview.machines?.find((machine) => machine.local);
+      if (local && (local.summary?.state === 'updating' || retryLocal)) check(local.id);
+    }
   }, BEAT_MS);
   signal.addEventListener('abort', () => clearInterval(beat), { once: true });
   void list();

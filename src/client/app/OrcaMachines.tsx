@@ -127,10 +127,10 @@ function Card({
           Opening {label}…
         </p>
       )}
-      {!summary ? (
+      {!summary || summary.state === 'updating' ? (
         <p role="status" className="flex items-center gap-2 text-ink-muted">
           <Icon name="spinner" />
-          Loading today…
+          {summary ? MACHINE_PROBLEMS.updating : 'Loading today…'}
         </p>
       ) : summary.state === 'ready' ? (
         <Today summary={summary} />

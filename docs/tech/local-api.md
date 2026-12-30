@@ -74,6 +74,13 @@ Both routes require the exact loopback host and origin. Operations use the selec
 The worker retains up to eight outstanding links and tabs combined. A tab expires after eight
 hours or when the selection ends or the worker stops. Remote access checks still apply on every call.
 
+On upgrade the embedded helper can report a single `{"updating":true}` line before any reply.
+This means startup found the folder busy and observed a validated older service record.
+It grants no access. A local card can report `updating` while the previous version closes.
+A selected dashboard or paired host may retry only the initial `GET /api/bootstrap` read on
+this signal within the original deadline. Every connection attempt must still match the
+service version and socket identity. The worker never repeats a write.
+
 The universal worker advertises `fleet: true` in its status. A `machines` request returns
 the local machine and user-paired environments with names and opaque IDs scoped to that panel.
 The names come from local inventory before any remote probes. If inventory fails,

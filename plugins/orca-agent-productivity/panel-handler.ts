@@ -240,7 +240,8 @@ export function panelHandler(
     )
       throw Error();
     const signal = AbortSignal.any([current.controller.signal, caller.signal]);
-    const source = { signal, panel: { ...caller.panel } };
+    // A user can enter before the local card finishes its first check.
+    const source = { signal, panel: { ...caller.panel }, waitForUpgrade: current.local };
     const op = operation(input.operation, source);
     const target = current.target ?? (current.local ? local : viewer);
     if (!target || (!current.target && (!local || current.local !== (await local.selected()))))

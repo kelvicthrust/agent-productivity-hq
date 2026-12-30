@@ -84,7 +84,9 @@ function readRecord(dataDir) {
   }
 }
 
-export function readControl(dataDir, version) {
+// The full validation, for any version. Keep the result inside this module: it
+// holds the service secret.
+function readService(dataDir) {
   try {
     const folder = realpathSync(dataDir);
     requireValid(
@@ -94,14 +96,39 @@ export function readControl(dataDir, version) {
     );
     const { item, bytes } = readRecord(folder);
     requireValid(
-      item.version === version &&
-        item.parentIdentity === privateIdentity(dirname(item.path), 'directory') &&
+      item.parentIdentity === privateIdentity(dirname(item.path), 'directory') &&
         item.socketIdentity === privateIdentity(item.path, 'socket'),
     );
-    return Object.freeze({ ...item, bytes });
+    return { item, bytes };
   } catch {
     return null;
   }
+}
+
+export function readControl(dataDir, version) {
+  const service = readService(dataDir);
+  if (!service || service.item.version !== version) return null;
+  return Object.freeze({ ...service.item, bytes: service.bytes });
+}
+
+const semantic = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
+
+// Two prereleases of one release are not ordered here, so neither counts as older.
+function precedes(candidate, version) {
+  const left = semantic.exec(candidate);
+  const right = semantic.exec(version);
+  if (!left || !right) return false;
+  for (const part of [1, 2, 3]) {
+    const difference = Number(left[part]) - Number(right[part]);
+    if (difference) return difference < 0;
+  }
+  return Boolean(left[4]) && !right[4];
+}
+
+// Only a yes or no: another version never receives the record or its secret.
+export function hasOlderService(dataDir, version) {
+  const service = readService(dataDir);
+  return service !== null && precedes(service.item.version, version);
 }
 
 function current(control) {

@@ -20,16 +20,50 @@ const caller = {
 };
 const unavailable = /^Agent Productivity HQ is unavailable\.$/;
 
-function helper() {
-  const child = Object.assign(new EventEmitter(), {
+function fakeChild() {
+  return Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     pid: 721,
     kill: vi.fn(() => true),
   });
+}
+
+function helper() {
+  const child = fakeChild();
   spawn.mockReturnValueOnce(child);
   return child;
 }
+
+const updating = '{"updating":true}\n';
+const bootstrapRead = { method: 'GET', url: '/api/bootstrap' };
+const embedded = (remote: boolean) =>
+  createWorkerHandler(version, '', { remote, signal: new AbortController().signal });
+
+it('keeps the installed CLI helper silent on an upgrade for local and SSH callers', async () => {
+  const entry = '../../packages/cli/bin/orca-host.js';
+  vi.doMock('../../packages/cli/bin/connector.js', () => ({
+    connectPlugin: async () => {
+      throw Object.assign(Error('private'), { code: 'upgrade-pending' });
+    },
+  }));
+  const stdout = new PassThrough();
+  const helperProcess = Object.create(process, {
+    stdin: { value: new PassThrough() },
+    stdout: { value: stdout },
+    once: { value: vi.fn() },
+    exitCode: { value: 0, writable: true },
+  });
+  vi.stubGlobal('process', helperProcess);
+  try {
+    await import(entry);
+    expect(stdout.read()).toBeNull();
+    expect(helperProcess.exitCode).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.doUnmock('../../packages/cli/bin/connector.js');
+  }
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -260,6 +294,93 @@ it('forces a stalled helper to exit only while its original child handle remains
     else expect(child.kill).toHaveBeenLastCalledWith('SIGKILL');
   }
 });
+it('types a pending upgrade for local embedded reads only, even when exit precedes the frame', async () => {
+  const child = helper();
+  const handle = embedded(false);
+  const read = handle(bootstrapRead, caller);
+  const write = handle(request, caller);
+  const results = Promise.all([
+    expect(read).rejects.toMatchObject({ code: 'upgrade-pending' }),
+    expect(write).rejects.toThrow(unavailable),
+  ]);
+  child.emit('exit', 0);
+  child.stdout.write(updating);
+  await results;
+  expect(spawn).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { from: 'SSH', make: () => createWorkerHandler(version, target), frame: updating },
+  { from: 'spaced', make: () => embedded(false), frame: '{"updating": true}\n' },
+  { from: 'extended', make: () => embedded(false), frame: '{"updating":true,"token":"x"}\n' },
+  { from: 'remote non-bootstrap', make: () => embedded(true), frame: updating },
+])('keeps a $from updating frame opaque and never retries it', async ({ make, frame }) => {
+  const child = helper();
+  const pending = make()({ method: 'GET', url: '/api/hq' }, caller);
+  child.stdout.write(frame);
+  await expect(pending).rejects.toThrow(unavailable);
+  expect(spawn).toHaveBeenCalledOnce();
+});
+
+it('rejects an updating frame that follows a reply', async () => {
+  const child = helper();
+  const handle = embedded(false);
+  const first = handle(bootstrapRead, caller);
+  const second = handle(bootstrapRead, caller);
+  const rejected = expect(second).rejects.toThrow(unavailable);
+  child.stdout.write('{"id":1,"status":200,"body":"{}"}\n' + updating);
+  expect(await first).toEqual({ status: 200, body: '{}' });
+  await rejected;
+});
+
+it.each([true, false])(
+  'retries a selected bootstrap read through an upgrade (remote %s)',
+  async (remote) => {
+    vi.useFakeTimers();
+    const handle = embedded(remote);
+    const first = helper();
+    const read = handle(bootstrapRead, { ...caller, waitForUpgrade: !remote });
+    first.stdout.write(updating);
+    const next = helper();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    next.stdout.write('{"id":2,"status":200,"body":"{}"}\n');
+    expect(await read).toEqual({ status: 200, body: '{}' });
+  },
+);
+
+it('stops retrying a remote bootstrap after the startup window', async () => {
+  vi.useFakeTimers();
+  spawn.mockImplementation(() => {
+    const child = fakeChild();
+    setTimeout(() => child.stdout.write(updating), 8_000);
+    return child;
+  });
+  const rejected = expect(embedded(true)(bootstrapRead, caller)).rejects.toThrow(unavailable);
+  await vi.advanceTimersByTimeAsync(90_000);
+  await rejected;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(spawn).toHaveBeenCalledTimes(10);
+});
+
+it('ends a remote bootstrap wait on cancellation or any other failure', async () => {
+  vi.useFakeTimers();
+  const handle = embedded(true);
+  const controller = new AbortController();
+  const child = helper();
+  const canceled = handle(bootstrapRead, { ...caller, signal: controller.signal });
+  child.stdout.write(updating);
+  await vi.advanceTimersByTimeAsync(0);
+  controller.abort();
+  await expect(canceled).rejects.toThrow(unavailable);
+  const broken = helper();
+  const failed = handle(bootstrapRead, caller);
+  broken.emit('exit', 1);
+  await expect(failed).rejects.toThrow(unavailable);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(spawn).toHaveBeenCalledTimes(2);
+});
+
 it.each([
   { worker: 'Node', bun: undefined, binary: process.execPath },
   { worker: 'compiled Bun', bun: '1.3.0', binary: '/Applications/Orca.app/Contents/MacOS/Orca' },

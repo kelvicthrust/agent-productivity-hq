@@ -7,6 +7,7 @@ import {
   type Caller,
   DEADLINE_MS,
   operation,
+  type Operation,
   REPLY_LIMIT,
   REQUEST_LIMIT,
   validateSshTarget,
@@ -18,6 +19,31 @@ export { createHqHandler } from '../../src/shared/orca-request.ts';
 // Both values are pinned at packaging time. Only the local build uses an empty target.
 const VERSION = '__HQ_VERSION__';
 const TARGET = '__HQ_SSH_TARGET__';
+
+// How long a dashboard bootstrap may keep trying while an older service closes.
+const UPGRADE_WAIT_MS = 85_000;
+const UPGRADE_RETRY_MS = 1_000;
+const UPDATING = Buffer.from('{"updating":true}');
+
+const upgradePending = () =>
+  Object.assign(new Error('Agent Productivity HQ is updating.'), { code: 'upgrade-pending' });
+const isUpgradePending = (error: unknown) =>
+  (error as { code?: unknown } | null | undefined)?.code === 'upgrade-pending';
+
+function pause(signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    function abort() {
+      clearTimeout(timer);
+      reject(new Error());
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, UPGRADE_RETRY_MS);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
 
 type Reply = { status: number; body: string };
 type Pending = {
@@ -130,6 +156,8 @@ function session(version: string, target: string, detach: () => void, embedded?:
   let closed = false;
   let exited = false;
   let killTimer: NodeJS.Timeout | undefined;
+  let replied = false;
+  let updating = false;
 
   function onExit() {
     exited = true;
@@ -162,7 +190,13 @@ function session(version: string, target: string, detach: () => void, embedded?:
 
   embedded?.signal.addEventListener('abort', close, { once: true });
   child.on('error', close);
-  child.once('exit', onExit);
+  child.once('exit', (code) => {
+    // A clean embedded exit can arrive before its last frame. 'close' follows the drained pipe.
+    if (embedded && code === 0) {
+      exited = true;
+      clearTimeout(killTimer);
+    } else onExit();
+  });
   child.once('close', onExit);
   child.stdin.on('error', close);
   child.stdout.on('error', close);
@@ -178,7 +212,14 @@ function session(version: string, target: string, detach: () => void, embedded?:
         if (used + end - start > REPLY_LIMIT) throw new Error();
         used += chunk.copy(frame, used, start, end);
         if (newline < 0) return;
-        const { id, reply } = replyFrom(frame.subarray(0, used));
+        const message = frame.subarray(0, used);
+        // Only our own helper may say this, and only instead of a first reply.
+        if (embedded && !replied && message.equals(UPDATING)) {
+          updating = true;
+          return close();
+        }
+        const { id, reply } = replyFrom(message);
+        replied = true;
         used = 0;
         start = end + 1;
         const call = pending.get(id);
@@ -209,7 +250,7 @@ function session(version: string, target: string, detach: () => void, embedded?:
           clearTimeout(deadline);
           signal.removeEventListener('abort', abort);
           if (reply) resolve(reply);
-          else reject(new Error());
+          else reject(updating ? upgradePending() : new Error());
         },
       });
       try {
@@ -223,25 +264,59 @@ function session(version: string, target: string, detach: () => void, embedded?:
 export function createWorkerHandler(version: string, target: string, embedded?: Embedded) {
   let active: ReturnType<typeof session> | undefined;
   let sequence = 0;
-  return async (input: unknown, caller: Caller) => {
+  function send(request: Operation, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const id = ++sequence;
+    const line =
+      JSON.stringify({ id, version, remote: embedded?.remote ?? target !== '', request }) + '\n';
+    if (!Number.isSafeInteger(id) || Buffer.byteLength(line) > REQUEST_LIMIT) throw new Error();
+    active ??= session(
+      version,
+      target,
+      () => {
+        active = undefined;
+      },
+      embedded,
+    );
+    return active(id, line, signal);
+  }
+
+  return async (input: unknown, caller: Caller & { waitForUpgrade?: boolean }) => {
+    let read = false;
+    let expiry: NodeJS.Timeout | undefined;
     try {
       embedded?.signal.throwIfAborted();
       const request = operation(input, caller);
-      const id = ++sequence;
-      const line =
-        JSON.stringify({ id, version, remote: embedded?.remote ?? target !== '', request }) + '\n';
-      if (!Number.isSafeInteger(id) || Buffer.byteLength(line) > REQUEST_LIMIT) throw new Error();
-      active ??= session(
-        version,
-        target,
-        () => {
-          active = undefined;
-        },
-        embedded,
-      );
-      return await active(id, line, caller.signal);
-    } catch {
+      read = request.method === 'GET';
+      // Dashboard bootstrap may wait for the previous service. Cards need the status immediately.
+      const waits =
+        embedded &&
+        (embedded.remote || caller.waitForUpgrade) &&
+        read &&
+        request.url === '/api/bootstrap';
+      const until = Date.now() + UPGRADE_WAIT_MS;
+      let signal = caller.signal;
+      if (waits) {
+        // All attempts share the first one's deadline.
+        const deadline = new AbortController();
+        expiry = setTimeout(() => deadline.abort(), DEADLINE_MS);
+        signal = AbortSignal.any([caller.signal, embedded.signal, deadline.signal]);
+      }
+      for (;;) {
+        try {
+          return await send(request, signal);
+        } catch (error) {
+          if (!waits || !isUpgradePending(error) || Date.now() + UPGRADE_RETRY_MS >= until)
+            throw error;
+          await pause(signal);
+        }
+      }
+    } catch (error) {
+      // Only an embedded local read learns why. Everything else stays opaque.
+      if (read && embedded?.remote === false && isUpgradePending(error)) throw error;
       throw new Error('Agent Productivity HQ is unavailable.');
+    } finally {
+      clearTimeout(expiry);
     }
   };
 }
