@@ -1,0 +1,8 @@
+{
+  "name": "@kelvicthrust/orca-agent-productivity-hq",
+  "version": "1.10.2",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "payloadSha256": "1a91e4780b1df856736769d3e6dc934782455eb373b110dff2733aab7d7765f8"
+}
