@@ -5,7 +5,7 @@
 export const HOOKS_COPY = {
   heading: 'Know when Claude Code needs you',
   intro:
-    'HQ can only guess when an agent outside Paseo is waiting for you. Turn this on to have Claude Code tell HQ directly.',
+    'Turn this on to let Claude Code tell HQ when it needs your input. Otherwise HQ estimates when you might need to respond.',
   summary:
     'Turning it on adds five entries to your Claude Code settings. Everything else in them is kept, and turning it off removes only those entries.',
   status: {

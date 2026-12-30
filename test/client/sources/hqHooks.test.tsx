@@ -50,7 +50,7 @@ describe('before the owner acts', () => {
     const rig = mount();
     const panel = await section();
     expect(panel.textContent).toContain(
-      'HQ can only guess when an agent outside Paseo is waiting for you. Turn this on to have Claude Code tell HQ directly.',
+      'Turn this on to let Claude Code tell HQ when it needs your input. Otherwise HQ estimates when you might need to respond.',
     );
     expect(panel.textContent).toContain(
       'Turning it on adds five entries to your Claude Code settings.',

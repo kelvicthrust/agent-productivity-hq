@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExactPrompts, HqFeed, HqRoster } from '../../../src/shared/contracts/hq';
 import { HqRoute } from '../../../src/client/features/hq/route';
-import { createQueryClient } from '../../../src/client/lib/queryClient';
+import { createQueryClient, queryKeys } from '../../../src/client/lib/queryClient';
 import { HQ_HOOKS_PROMPT_KEY, markShown } from '../../../src/client/lib/shownOnce';
 import {
   agent,
@@ -29,7 +29,9 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
+  window.history.replaceState(null, '', '/');
 });
 
 // What GET /api/hq answers: the roster, and whether the hooks switch is on (off unless a test says otherwise).
@@ -47,10 +49,9 @@ const json = (body: unknown, status = 200) =>
     }),
   );
 
-function mount(answer: () => Promise<Response>) {
+function mount(answer: () => Promise<Response>, client = createQueryClient()) {
   const fetchMock = vi.fn(answer);
   vi.stubGlobal('fetch', fetchMock);
-  const client = createQueryClient();
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -59,6 +60,20 @@ function mount(answer: () => Promise<Response>) {
     </QueryClientProvider>,
   );
   return Object.assign(fetchMock, { client });
+}
+
+// The page with its first answer already in hand, for the tests that change which surface it is on: they do not depend on how that
+// surface fetches.
+function mountWith(data: HqRoster & { exactPrompts?: ExactPrompts }) {
+  const client = createQueryClient();
+  client.setQueryData(queryKeys.hq, withSwitch(data, data.exactPrompts));
+  mount(() => new Promise(() => undefined), client);
+}
+
+// Inside Paseo the dashboard is served under /paseo.
+function mountInPaseo(data: HqRoster & { exactPrompts?: ExactPrompts }) {
+  window.history.replaceState(null, '', '/paseo/hq');
+  mountWith(data);
 }
 
 const withFeeds = (feeds: HqFeed[]) => withSwitch({ ...emptyRoster(NOW), feeds });
@@ -131,13 +146,54 @@ describe('feed states', () => {
       'Paseo is asking for a password, which this dashboard doesn’t support.',
     ],
   ] as const)(
-    'shows a Paseo line for %s with the Sources screen’s words',
+    'inside Paseo, shows a Paseo line for %s with the Sources screen’s words',
     async (status, tag, detail) => {
-      mount(() => json(withFeeds([{ id: 'paseo', status }, ...liveFeeds().slice(1)])));
+      mountInPaseo(withFeeds([{ id: 'paseo', status }, ...liveFeeds().slice(1)]));
       expect(await screen.findByText(tag)).toBeTruthy();
       expect(screen.getByText(detail)).toBeTruthy();
       expect(screen.getByText('Paseo')).toBeTruthy();
       // The transcript feeds are live and nobody is running, but Paseo has a problem: the page does not claim the machine is quiet.
+      expect(screen.queryByText('A quiet one. No agents are running right now.')).toBeNull();
+      expect(screen.getByText('No agents to show right now.')).toBeTruthy();
+    },
+  );
+
+  describe.each([
+    { surface: 'standalone web', mode: undefined },
+    { surface: 'Orca', mode: 'orca' },
+  ])('in $surface', ({ mode }) => {
+    it.each(['notrunning', 'needspassword', 'failed', 'starting', 'unavailable'] as const)(
+      'has no line for a Paseo feed that is %s, and keeps another provider’s',
+      (paseo) => {
+        if (mode) vi.stubEnv('MODE', mode);
+        mountWith(
+          withFeeds([
+            { id: 'paseo', status: paseo },
+            { id: 'claude', status: 'denied' },
+            { id: 'codex', status: 'live' },
+          ]),
+        );
+        expect(screen.getByText('Claude Code')).toBeTruthy();
+        expect(screen.getByText('Access denied')).toBeTruthy();
+        expect(screen.queryByText('Paseo')).toBeNull();
+        expect(screen.queryByText('Start Paseo, then check again.')).toBeNull();
+        expect(screen.getByText('No agents to show right now.')).toBeTruthy();
+      },
+    );
+
+    it('is quiet, with no Paseo line, when Paseo is not running and the other feeds are live', () => {
+      if (mode) vi.stubEnv('MODE', mode);
+      mountWith(withFeeds([{ id: 'paseo', status: 'notrunning' }, ...liveFeeds().slice(1)]));
+      expect(screen.getByText('A quiet one. No agents are running right now.')).toBeTruthy();
+      expect(screen.getByTestId('hq-afk')).toBeTruthy();
+      expect(screen.queryByText('Paseo')).toBeNull();
+    });
+  });
+
+  it.each(['notrunning', 'needspassword', 'failed', 'starting'] as const)(
+    'inside Paseo, is not quiet while the Paseo feed is %s',
+    (paseo) => {
+      mountInPaseo(withFeeds([{ id: 'paseo', status: paseo }, ...liveFeeds().slice(1)]));
       expect(screen.queryByText('A quiet one. No agents are running right now.')).toBeNull();
       expect(screen.getByText('No agents to show right now.')).toBeTruthy();
     },
@@ -264,6 +320,7 @@ describe('feed states', () => {
 
   // The quiet state needs at least one live feed and no feed with a problem. `unavailable` (not on in this process) and `notfound` (a
   // provider with nothing on this machine, which Sources shows as muted "not set up") are not problems; `starting` is not yet known.
+  // Outside Paseo, a Paseo that is not running is not a problem either.
   type Status = HqFeed['status'];
   const matrix: [Status, Status, Status, 'quiet' | 'none' | 'unavailable' | 'setup'][] = [
     ['live', 'live', 'live', 'quiet'],
@@ -274,14 +331,17 @@ describe('feed states', () => {
     ['live', 'live', 'starting', 'none'],
     ['starting', 'live', 'live', 'none'],
     ['live', 'live', 'notrunning', 'none'],
-    ['notrunning', 'live', 'live', 'none'],
+    ['notrunning', 'live', 'live', 'quiet'],
     ['needspassword', 'live', 'live', 'none'],
     ['live', 'denied', 'live', 'none'],
     ['live', 'live', 'denied', 'none'],
     ['live', 'failed', 'live', 'none'],
     ['live', 'live', 'failed', 'none'],
     ['live', 'denied', 'notfound', 'none'],
-    ['notrunning', 'live', 'unavailable', 'none'],
+    ['notrunning', 'live', 'unavailable', 'quiet'],
+    ['notrunning', 'starting', 'live', 'none'],
+    ['notrunning', 'live', 'failed', 'none'],
+    ['notrunning', 'unavailable', 'unavailable', 'none'],
     ['notrunning', 'notfound', 'notfound', 'none'],
     ['starting', 'starting', 'starting', 'none'],
     ['unavailable', 'unavailable', 'unavailable', 'unavailable'],
@@ -346,10 +406,17 @@ describe('feed states', () => {
     expect(sessions.textContent).toContain('Editing');
   });
 
-  it('shows the Paseo line above the roster when the other feeds still see agents', async () => {
-    mount(() => json(paseoDownRoster(NOW)));
+  it('inside Paseo, shows the Paseo line above the roster when the other feeds still see agents', async () => {
+    mountInPaseo(withSwitch(paseoDownRoster(NOW)));
     expect(await screen.findByText('Not running')).toBeTruthy();
     expect(screen.getByRole('list', { name: 'Sessions' })).toBeTruthy();
+  });
+
+  it('outside Paseo, lists what the other feeds see with no Paseo line', async () => {
+    mount(() => json(paseoDownRoster(NOW)));
+    expect(await screen.findByRole('list', { name: 'Sessions' })).toBeTruthy();
+    expect(screen.queryByText('Not running')).toBeNull();
+    expect(screen.queryByText('Start Paseo, then check again.')).toBeNull();
   });
 
   it('says when the roster was cut', async () => {

@@ -1,6 +1,23 @@
 import { Button } from '@astryxdesign/core/Button';
+import { BrandMark } from '../components/BrandMark';
+import { Icon } from '../components/Icon';
+import { isOrcaBrowser } from '../lib/orcaBrowser';
 
-export function RouteLoading() {
+/** Orca's wait before there is a page to show: the product mark over a spinner and one line, centred. */
+export function OrcaLoading({ label }: { label: string }) {
+  return (
+    <div className="flex min-h-[85dvh] w-full flex-col items-center justify-center gap-4 px-4 text-center">
+      <BrandMark className="size-12" />
+      <p role="status" className="flex items-center gap-2 text-copy text-ink-muted">
+        <Icon name="spinner" />
+        {label}
+      </p>
+    </div>
+  );
+}
+
+export function RouteLoading({ inline = false }: { inline?: boolean } = {}) {
+  if (!inline && isOrcaBrowser()) return <OrcaLoading label="Opening dashboard…" />;
   return (
     <p role="status" className="py-3 text-copy text-ink-muted">
       Loading page…

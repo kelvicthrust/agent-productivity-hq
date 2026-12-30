@@ -61,7 +61,7 @@ export function ShellLayout() {
             >
               <div className="max-w-[var(--content-max)]">
                 {(!phone || pathname !== '/') && <RefreshBanner />}
-                {state !== 'idle' && <RouteLoading />}
+                {state !== 'idle' && <RouteLoading inline />}
                 <Outlet />
               </div>
             </main>

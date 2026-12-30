@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router/dom';
 import { openPanelLink } from './app/openPanelLink';
 import { PaseoBrowserStatus } from './app/PaseoBrowserStatus';
 import { createAppRouter } from './app/router';
+import { OrcaLoading } from './app/RouteState';
 import { openPaseoSession, postOrcaBrowser } from './lib/api';
 import { openOrcaBrowser, ORCA_BROWSER_REOPEN } from './lib/orcaBrowser';
 import { bindDestination, isUniversal } from './lib/orcaConnection';
@@ -58,11 +59,7 @@ function startOrcaBrowser() {
     if (window.location.hash.startsWith('#hq=')) window.location.reload();
   });
   const opening = openOrcaBrowser(window, postOrcaBrowser);
-  render(
-    <p role="status" className="p-4 text-copy text-ink-muted">
-      Opening dashboard…
-    </p>,
-  );
+  render(<OrcaLoading label="Opening dashboard…" />);
   void opening.then((opened) => {
     if (!opened) {
       render(reopen);

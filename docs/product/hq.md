@@ -4,7 +4,9 @@ Open **HQ** from the dashboard navigation after finishing Setup. It shows agents
 
 ## Find the session that needs you
 
-Each room represents a session. A solo agent gets its own room; when HQ can identify a parent and its helpers, it groups them together. The **Sessions** roster below the illustration gives the same activity in text and puts sessions with a waiting agent first.
+Normally each room represents a session. A solo agent gets its own room; when HQ can identify a parent and its helpers, it groups them together. The **Sessions** roster below the illustration gives the same activity in text and puts sessions with a waiting agent first.
+
+If Orca reports activity before any sessions appear, HQ draws a row of the agents that need attention first. The full list appears under **Orca activity**. These entries do not add sessions or usage. The session rooms take over as soon as active sessions are available.
 
 HQ uses the Paseo workspace title for the main agent when available. Subagents show their recorded names, with a short ID beside generic names so you can tell them apart. An idle Claude Code parent can stay in the room while its subagents are active. Expand **Recent idle** to see sessions with no current work or follow-up.
 
@@ -35,4 +37,4 @@ While those hooks are on, HQ also shows the background work Claude Code reports;
 
 ## When the room is empty
 
-If HQ says **A quiet one**, its available feeds have no running agents to show. If a feed reports an access or connection problem, follow its status message first: a session from that source may be missing. If HQ says it **couldn’t refresh**, the visible roster is its last successful reading. Use **Retry** to check again.
+Orca and the standalone dashboard omit Paseo connection notices. A stopped Paseo daemon alone won’t hide the quiet room. If HQ says **A quiet one**, its available feeds have no running agents to show. If a feed reports an access or connection problem, follow its status message first: a session from that source may be missing. If HQ says it **couldn’t refresh**, the visible roster is its last successful reading. Use **Retry** to check again.
