@@ -650,3 +650,52 @@ test('this Mac’s approval, cleanup and revoke stay reachable from the overview
     panel.close();
   }
 });
+
+test('the local card recovers from an upgrade without blocking remote summaries or retrying writes', async ({
+  page,
+}, info) => {
+  let updating = true;
+  const panel = await openPanel(page, info, (action, id) => {
+    if (action === 'summary' && id === 'local-1' && updating) return { state: 'updating' };
+  });
+  try {
+    const local = card(page, 'MacBook Pro');
+    await expect(local.getByRole('status')).toContainText('Finishing update');
+    await expect(card(page, 'Mac mini')).toContainText('1.2M');
+    await expect(local.getByRole('button')).toHaveCount(0);
+    for (let attempt = 2; attempt <= 14; attempt++) {
+      await page.clock.runFor(5000);
+      await expect
+        .poll(() => panel.calls.filter((c) => c === 'summary local-1').length)
+        .toBeGreaterThanOrEqual(attempt);
+    }
+    updating = false;
+    await page.clock.runFor(10000);
+    await expect(local).toContainText('1.2M');
+    expect(panel.calls.some((call) => call.startsWith('select'))).toBe(false);
+    await page.getByRole('button', { name: 'MacBook Pro This Mac' }).click();
+    await expect(switcherIn(page)).toHaveAccessibleName(onMac('MacBook Pro'));
+  } finally {
+    panel.close();
+  }
+});
+
+test('a persistently busy older service gets actionable guidance and still recovers', async ({
+  page,
+}, info) => {
+  let busy = true;
+  const panel = await openPanel(page, info, (action, id) =>
+    action === 'summary' && busy && id === 'local-1' ? { state: 'updating' } : undefined,
+  );
+  try {
+    const local = card(page, 'MacBook Pro');
+    await expect(local).toContainText('Finishing update');
+    await page.clock.runFor(105000);
+    await expect(local).toContainText('older version');
+    busy = false;
+    await page.getByRole('button', { name: 'Check again: MacBook Pro' }).click();
+    await expect(local).toContainText('1.2M');
+  } finally {
+    panel.close();
+  }
+});

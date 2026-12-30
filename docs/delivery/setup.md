@@ -260,6 +260,12 @@ An ordinary update under the same plugin identity keeps the selection and grants
 installation source when updating. If you use remote access, update the host and viewer to the
 same build.
 
+If **Finishing update…** appears on the local card, leave the machine list open. HQ checks
+again while the previous service closes. If another session keeps the old version running,
+update or close that session. For a Terminal dashboard, use the version that started it to
+stop the dashboard. Keep the data folder and pairing in place.
+HQ retries startup reads automatically. Check whether a change took effect before trying it again.
+
 For installations from `kelvicthrust/orca-agent-hq`, switch to the
 [Orca directory listing](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq) or the [current Git URL](#choose-an-installation-source) on every device. Orca may ask you to approve the
 source change. Host and viewer must use the same new build. Orca selects the latest

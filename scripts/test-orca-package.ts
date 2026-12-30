@@ -80,6 +80,7 @@ async function checkOrder(
   cli: string,
   bridge: string,
   order: (typeof orders)[number],
+  previousCli?: string,
 ) {
   mkdirSync(home, { mode: 0o700 });
   const port = await availablePort();
@@ -109,6 +110,30 @@ async function checkOrder(
     assert.equal(lstatSync(helper).mode & 0o777, 0o700);
   }
   assert.ok(!existsSync(record));
+
+  // Hold the same folder with a real, isolated older-version owner. Neither the
+  // helper nor a failed attempt may attach, take over, stop it or leak its record.
+  if (previousCli) {
+    const previous = (action: string) =>
+      execute(process.execPath, [previousCli, action], { cwd: home, env, timeout: 30_000 });
+    try {
+      const started = await previous('--no-open');
+      assert.equal(started.stdout.trim(), local);
+      const saved = readFileSync(record, 'utf8');
+      assert.equal(JSON.parse(saved).version, '0.0.0');
+      const result = await execute(runtime, [helper], {
+        cwd: home,
+        env: { ...env, PATH: '', ELECTRON_RUN_AS_NODE: '1' },
+        timeout: 30_000,
+      });
+      assert.ok(result.stdout === '{"updating":true}\n', 'Expected only an upgrade notice');
+      assert.ok(readFileSync(record, 'utf8') === saved, 'The older owner changed');
+    } finally {
+      if (existsSync(record)) await previous('stop');
+    }
+    assert.ok(!existsSync(record) && !existsSync(join(data, serviceLock)));
+    await availablePort(port);
+  }
 
   let instance: string | undefined;
   function checkService() {
@@ -255,6 +280,7 @@ async function checkOrder(
   }
 }
 
+const upgradeHome = 'upgrade';
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'agent-productivity-orca-')));
 try {
   const cli = unpack(
@@ -281,9 +307,35 @@ try {
     rmSync(home, { recursive: true });
   }
   console.log('All six cold launch orders shared one service and released their listeners.');
+  if (embedded) {
+    // Use a separate unpack of the tested CLI with an earlier version marker.
+    // This exercises a real lease without downloading or executing historical code in CI.
+    const earlier = unpack(
+      scratch,
+      'earlier',
+      'agent-productivity-hq',
+      join(root, 'dist', 'cli', `kelvicthrust-agent-productivity-hq-${version}.tgz`),
+    );
+    for (const file of ['package.json', 'runtime/app/package.json']) {
+      const path = join(earlier, '..', file);
+      const metadata = JSON.parse(readFileSync(path, 'utf8'));
+      assert.equal(metadata.version, version);
+      writeFileSync(path, JSON.stringify({ ...metadata, version: '0.0.0' }));
+    }
+    await checkOrder(
+      join(scratch, upgradeHome),
+      join(cli, 'agent-productivity-hq.js'),
+      join(paseo, 'paseo-bridge.js'),
+      ['Orca', 'Terminal', 'Paseo'],
+      join(earlier, 'agent-productivity-hq.js'),
+    );
+    console.log(
+      'Orca recognized the older service and recovered in the same folder after it closed.',
+    );
+  }
 } finally {
-  const busy = orders.some((order) => {
-    const data = dataDir(join(scratch, order.join('-')));
+  const busy = [upgradeHome, ...orders.map((order) => order.join('-'))].some((folder) => {
+    const data = dataDir(join(scratch, folder));
     return existsSync(join(data, serviceRecord)) || existsSync(join(data, serviceLock));
   });
   if (busy) console.error(`Could not confirm shutdown. Kept the test files at ${scratch}.`);

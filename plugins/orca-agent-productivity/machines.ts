@@ -126,9 +126,11 @@ export function createMachines(ports: Ports) {
         ));
       signal.throwIfAborted();
       return result;
-    } catch {
+    } catch (error) {
       turn.signal.throwIfAborted();
       caller.signal.throwIfAborted();
+      if (!pairing && (error as { code?: unknown } | null)?.code === 'upgrade-pending')
+        return { state: 'updating' as const };
       return { state: 'error' as const };
     } finally {
       if (turn === previews) reading.delete(id);

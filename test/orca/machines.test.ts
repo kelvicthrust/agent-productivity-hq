@@ -161,6 +161,19 @@ it('keeps the local choice available after Orca inventory fails', async () => {
   expect(result).toMatchObject({ incomplete: true, machines: [{ local: true }] });
   expect(await fleet.summary(result.machines[0]!.id, caller)).toMatchObject({ sessions: 1 });
 });
+it('marks only the local card as updating while an older service closes', async () => {
+  const { fleet, local, mini } = fixture();
+  const { machines } = await fleet.list(caller);
+  const upgrading = async (): Promise<never> => {
+    throw Object.assign(Error('private'), { code: 'upgrade-pending' });
+  };
+  local.mockImplementationOnce(upgrading);
+  expect(await fleet.summary(machines[0]!.id, caller)).toStrictEqual({ state: 'updating' });
+  mini.mockImplementationOnce(upgrading);
+  expect(await fleet.summary(machines[1]!.id, caller)).toStrictEqual({ state: 'error' });
+  local.mockRejectedValueOnce(Object.assign(Error('private'), { code: 'already-running' }));
+  expect(await fleet.summary(machines[0]!.id, caller)).toStrictEqual({ state: 'error' });
+});
 it('never reads an overview before setup or for an invalid supplied day', async () => {
   const { local } = fixture();
   expect(
