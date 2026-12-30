@@ -8,8 +8,8 @@ import { assets } from '../data/paths';
   <section class="site-width paseo-hero" aria-labelledby="_top">
     <div class="paseo-pitch">
       <div class="paseo-title" aria-hidden="true">Agent HQ<br /> for Orca</div>
-      <p>Open Agent HQ from the Orca sidebar. See which agents need an answer, what merged this week, and where your tokens went.</p>
-      <a href={`${links.setup}#install-agent-hq-in-orca`} class="site-button primary">Get it for Orca</a>
+      <p>See your coding agents at work in the Orca sidebar. Spot sessions waiting for your input, compare token usage and see which sessions contributed to a merged GitHub pull request. Switch between this computer and paired hosts.</p>
+      <a href={links.orcaPlugin} class="site-button primary">Get it for Orca</a>
     </div>
 
     <figure class="paseo-screenshot">
@@ -43,15 +43,15 @@ import { assets } from '../data/paths';
     <div>
       <h2 id="install-plugin">Install Agent HQ</h2>
       <ol class="setup-steps">
-        <li>In Orca Desktop 1.4.316 or later on a Mac with Apple silicon, open <strong>Settings → Plugins → Add plugin → From a Git URL</strong>.</li>
-        <li>Paste this URL and choose <strong>Install</strong>.
-          <div class="copy-chip hero-command">
-            <code id="orca-url">{links.orcaPlugin}</code>
-            <CopyButton target="orca-url" label="Copy the Orca plugin URL" />
-          </div>
-        </li>
-        <li id="first-launch">Review the permissions, then open <strong>Agent HQ</strong> in the sidebar and select <strong>This Mac</strong>. If Setup opens, review the sources and choose <strong>Finish setup</strong>. You can connect GitHub later.</li>
+        <li>On a Mac with Apple silicon and Orca Desktop 1.4.316 or later, visit <a href={links.orcaPlugin}>Agent HQ in the Orca plugin directory</a> and choose <strong>Open in Orca</strong>.</li>
+        <li>Check that the publisher is <strong>kelvicthrust</strong>. Choose <strong>Install</strong> and review the permissions.</li>
+        <li id="first-launch">Open <strong>Agent HQ</strong> in the sidebar and select <strong>This Mac</strong>. If Setup opens, review the sources and choose <strong>Finish setup</strong>. You can connect GitHub later.</li>
       </ol>
+      <p>To install from Git instead, choose <strong>Settings → Plugins → Add plugin → From a Git URL</strong> and paste this address.</p>
+      <div class="copy-chip hero-command">
+        <code id="orca-url">{links.repo}</code>
+        <CopyButton target="orca-url" label="Copy the Orca plugin Git URL" />
+      </div>
       <a class="text-link" href={`${links.setup}#install-agent-hq-in-orca`}>Read the setup guide for ZIP installs and updates <span aria-hidden="true">→</span></a>
     </div>
     <div class="runtime-note">

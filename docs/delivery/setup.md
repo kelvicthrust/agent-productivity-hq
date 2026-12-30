@@ -89,17 +89,14 @@ also review token usage, merged pull requests and Work Review without leaving Or
 **Requirements** · Orca Desktop 1.4.316 or later on a Mac with Apple silicon. Orca supplies
 the runtime. Local use needs no pairing, Tailscale, SSH or separate Node.js installation.
 
-Use the Git URL below for releases after 1.9.2. For 1.9.2 and earlier, use the
-[release ZIP](#choose-an-installation-source). If you already installed from
-`orca-agent-hq`, [switch sources](#update-or-switch-sources) on all devices.
+If you already use the Git or folder installation, keep that source for ordinary updates.
+To migrate from `orca-agent-hq` or change sources, [switch sources](#update-or-switch-sources)
+on every device.
 
-1. In Orca, open **Settings → Plugins → Add plugin → From a Git URL**.
-2. Paste the plugin URL and choose **Install**.
-
-   ```text
-   https://github.com/kelvicthrust/agent-productivity-hq
-   ```
-
+1. Visit [Agent HQ in the Orca plugin directory](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq) and choose **Open in Orca**.
+2. Check that the publisher is `kelvicthrust` and the source is
+   `kelvicthrust/agent-productivity-hq`. Orca may serve the verified files through its community
+   mirror. Choose **Install**.
 3. Review Orca’s prompt and approve only a build you trust. The plugin requests
    **Read workspaces** (`workspace:read`) and **Read agents** (`agent:read`). Its Full access
    Node worker runs under your macOS account. It keeps your selection in its own Orca storage
@@ -130,8 +127,11 @@ existing access.
 
 ### Choose an installation source
 
-The Git URL above is the main way to install. These are the other options.
+The [Orca directory](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq) is the easiest way to install. If the link doesn’t open Orca,
+search the community catalog for **Agent HQ** in **Settings → Plugins**.
 
+- **Git URL** — For releases after 1.9.2, choose **Settings → Plugins → Add plugin → From a Git URL**.
+  Paste `https://github.com/kelvicthrust/agent-productivity-hq` and choose **Install**.
 - **Release ZIP** — Available from release 1.9.0 onward. On
   [GitHub Releases](https://github.com/kelvicthrust/agent-productivity-hq/releases), download
   `kelvicthrust-orca-agent-productivity-hq-VERSION.zip` and `SHA256SUMS` from the same release.
@@ -140,9 +140,6 @@ The Git URL above is the main way to install. These are the other options.
   Compare the result with that filename’s line in `SHA256SUMS`. Stop if they don’t match.
   Unzip it, then select **Settings → Plugins → Add plugin → From a folder → Agent-HQ**.
   The folder contains `orca-plugin.json`.
-- **Orca directory** — If Agent HQ is available in the community directory, search for
-  **Agent HQ** in Orca’s plugin settings. Verify the publisher is `kelvicthrust` and the source
-  is `kelvicthrust/agent-productivity-hq`. Orca can serve the listing through its community mirror.
 - **Source checkout** — To build it yourself, see
   [Try the Orca development panel](#try-the-orca-development-panel).
 
@@ -168,7 +165,7 @@ refresh and reset. Verification can start on its own. Read
 2. On the viewer, pair the host in Orca. Use a direct Tailscale address or full MagicDNS name.
    A relay or tunnel that hides the peer identity can’t be selected automatically.
 3. Install the same version from the same source on both, using the
-   [Git URL](#install-agent-hq-in-orca) or [another source](#choose-an-installation-source).
+   [Orca directory](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq) or [another source](#choose-an-installation-source).
    Approve only a build you trust. Orca may ask you to approve an updated plugin on each. This
    installation prompt is separate from the dashboard connection.
 4. Keep Orca running with HQ enabled on the host.
@@ -251,7 +248,7 @@ installation source when updating. If you use remote access, update the host and
 same build.
 
 For installations from `kelvicthrust/orca-agent-hq`, switch to the
-[HQ Git URL](#install-agent-hq-in-orca) on every device. Orca may ask you to approve the
+[Orca directory listing](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq) or the [current Git URL](#choose-an-installation-source) on every device. Orca may ask you to approve the
 source change. Host and viewer must use the same new build. Orca selects the latest
 `vX.Y.Z` plugin tag. The `hq-vX.Y.Z` tag and `main` contain the application source.
 

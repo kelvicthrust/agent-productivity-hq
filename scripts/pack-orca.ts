@@ -1,4 +1,4 @@
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build, type Plugin } from 'vite';
 import { orcaClientAssets, sharedOrcaAssets } from './pack-orca-assets.ts';
@@ -11,6 +11,20 @@ const { version } = pkg;
 const root = resolve(import.meta.dirname, '..');
 const plugin = join(root, 'plugins/orca-agent-productivity');
 
+// Orca listing images for the universal build. orca_archive.py accepts only these paths.
+const media = {
+  cover: {
+    path: 'images/hq.png',
+    alt: 'Agent HQ illustrated rooms showing each agent and its status.',
+  },
+  screenshots: [
+    {
+      path: 'images/overview.png',
+      alt: 'Agent HQ overview of pull requests, recorded tokens and sessions.',
+    },
+  ],
+};
+
 // Orca derives the publisher from Git or the catalog. A literal publisher
 // would also rename existing folder installs and strand their private storage.
 export function universalManifest() {
@@ -19,7 +33,7 @@ export function universalManifest() {
     version,
     repository: 'https://github.com/kelvicthrust/agent-productivity-hq',
     description:
-      'View this Mac and paired Macs in Agent HQ. Each data Mac can automatically grant one verified viewer on your Tailscale account full dashboard access.',
+      'See which coding agents need your input, track token usage and review merged GitHub pull requests across this Mac and paired hosts. A verified viewer on your Tailscale account can automatically gain full dashboard access.',
     main: 'universal.ts',
     engines: { orca: '>=1.4.316' },
     capabilities: [
@@ -32,6 +46,7 @@ export function universalManifest() {
       ...template.contributes,
       statusBarItems: [{ id: 'sharing', text: 'Agent HQ', icon: 'activity' }],
     },
+    ...media,
   };
 }
 
@@ -69,6 +84,10 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
   writeFileSync(join(outDir, 'worker.ts'), worker);
   if (universal) {
     copyFileSync(join(plugin, 'README.md'), join(outDir, 'README.md'));
+    mkdirSync(join(outDir, 'images'), { recursive: true });
+    for (const { path } of [media.cover, ...media.screenshots]) {
+      copyFileSync(join(plugin, path), join(outDir, path));
+    }
     for (const name of [
       'universal',
       'orca-agents',

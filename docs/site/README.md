@@ -39,8 +39,8 @@ To check the production output, run `pnpm run build` and then `pnpm run preview`
 Copy must match the README, the setup guide, the Paseo plugin overview and the [Antigravity support scope](../product/antigravity-support.md).
 Label every sample session or number as sample data, and keep invented metrics, customers and testimonials off the site.
 
-Keep the Orca install button on [Install Agent HQ in Orca](../delivery/setup.md#install-agent-hq-in-orca)
-until the community listing is verified. Link to the project's GitHub Releases page for folder installs.
+Use the [Agent HQ listing](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq) for the Orca install button and the home page install tab.
+Keep the [setup guide](../delivery/setup.md#install-agent-hq-in-orca) available for source changes and the project's GitHub Releases page for folder installs.
 Check the published version, ZIP and checksums before linking to a specific download.
 Use synthetic records and a generic machine name when recapturing the Orca panel. Show the local
 dashboard first. Keep platform requirements with installation and remote access in its own section.

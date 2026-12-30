@@ -6,20 +6,17 @@ Open Agent HQ in the Orca sidebar to see which agents need an answer. Review mer
 
 Use Orca Desktop 1.4.316 or later on a Mac with Apple silicon. Orca provides the runtime. Local use requires no additional account, pairing or Tailscale.
 
-1. In Orca, open **Settings → Plugins → Add plugin → From a Git URL**.
-2. Paste the plugin URL and choose **Install**.
-
-   ```text
-   https://github.com/kelvicthrust/agent-productivity-hq
-   ```
-
+1. Visit [Agent HQ in the Orca plugin directory](https://orca.dev/plugins/kelvicthrust/agent-productivity-hq) and choose **Open in Orca**.
+2. Verify the publisher `kelvicthrust` and the source `kelvicthrust/agent-productivity-hq`, then choose **Install**.
 3. Approve only a build you trust. The plugin’s Full access worker runs as your macOS user.
 4. Open **Agent HQ** and select the **This Mac** card. If Setup opens, review the sources HQ found and choose **Finish setup**.
 5. Open **Overview** to see recorded usage. Connect GitHub to include merged pull requests.
 
 To keep this dashboard private, open **Manage access** and turn off automatic access or revoke existing access.
 
-You can also install from a ZIP, available from release 1.9.0 onward. Download the Orca ZIP and `SHA256SUMS` from the same [GitHub release](https://github.com/kelvicthrust/agent-productivity-hq/releases). Run `shasum -a 256` on the ZIP and compare the result with its line in `SHA256SUMS`. Stop if they don’t match. Unzip it and choose **Settings → Plugins → Add plugin → From a folder → Agent-HQ**.
+To install from Git instead, choose **Settings → Plugins → Add plugin → From a Git URL**, paste `https://github.com/kelvicthrust/agent-productivity-hq` and choose **Install**.
+
+For a folder install, use the ZIP available from release 1.9.0 onward. Download the Orca ZIP and `SHA256SUMS` from the same [GitHub release](https://github.com/kelvicthrust/agent-productivity-hq/releases). Run `shasum -a 256` on the ZIP and compare the result with its line in `SHA256SUMS`. Stop if they don’t match. Unzip it and choose **Settings → Plugins → Add plugin → From a folder → Agent-HQ**.
 
 ## See your agents
 

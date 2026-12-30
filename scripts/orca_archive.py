@@ -21,6 +21,11 @@ MAX_FILES = 2000
 MIB = 1024 * 1024
 MAX_BYTES = 50 * MIB
 MAX_PATH = 240
+COVER_IMAGE = "images/hq.png"
+SCREENSHOT_IMAGE = "images/overview.png"
+LISTING_IMAGES = {COVER_IMAGE, SCREENSHOT_IMAGE}
+# PNG signature, then the 13-byte IHDR chunk, which starts with width and height.
+LISTING_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + struct.pack(">II", 1600, 1000)
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 REPOSITORY = "https://github.com/kelvicthrust/agent-productivity-hq"
 # v1.9.0 to v1.9.2 were published from a separate plugin repository. Test builds
@@ -30,6 +35,7 @@ FIRST_LEGACY_RELEASE = (1, 9, 0)
 LAST_LEGACY_RELEASE = (1, 9, 2)
 PACKAGE_FILE = re.compile(
     r"README\.md|orca-plugin\.json|[^/]+\.ts|(?:host/)?(?:LICENSE|THIRD-PARTY-NOTICES\.txt)"
+    r"|images/(?:hq|overview)\.png"
     r"|host/(?:bin/[^/]+\.js|(?:runtime/app/)?package\.json|runtime/app/(?:src|vendor)/.+\.(?:js|mjs|sql))"
     r"|(?:host/runtime/app/dist/client/)?(?:index\.html|appearance\.js|logbook\.svg"
     r"|licenses/[^/]+\.txt|THIRD-PARTY-NOTICES\.txt|assets/[^/]+\.(?:css|js|svg|woff2))"
@@ -78,6 +84,10 @@ def check_file(name, data):
         if len(data) < 48 or data[:4] != b"wOF2" or int.from_bytes(data[8:12], "big") != len(data):
             raise ValueError(f"Invalid WOFF2 font in {name}")
         return
+    if name in LISTING_IMAGES:
+        if len(data) < 33 or not data.startswith(LISTING_HEADER):
+            raise ValueError(f"Expected a 1600x1000 PNG in {name}")
+        return
     # Vite emits single-byte terminal key values as string literals in the
     # Paseo client. Older minified builds used template strings instead.
     inspected = data
@@ -94,6 +104,16 @@ def unique_fields(pairs):
     if len(fields) != len(pairs):
         raise ValueError("Duplicate manifest field")
     return fields
+
+
+def is_listing_media(media):
+    def is_image(value, path):
+        return (isinstance(value, dict) and value.keys() == {"path", "alt"} and value["path"] == path
+                and isinstance(value["alt"], str) and bool(value["alt"].strip()))
+
+    screenshots = media.get("screenshots")
+    return (is_image(media.get("cover"), COVER_IMAGE) and isinstance(screenshots, list)
+            and len(screenshots) == 1 and is_image(screenshots[0], SCREENSHOT_IMAGE))
 
 
 def check_package(files, version):
@@ -150,6 +170,10 @@ def check_package(files, version):
             or not isinstance(panels[0], dict) or panels[0].get("id") != "hq"
             or panels[0].get("entry") != "index.html" or panels[0].get("ui") != "html"):
         raise ValueError("Unexpected Orca scope or panel")
+    # Earlier releases have no listing images. Any trace of them requires the complete set.
+    if (("cover" in plugin or "screenshots" in plugin or not LISTING_IMAGES.isdisjoint(files))
+            and not (LISTING_IMAGES.issubset(files) and is_listing_media(plugin))):
+        raise ValueError("Incomplete or invalid Orca listing images")
     manifest("host/package.json", name="@kelvicthrust/orca-agent-productivity-hq",
              type="module", private=True)
     manifest("host/runtime/app/package.json", name="agent-productivity", type="module")
@@ -170,7 +194,7 @@ def collect(entries, version):
         check_path(name)
         if not PACKAGE_FILE.fullmatch(name):
             raise ValueError(f"Unexpected Orca file at {name}")
-        if name.endswith((".ts", ".json")) and size > MIB:
+        if (name.endswith((".ts", ".json")) or name in LISTING_IMAGES) and size > MIB:
             raise ValueError(f"File exceeds 1 MiB in {name}")
         if name in files or len(files) >= MAX_FILES or size > remaining:
             raise ValueError("Duplicate file or Orca package limit exceeded")
