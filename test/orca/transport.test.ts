@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createWorkerHandler } from '../../plugins/orca-agent-productivity/worker.ts';
@@ -7,7 +8,9 @@ const spawn = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawn }));
 const stat = vi.hoisted(() => vi.fn());
 vi.mock('node:fs', () => ({ lstatSync: stat }));
-vi.mock('node:os', () => ({ userInfo: () => ({ uid: 501, homedir: '/Users/HQ Owner' }) }));
+vi.mock('node:os', () => ({
+  userInfo: () => ({ uid: 501, username: 'hq-owner', homedir: '/Users/HQ Owner' }),
+}));
 const version = '1.8.0';
 const target = 'owner@mini.tailnet.ts.net';
 const request = { method: 'POST', url: '/api/setup/reset', body: '{"confirmed":true}' };
@@ -31,6 +34,7 @@ function helper() {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  Reflect.deleteProperty(process.versions, 'bun');
   spawn.mockReset();
   stat.mockReset();
 });
@@ -256,20 +260,33 @@ it('forces a stalled helper to exit only while its original child handle remains
     else expect(child.kill).toHaveBeenLastCalledWith('SIGKILL');
   }
 });
-it('runs the embedded host only on demand and chooses remote operations in the worker', async () => {
-  const lifetime = new AbortController();
-  const handle = createWorkerHandler(version, '', { remote: true, signal: lifetime.signal });
-  expect(spawn).not.toHaveBeenCalled();
-  const child = helper();
-  const writes = vi.spyOn(child.stdin, 'write');
-  const result = handle({ method: 'GET', url: '/api/bootstrap' }, caller);
-  expect(spawn).toHaveBeenCalledWith(
-    process.execPath,
-    [expect.stringMatching(/host\/bin\/orca-host\.js$/)],
-    expect.objectContaining({ env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' }) }),
-  );
-  expect(JSON.parse(String(writes.mock.calls[0]?.[0]))).toMatchObject({ remote: true });
-  lifetime.abort();
-  await expect(result).rejects.toThrow(unavailable);
-  expect(child.kill).toHaveBeenCalledWith('SIGTERM');
-});
+it.each([
+  { worker: 'Node', bun: undefined, binary: process.execPath },
+  { worker: 'compiled Bun', bun: '1.3.0', binary: '/Applications/Orca.app/Contents/MacOS/Orca' },
+])(
+  'runs the embedded host from a $worker worker only on demand with remote operations',
+  async ({ bun, binary }) => {
+    if (bun) Object.defineProperty(process.versions, 'bun', { value: bun, configurable: true });
+    const lifetime = new AbortController();
+    const handle = createWorkerHandler(version, '', { remote: true, signal: lifetime.signal });
+    expect(spawn).not.toHaveBeenCalled();
+    const child = helper();
+    const writes = vi.spyOn(child.stdin, 'write');
+    const result = handle({ method: 'GET', url: '/api/bootstrap' }, caller);
+    const dir = join(import.meta.dirname, '../../plugins/orca-agent-productivity/host/');
+    expect(spawn).toHaveBeenCalledExactlyOnceWith(binary, [join(dir, 'bin', 'orca-host.js')], {
+      cwd: dir,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      env: {
+        HOME: '/Users/HQ Owner',
+        USER: 'hq-owner',
+        PATH: '/Users/HQ Owner/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+        ELECTRON_RUN_AS_NODE: '1',
+      },
+    });
+    expect(JSON.parse(String(writes.mock.calls[0]?.[0]))).toMatchObject({ remote: true });
+    lifetime.abort();
+    await expect(result).rejects.toThrow(unavailable);
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+  },
+);

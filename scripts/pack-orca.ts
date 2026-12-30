@@ -81,6 +81,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
   await buildOrcaPanel(outDir, host, universal, shared?.plugin);
   copyFileSync(join(root, 'LICENSE'), join(outDir, 'LICENSE'));
   copyFileSync(join(root, 'src/shared/orca-request.ts'), join(outDir, 'orca-request.ts'));
+  copyFileSync(join(plugin, 'node-executable.ts'), join(outDir, 'node-executable.ts'));
   writeFileSync(join(outDir, 'worker.ts'), worker);
   if (universal) {
     copyFileSync(join(plugin, 'README.md'), join(outDir, 'README.md'));

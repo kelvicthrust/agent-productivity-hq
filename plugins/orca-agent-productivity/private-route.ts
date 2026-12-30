@@ -1,4 +1,4 @@
-import { execFile, fork, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, fork, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
@@ -13,11 +13,12 @@ import {
   unlinkSync,
   type Stats,
 } from 'node:fs';
-import { isIPv4 } from 'node:net';
+import { isIPv4, Socket } from 'node:net';
 import type { Server } from 'node:http';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { nodeExecutable } from './node-executable.ts';
 
 const cli = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
 const port = 44691;
@@ -137,10 +138,23 @@ function watchdog(operation: string, target: string, authority: string) {
   }
   for (const event of ['disconnect', 'SIGTERM', 'SIGINT', 'SIGHUP']) process.once(event, stop);
   serve.once('error', stop);
+  // Passing fd 4 through spawn can clear O_NONBLOCK on the shared socket,
+  // stalling Bun's HTTP accept loop. Opening the guard's copy through libuv
+  // restores it. Neither read nor write through the guard's copy.
+  let guard: Socket | undefined;
   serve.once('close', () => {
+    guard?.destroy();
     if (process.connected) process.disconnect!();
     process.exitCode = stopping ? 0 : 1;
   });
+  try {
+    guard = new Socket({ fd: 4, readable: false, writable: false });
+    guard.once('error', stop);
+    guard.unref();
+  } catch {
+    stop();
+    return;
+  }
   serve.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
     if (stopping || acknowledged) return;
     buffer = (buffer + chunk).slice(-8192);
@@ -225,32 +239,60 @@ function bounded<T>(promise: Promise<T>, timeout: number) {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
-function launch(
-  operation: string,
-  target: string,
-  authority: string,
-  listener: Server,
-): ChildProcess {
-  // Only the Mac worker uses this Node implementation detail. Refuse to launch
-  // without a bound listener and a transferable descriptor on this runtime.
+// Bun's HTTP listener can lack Node's _handle.fd. Resolve only this worker's
+// exact listening socket. Never yield to another JS task before fork inherits it.
+function listenerFd(listener: Server, target: string): number {
   const address = listener.address();
-  const fd = (listener as Server & { _handle?: { fd?: number } })._handle?.fd;
   if (
     !address ||
     typeof address === 'string' ||
     address.address !== '127.0.0.1' ||
-    target !== 'http://127.0.0.1:' + address.port ||
-    typeof fd !== 'number' ||
-    !Number.isSafeInteger(fd) ||
-    fd < 3
+    target !== 'http://127.0.0.1:' + address.port
   )
     throw unavailable();
+  const fd = (listener as Server & { _handle?: { fd?: number } })._handle?.fd;
+  if (typeof fd === 'number' && Number.isSafeInteger(fd) && fd >= 3) return fd;
+  if (fd !== undefined || !process.versions['bun'] || !listener.listening) throw unavailable();
+  try {
+    const endpoint = '127.0.0.1:' + address.port;
+    const text = execFileSync(
+      '/usr/sbin/lsof',
+      ['-nP', '-a', '-p', String(process.pid), '-iTCP@' + endpoint, '-sTCP:LISTEN', '-Fpfnt'],
+      {
+        cwd: env.HOME,
+        env,
+        encoding: 'utf8',
+        timeout: 2000,
+        maxBuffer: 4096,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    );
+    const descriptor = Number(text.match(/\nf(\d+)\n/)?.[1]);
+    if (
+      Number.isSafeInteger(descriptor) &&
+      descriptor >= 3 &&
+      text === `p${process.pid}\nf${descriptor}\ntIPv4\nn${endpoint}\n` &&
+      listener.listening &&
+      isDeepStrictEqual(listener.address(), address) &&
+      fstatSync(descriptor).isSocket()
+    )
+      return descriptor;
+  } catch {
+    // Never surface process details or fall back to an unguarded route.
+  }
+  throw unavailable();
+}
+
+function launch(operation: string, target: string, authority: string, fd: number): ChildProcess {
   return fork(
     new URL('./private-route.ts', import.meta.url),
     ['--hq-private-serve', operation, target, authority],
     {
       cwd: env.HOME,
+      execPath: nodeExecutable(),
       execArgv: [],
+      // A Bun worker and its Node guard only share the JSON IPC format.
+      serialization: 'json',
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'ignore', 'ignore', 'ipc', fd],
     },
@@ -290,8 +332,15 @@ export async function openRoute(
   )
     throw unavailable();
   signal.throwIfAborted();
+  const fd = listenerFd(listener, target);
   const receipt = journal(target);
-  const child = launch(receipt.operation, target, authority, listener);
+  let child: ChildProcess;
+  try {
+    child = launch(receipt.operation, target, authority, fd);
+  } catch {
+    receipt.retire();
+    throw unavailable();
+  }
   let active = false;
   let closing: Promise<void> | undefined;
   const closed = new Promise<void>((resolve) => {
