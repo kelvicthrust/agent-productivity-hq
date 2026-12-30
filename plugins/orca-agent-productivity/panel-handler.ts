@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { operation, type Caller } from '../../src/shared/orca-request.ts';
 import type { createDataHost } from './data-host.ts';
 import type { createViewer } from './viewer.ts';
+import type { BrowserBinding } from './browser-handoff.ts';
 import type { createMachines } from './machines.ts';
 
 type Host = Pick<
   ReturnType<typeof createDataHost>,
   'start' | 'stop' | 'state' | 'approve' | 'revoke' | 'retryRestore'
 >;
+type Selection = { label: string; request: Viewer['request']; close(): void };
 type Viewer = Pick<ReturnType<typeof createViewer>, 'list' | 'scan' | 'choose' | 'request'>;
 
 // Keep actions scoped to the panel that saw the choice. Neither an Orca workspace
@@ -28,7 +30,7 @@ export function panelHandler(
         session: string;
         local: boolean;
         controller: AbortController;
-        target?: { request: Viewer['request']; close(): void };
+        target?: Selection;
       }
     | undefined;
   function invalidate() {
@@ -36,11 +38,7 @@ export function panelHandler(
     active?.target?.close();
     active = undefined;
   }
-  function bind(
-    panel: string,
-    isLocal: boolean,
-    target?: { request: Viewer['request']; close(): void },
-  ) {
+  function bind(panel: string, isLocal: boolean, target?: Selection) {
     const session = randomUUID();
     active = { panel, session, local: isLocal, controller: new AbortController(), target };
     return { session, local: isLocal };
@@ -131,7 +129,7 @@ export function panelHandler(
           close();
           throw Error();
         }
-        return { ...reply, ...bind(panel.id, reply.local, { request, close }) };
+        return { ...reply, ...bind(panel.id, reply.local, { request, close, label: reply.label }) };
       }
       // The fleet's per-device pins cannot be bypassed through the old picker.
       if (machines && (action === 'choose' || action === 'open' || action === 'local'))
@@ -254,6 +252,36 @@ export function panelHandler(
   }
   return Object.assign(request, {
     request: dashboard,
+    browser(input: unknown, caller: Caller): BrowserBinding {
+      const current = active;
+      if (
+        disposed ||
+        !current?.target ||
+        caller.panel?.surface !== 'panel' ||
+        caller.panel.contributionId !== 'hq' ||
+        caller.panel.id !== current.panel ||
+        !input ||
+        typeof input !== 'object' ||
+        Array.isArray(input) ||
+        Object.keys(input).length !== 2 ||
+        !('session' in input) ||
+        input.session !== current.session ||
+        !('path' in input) ||
+        typeof input.path !== 'string'
+      )
+        throw Error();
+      caller.signal.throwIfAborted();
+      const panel = { ...caller.panel };
+      // The click ends after launch. The selection governs subsequent requests.
+      return {
+        label: current.target.label,
+        local: current.local,
+        path: input.path,
+        signal: current.controller.signal,
+        request: (operation, signal) =>
+          dashboard({ session: current.session, operation }, { signal, panel }),
+      };
+    },
     dispose() {
       disposed = true;
       busy?.cancel?.abort();

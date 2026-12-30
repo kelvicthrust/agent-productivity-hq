@@ -1,3 +1,4 @@
+import { createBrowserHandoff } from './browser-handoff.ts';
 import { hostname } from 'node:os';
 import { createWorkerHandler } from './worker.ts';
 import { listViewers } from './device.ts';
@@ -113,6 +114,14 @@ export default function activate(orca: Orca) {
     },
   };
   const handle = panelHandler(managedHost, machines, devices);
+  const browser = createBrowserHandoff(import.meta.dirname);
+  orca.panels.handle('hq.browser', async (input, caller) => {
+    try {
+      return await browser.issue(handle.browser(input, caller), caller.signal);
+    } catch {
+      throw Error('Could not open Agent HQ in the browser.');
+    }
+  });
   let shown: string | undefined;
   const update = () => {
     const { active, automatic, cleanupPending, blocked } = state();
@@ -185,6 +194,8 @@ export default function activate(orca: Orca) {
     clearInterval(timer);
     clearInterval(reconnect);
     const drained = handle.dispose();
-    return Promise.all([drained, host.stop(), verification.close()]).then(() => {});
+    return Promise.all([drained, browser.close(), host.stop(), verification.close()]).then(
+      () => {},
+    );
   };
 }

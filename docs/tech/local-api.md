@@ -63,6 +63,17 @@ Orca environment. The worker binds `hq.request` to the current panel instance an
 The viewer checks its saved pairing, installation, device and account identity. Only the legacy
 SSH build pins a destination at build time.
 
+The universal panel can request `hq.browser` with the current session and a dashboard path.
+The [viewing worker](../../plugins/orca-agent-productivity/browser-handoff.ts) serves the packaged
+panel on an ephemeral IPv4 loopback port. This is separate from the shared service’s HTTP listener.
+A two-minute, single-use URL fragment is removed before `POST /_hq/open` exchanges
+`{ticket}` for `{token, label, local, path}`. The tab keeps the credential in session storage
+when available. It sends the operation as JSON with bearer authorization to `POST /_hq/request`.
+Both routes require the exact loopback host and origin. Operations use the selected panel’s
+`hq.request` checks and response shape. No connection or sharing operations are exposed.
+The worker retains up to eight outstanding links and tabs combined. A tab expires after eight
+hours or when the selection ends or the worker stops. Remote access checks still apply on every call.
+
 The universal worker advertises `fleet: true` in its status. A `machines` request returns
 the local machine and user-paired environments with names and opaque IDs scoped to that panel.
 The names come from local inventory before any remote probes. If inventory fails,

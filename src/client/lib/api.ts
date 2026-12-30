@@ -40,6 +40,25 @@ export class ApiRequestError extends Error {
 
 export type Query = Record<string, string | number | boolean | undefined | null>;
 
+export function postOrcaBrowser(
+  path: '/_hq/open' | '/_hq/request',
+  body: unknown,
+  signal: AbortSignal,
+  token?: string,
+) {
+  return fetch(path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+    credentials: 'omit',
+    redirect: 'error',
+    signal,
+  });
+}
+
 const PASEO_SESSION_KEY = 'agent-productivity-hq:paseo-browser';
 
 interface PaseoBrowser {

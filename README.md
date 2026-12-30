@@ -64,6 +64,9 @@ without Tailscale or pairing. Orca uses local Claude Code session logs for activ
 It skips Claude subscription checks. [Optional event hooks](docs/delivery/setup.md#let-claude-code-tell-hq-when-it-needs-you-optional)
 can tell you when a session needs an answer.
 
+For a larger view, choose [**Open in browser**](docs/delivery/setup.md#open-an-orca-dashboard-in-your-browser)
+beside **Refresh**. The tab opens the same report for the machine you selected in Orca.
+
 If you run agents elsewhere, [set up remote access](docs/delivery/setup.md#remote-access).
 A verified viewer can automatically get full dashboard access, including live titles, settings and
 reset. Use **Manage access** on the host to turn off automatic access or revoke a grant.

@@ -8,6 +8,7 @@ import {
 } from 'react-router';
 import { OverviewRoute } from '../features/overview/route';
 import { SetupRoute } from '../features/setup/route';
+import { isOrcaBrowser } from '../lib/orcaBrowser';
 import { isOrcaPanel } from '../lib/orcaPanel';
 import { isPaseoBrowser, PASEO_BROWSER_BASENAME } from '../lib/paseoBrowser';
 import { NotFoundRoute } from './NotFoundRoute';
@@ -75,7 +76,9 @@ export const appRoutes: RouteObject[] = [
 ];
 
 export function createAppRouter() {
-  if (isOrcaPanel()) return createMemoryRouter(appRoutes, { initialEntries: ['/hq'] });
+  // The external Orca tab is the panel's build with a real address bar.
+  if (isOrcaPanel() && !isOrcaBrowser())
+    return createMemoryRouter(appRoutes, { initialEntries: ['/hq'] });
   return createBrowserRouter(
     appRoutes,
     isPaseoBrowser() ? { basename: PASEO_BROWSER_BASENAME } : undefined,

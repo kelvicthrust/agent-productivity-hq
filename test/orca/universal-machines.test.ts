@@ -61,7 +61,12 @@ function worker() {
   });
   const connect = (action: string, id?: string) =>
     methods.get('hq.connection')!(id ? { action, id } : { action }, caller);
-  return { storage, connect, request: methods.get('hq.request')! };
+  return {
+    storage,
+    connect,
+    browser: methods.get('hq.browser')!,
+    request: methods.get('hq.request')!,
+  };
 }
 afterEach(async () => {
   await deactivate();
@@ -101,4 +106,32 @@ it('lists even an incompatible install and keeps local setup and writes independ
   await expect(request({ operation, session: selected.session }, caller)).rejects.toThrow();
   await expect(connect('open')).rejects.toThrow();
   await expect(connect('choose', machines[1]!.id)).rejects.toThrow();
+});
+
+it('gives only the selected panel a browser binding and cancels it on navigation', async () => {
+  const { connect, browser } = worker();
+  const { machines } = (await connect('machines')) as { machines: { id: string }[] };
+  const { session } = (await connect('select', machines[0]!.id)) as { session: string };
+  const input = { session, path: '/usage' };
+  for (const invalid of [{ session: 'other' }, { path: 1 }, { id: 'other' }]) {
+    await expect(browser({ ...input, ...invalid }, caller)).rejects.toThrow();
+  }
+  for (const invalid of [{ id: 'other' }, { surface: 'web' }, { contributionId: 'other' }]) {
+    await expect(
+      browser(input, { ...caller, panel: { ...caller.panel, ...invalid } }),
+    ).rejects.toThrow();
+  }
+  const click = new AbortController();
+  const { url } = (await browser(input, { ...caller, signal: click.signal })) as { url: string };
+  click.abort();
+  const address = new URL(url);
+  const response = await fetch(address.origin + '/_hq/open', {
+    method: 'POST',
+    headers: { origin: address.origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ ticket: address.hash.slice(4) }),
+  });
+  expect(await response.json()).toMatchObject({ local: true, path: input.path });
+  await connect('machines');
+  await expect(browser(input, caller)).rejects.toThrow();
+  expect(openRoute).not.toHaveBeenCalled();
 });

@@ -5,9 +5,10 @@ import { RouterProvider } from 'react-router/dom';
 import { openPanelLink } from './app/openPanelLink';
 import { PaseoBrowserStatus } from './app/PaseoBrowserStatus';
 import { createAppRouter } from './app/router';
-import { openPaseoSession } from './lib/api';
-import { isUniversal } from './lib/orcaConnection';
-import { isOrcaPanel } from './lib/orcaPanel';
+import { openPaseoSession, postOrcaBrowser } from './lib/api';
+import { openOrcaBrowser, ORCA_BROWSER_REOPEN } from './lib/orcaBrowser';
+import { bindDestination, isUniversal } from './lib/orcaConnection';
+import { isOrcaPanel, panelRequest } from './lib/orcaPanel';
 import { isPaseoBrowser } from './lib/paseoBrowser';
 import { createQueryClient, queryKeys } from './lib/queryClient';
 import type { BootstrapResponse } from '../shared/contracts/bootstrap';
@@ -40,9 +41,85 @@ function renderDashboard(bootstrap?: BootstrapResponse, roster?: HqResponse) {
   render(<RouterProvider router={router} />);
 }
 
-if (isOrcaPanel()) document.addEventListener('click', openPanelLink);
+function startOrcaBrowser() {
+  const reopen = (
+    <main className="mx-auto max-w-[44.5rem] px-4 pt-6">
+      <h1
+        className="font-display text-title-page text-ink"
+        tabIndex={-1}
+        ref={(heading) => heading?.focus()}
+      >
+        {ORCA_BROWSER_REOPEN}
+      </h1>
+    </main>
+  );
+  // Some browsers reuse the root tab. A new fragment alone does not load a new document.
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash.startsWith('#hq=')) window.location.reload();
+  });
+  const opening = openOrcaBrowser(window, postOrcaBrowser);
+  render(
+    <p role="status" className="p-4 text-copy text-ink-muted">
+      Opening dashboard…
+    </p>,
+  );
+  void opening.then((opened) => {
+    if (!opened) {
+      render(reopen);
+      return;
+    }
+    const lifetime = new AbortController();
+    const end = () => lifetime.abort();
+    // Managing or switching Macs happens in Orca, so either one also ends this tab.
+    bindDestination(
+      { state: 'ready', session: 'browser', hosts: [], label: opened.label, local: opened.local },
+      end,
+      lifetime.signal,
+      end,
+    );
+    // Even a static report must disappear once the tab loses access.
+    let checking = false;
+    async function checkAccess() {
+      if (document.hidden || checking) return;
+      checking = true;
+      try {
+        await panelRequest('GET', '/api/bootstrap', undefined, lifetime.signal);
+      } catch {
+        end();
+      } finally {
+        checking = false;
+      }
+    }
+    const check = setInterval(() => void checkAccess(), 30000);
+    document.addEventListener('visibilitychange', () => void checkAccess(), {
+      signal: lifetime.signal,
+    });
+    lifetime.signal.addEventListener(
+      'abort',
+      () => {
+        clearInterval(check);
+        router?.dispose();
+        queryClient.clear();
+        render(reopen);
+      },
+      { once: true },
+    );
+    renderDashboard();
+  });
+}
 
-if (isUniversal()) {
+const browserTab =
+  isUniversal() &&
+  window.location.protocol === 'http:' &&
+  window.location.hostname === '127.0.0.1' &&
+  window.location.port !== '' &&
+  document.querySelector('head > meta[name="hq-orca-browser"][content="1"]') !== null;
+if (isOrcaPanel() && !browserTab) document.addEventListener('click', openPanelLink);
+
+// The tab runs the panel's build, so it is checked before the panel's own startup.
+if (browserTab) {
+  startOrcaBrowser();
+} else if (isUniversal()) {
   void import('./app/OrcaConnection').then(({ startOrcaPanel }) =>
     startOrcaPanel(render, renderDashboard, () => {
       router?.dispose();
