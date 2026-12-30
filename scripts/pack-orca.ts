@@ -83,6 +83,7 @@ export async function packOrca(outDir: string, sshTarget?: string, universal = f
       'startup',
       'private-route',
       'panel-handler',
+      'browser-handoff',
       'discovery',
       'selection',
       'device',

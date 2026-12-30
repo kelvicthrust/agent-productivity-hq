@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import { isOrcaBrowser, orcaBrowserRequest } from './orcaBrowser';
 import { isUniversal, activeDestination } from './orcaConnection';
 type PanelOperation = { method: string; url: string; body?: string };
 interface OrcaFrame {
@@ -14,6 +15,11 @@ interface OrcaFrame {
       input: PanelOperation | { session: string; operation: PanelOperation },
       options: { signal?: AbortSignal; timeoutMs: number },
     ): Promise<{ status: number; body: string }>;
+    request(
+      name: 'hq.browser',
+      input: { session: string; path: string },
+      options: { signal?: AbortSignal; timeoutMs: number },
+    ): Promise<{ url: string }>;
   };
   shell?: { openExternal(url: string): Promise<{ opened: boolean }> };
 }
@@ -36,7 +42,7 @@ export function remoteOrcaHost(): string | undefined {
 }
 
 export function remoteHostDescription(host: string): string {
-  return `In this panel, “this machine” means ${host}. HQ reads records, saves data and applies settings on that Mac.`;
+  return `In this ${isOrcaBrowser() ? 'tab' : 'panel'}, “this machine” means ${host}. HQ reads records, saves data and applies settings on that Mac.`;
 }
 
 export function orcaFrame() {
@@ -49,25 +55,29 @@ export async function panelRequest(
   body?: string,
   signal?: AbortSignal,
 ): Promise<Response> {
-  const host = orcaFrame();
-  if (!host || !url.startsWith('/api/')) throw new Error('Dashboard API unavailable');
+  // The external tab has no host bridge: the same operation goes to the loopback server that served it.
+  const browser = isOrcaBrowser();
+  const host = browser ? undefined : orcaFrame();
+  if (!(browser || host) || !url.startsWith('/api/')) throw new Error('Dashboard API unavailable');
   signal?.throwIfAborted();
   const session = activeDestination();
-  if (isUniversal() && !session) throw Error('No selected data Mac');
+  if ((browser || isUniversal()) && !session) throw Error('No selected data Mac');
   const operation = body === undefined ? { method, url } : { method, url, body };
   const stop = session
     ? AbortSignal.any(signal ? [signal, session.signal] : [session.signal])
     : signal;
-  const reply = await host.plugin
-    .request(
-      'hq.request',
-      session ? { session: session.destination.session, operation } : operation,
-      { signal: stop, timeoutMs: 120000 },
-    )
-    .catch((error) => {
-      if (session && !stop?.aborted) session.leave(false);
-      throw error;
-    });
+  const reply = await (
+    host
+      ? host.plugin.request(
+          'hq.request',
+          session ? { session: session.destination.session, operation } : operation,
+          { signal: stop, timeoutMs: 120000 },
+        )
+      : orcaBrowserRequest(operation, stop)
+  ).catch((error) => {
+    if (session && !stop?.aborted) session.leave(false);
+    throw error;
+  });
   stop?.throwIfAborted();
   if (!Number.isInteger(reply.status) || typeof reply.body !== 'string') {
     throw new Error('Invalid dashboard response');

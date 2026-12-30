@@ -25,6 +25,12 @@ You can also install from a ZIP, available from release 1.9.0 onward. Download t
 
 Open **HQ** to see live agent titles, workspace names and status. It uses Orca’s **Read workspaces** and **Read agents** permissions, with no extra setup. These labels may include personal text, and an approved remote viewer can see them too. HQ keeps this information in memory and skips chat history. Agents without an exact session match appear separately and add nothing to usage totals.
 
+## Open in browser
+
+Choose a machine, then select **Open in browser** beside **Refresh**. In a narrow sidebar, look for the arrow pointing out of a square. Your default browser opens the same section on this computer, even when you’re viewing a remote machine.
+
+Keep Orca running. The tab has the same dashboard access, including settings and reset. To switch machines, return to Orca and open a fresh tab. The previous tab loses access when you switch or after eight hours.
+
 ## Claude Code activity and settings
 
 HQ reads local Claude Code session logs to report activity and recorded tokens. The Orca plugin does not read Claude Code sign-in credentials from Keychain or disk, or request subscription limits from Anthropic. When Orca starts the shared HQ service, direct Claude plan checks are also unavailable to browser and Paseo clients using that service.

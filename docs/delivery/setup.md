@@ -146,6 +146,19 @@ The Git URL above is the main way to install. These are the other options.
 - **Source checkout** — To build it yourself, see
   [Try the Orca development panel](#try-the-orca-development-panel).
 
+### Open an Orca dashboard in your browser
+
+Select a local or remote machine in **Agent HQ**, open the report you want, then choose
+**Open in browser** beside **Refresh**. In a narrow sidebar, look for the arrow pointing out
+of a square. If Orca asks to open your default browser, allow it. The report opens on the
+computer you’re using. Check the machine name at the top before changing settings or resetting HQ.
+
+Keep Orca running. The tab uses the same dashboard permissions and private connection.
+You don’t need to start HQ in Terminal or share another port. The link works once, for two
+minutes. The tab can reload and stays authorized for up to eight hours. Switching machines,
+returning to the machine list, losing access or stopping the plugin ends the session.
+To continue, select the machine in Orca and choose **Open in browser** again.
+
 ### Remote access
 
 Skip this section if you work locally. For remote work, the **host** runs your agents and keeps
