@@ -126,7 +126,36 @@ test('Open in browser follows the selected Orca dashboard and never switches an 
       await open.click();
       await expect.poll(() => Boolean(launch)).toBe(true);
       await page.getByRole('banner').screenshot({ path: info.outputPath(machine + '-header.png') });
-      await tab.goto(launch);
+      // Freeze the one-time exchange so even a fast machine renders the loading state.
+      let release!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await tab.route(
+        '**/_hq/open',
+        async (route) => {
+          await ready;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      try {
+        await tab.setViewportSize({ width: remote ? 390 : 1280, height: 800 });
+        await tab.emulateMedia({
+          colorScheme: remote ? 'dark' : 'light',
+          reducedMotion: remote ? 'reduce' : 'no-preference',
+        });
+        await tab.goto(launch);
+        const loader = tab.getByRole('status').filter({ hasText: 'Opening dashboard…' });
+        await expect(loader).toBeVisible();
+        await expect(loader.locator('svg')).toBeVisible();
+        if (remote)
+          await expect(loader.locator('.animate-spin')).toHaveCSS('animation-name', 'none');
+        await tab.screenshot({ path: info.outputPath(machine + '-loading.png') });
+      } finally {
+        release();
+      }
+      await tab.setViewportSize({ width: 1280, height: 800 });
       await expect(tab.getByRole('banner').getByTitle(machine)).toBeVisible();
       expect(new URL(tab.url()).hash).toBe('');
       expect(new URL(tab.url()).pathname).toBe(remote ? '/' : '/hq');

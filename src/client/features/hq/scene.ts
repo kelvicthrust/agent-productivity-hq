@@ -61,7 +61,7 @@ export interface Scene {
   /** In slot order. */
   rooms: SceneRoom[];
   /** The building's columns: the screen's, whatever the number of sessions. */
-  cols: number;
+  cols: SceneOptions['columns'];
   /**
    * How many cells the building has: whole rows, up to the one that holds the highest slot in use, so the slots are 0 to cells - 1.
    * A cell with nobody in it (a vacated slot, or the rest of the last row) is drawn as an empty room.

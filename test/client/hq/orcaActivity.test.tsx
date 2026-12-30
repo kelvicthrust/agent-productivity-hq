@@ -213,6 +213,10 @@ describe('unmatched Orca activity', () => {
         ],
       }),
     );
+    const scene = screen.getByTestId('hq-scene');
+    expect(scene.getAttribute('aria-hidden')).toBe('true');
+    expect(scene.textContent).toContain('Orca');
+    expect(scene.textContent).toContain('Blocked');
     const rows = within(activity()).getAllByRole('listitem');
     expect(rows.map((entry) => entry.textContent)).toEqual([
       'Orca taskClaude Code · orca-spaceBlocked',
@@ -232,6 +236,13 @@ describe('unmatched Orca activity', () => {
     mount(payload([], { partial: false, agents: [item()] }, feeds));
     expect(activity()).toBeTruthy();
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+  });
+
+  it('keeps completed activity in the list and the quiet illustration when feeds are healthy', () => {
+    mount(payload([], { partial: false, agents: [item({ state: 'done' })] }));
+    expect(activity()).toBeTruthy();
+    expect(screen.getByTestId('hq-afk')).toBeTruthy();
+    expect(screen.queryByTestId('hq-scene')).toBeNull();
   });
 
   it('wraps long labels', () => {

@@ -316,6 +316,8 @@ test('only the selected dashboard shows live Orca context @responsive @a11y', as
   try {
     await page.getByRole('button', { name: 'Mac mini' }).click();
     await expect(page.getByText(title)).toBeVisible();
+    await expect(page.getByTestId('hq-scene')).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Sessions' })).toHaveCount(0);
     await expect(page.getByText(new RegExp(workspace))).toBeVisible();
     await expect(page.getByText(/A quiet one/)).toHaveCount(0);
     expect(await violations(page)).toEqual([]);

@@ -143,13 +143,13 @@ test.describe('HQ', () => {
     });
   }
 
-  test('says when Paseo is not running, and still lists what the other feeds see', async ({
+  test('says nothing about a Paseo that is not running, and lists what the other feeds see', async ({
     page,
   }) => {
     await openHq(page, 1280, 'paseo-down');
-    await expect(page.getByText('Not running')).toBeVisible();
-    await expect(page.getByText('Start Paseo, then check again.')).toBeVisible();
     await expect(sessionCards(page)).toHaveCount(1);
+    await expect(page.getByText('Not running')).toHaveCount(0);
+    await expect(page.getByText('Start Paseo, then check again.')).toHaveCount(0);
   });
 
   test('keeps the last roster and offers Retry when a poll fails', async ({ page }) => {
@@ -429,9 +429,29 @@ test.describe('HQ quiet state', () => {
   });
 
   test('is absent when a feed has a problem and when feeders are not running', async ({ page }) => {
-    await openHq(page, 1280, 'paseo-down');
-    await expect(page.getByText('Not running')).toBeVisible();
+    const world = await openHq(page, 1280, 'empty');
+    await expect(afk(page)).toBeVisible();
+    world.hq!.set({
+      ...emptyRoster(FIXED_NOW),
+      feeds: [
+        { id: 'paseo', status: 'notrunning' },
+        { id: 'claude', status: 'failed' },
+        { id: 'codex', status: 'live' },
+      ],
+    });
+    await expect(page.getByText('No agents to show right now.')).toBeVisible({ timeout: 8_000 });
     await expect(afk(page)).toHaveCount(0);
+    // Paseo is optional here: not running on its own, it has no line and the room is quiet.
+    world.hq!.set({
+      ...emptyRoster(FIXED_NOW),
+      feeds: [
+        { id: 'paseo', status: 'notrunning' },
+        { id: 'claude', status: 'live' },
+        { id: 'codex', status: 'live' },
+      ],
+    });
+    await expect(afk(page)).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText('Not running')).toHaveCount(0);
     await openHq(page, 1280);
     await expect(page.getByText('Live agents aren’t available in this session.')).toBeVisible();
     await expect(afk(page)).toHaveCount(0);
@@ -685,7 +705,7 @@ test.describe('Sources hooks switch', () => {
     const section = hooksSection(page);
     await expect(section).toBeVisible();
     await expect(section).toContainText(
-      'HQ can only guess when an agent outside Paseo is waiting for you. Turn this on to have Claude Code tell HQ directly.',
+      'Turn this on to let Claude Code tell HQ when it needs your input. Otherwise HQ estimates when you might need to respond.',
     );
     await expect(section).toContainText('Off. HQ guesses, and says “May be waiting for you”.');
     expect(world.hooks!.changes).toEqual([]);
